@@ -164,6 +164,11 @@ export default function CashbookJobOrders({
   const effectiveIsMobile = isMobileScreen || internalIsMobile
 
   const [jobOrders, setJobOrders] = useState(() => Array.isArray(initialJobOrders) ? initialJobOrders : [])
+  const jobOrdersCountRef = useRef(Array.isArray(initialJobOrders) ? initialJobOrders.length : 0)
+  const initialJobOrdersRef = useRef(initialJobOrders)
+  const isFetchingJobOrdersRef = useRef(false)
+  const jobOrdersFetchedRef = useRef(false)
+
   const [loading, setLoading] = useState(() => (!initialJobOrders || initialJobOrders.length === 0))
   const [customers, setCustomers] = useState(initialCustomers || [])
   const [vendors, setVendors] = useState(initialVendors || [])
@@ -173,9 +178,11 @@ export default function CashbookJobOrders({
   const [searchQuery, setSearchQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState('All')
 
-  // Sync initialJobOrders if passed or updated from parent
+  // Sync initialJobOrders if passed or updated from parent without creating loop
   useEffect(() => {
-    if (initialJobOrders && initialJobOrders.length > 0) {
+    if (initialJobOrders && initialJobOrders.length > 0 && initialJobOrders !== initialJobOrdersRef.current) {
+      initialJobOrdersRef.current = initialJobOrders
+      jobOrdersCountRef.current = initialJobOrders.length
       setJobOrders(initialJobOrders)
       setLoading(false)
     }
@@ -330,22 +337,28 @@ export default function CashbookJobOrders({
     }
   }
 
-  // Fetch job orders
-  const fetchJobOrders = useCallback(async () => {
+  // Fetch job orders without infinite loop
+  const fetchJobOrders = useCallback(async (notifyParent = false) => {
+    if (isFetchingJobOrdersRef.current) return
+    isFetchingJobOrdersRef.current = true
     try {
-      setLoading(prev => jobOrders.length === 0 ? true : prev)
+      setLoading(prev => jobOrdersCountRef.current === 0 ? true : prev)
       const res = await api.get('job-orders/?view_scope=all&page_size=50')
       const data = res.data?.results || res.data || []
       const list = Array.isArray(data) ? data : []
+      jobOrdersCountRef.current = list.length
       setJobOrders(list)
-      if (onRefreshJobOrders) onRefreshJobOrders(list)
+      if (notifyParent && onRefreshJobOrders) {
+        onRefreshJobOrders(list)
+      }
     } catch (err) {
       console.error('Failed to load job orders for cashbook:', err)
-      if (jobOrders.length === 0) showError('Failed to load job orders.')
+      if (jobOrdersCountRef.current === 0) showError('Failed to load job orders.')
     } finally {
+      isFetchingJobOrdersRef.current = false
       setLoading(false)
     }
-  }, [onRefreshJobOrders, jobOrders.length])
+  }, [onRefreshJobOrders])
 
   const [jobSummary, setJobSummary] = useState(null)
 
@@ -372,8 +385,11 @@ export default function CashbookJobOrders({
   }, [])
 
   useEffect(() => {
-    fetchJobOrders()
-    fetchJobSummary()
+    if (!jobOrdersFetchedRef.current) {
+      jobOrdersFetchedRef.current = true
+      fetchJobOrders(false)
+      fetchJobSummary()
+    }
     if (!customersFetchedRef.current) {
       customersFetchedRef.current = true
       if (!initialCustomers || initialCustomers.length === 0) {
@@ -381,6 +397,16 @@ export default function CashbookJobOrders({
       }
     }
   }, [fetchJobOrders, fetchJobSummary, fetchCustomers, initialCustomers])
+
+  // Universal refresh event listener
+  useEffect(() => {
+    const handleUniversalRefresh = () => {
+      fetchJobOrders(false)
+      fetchJobSummary()
+    }
+    window.addEventListener('refresh-cash-ledger', handleUniversalRefresh)
+    return () => window.removeEventListener('refresh-cash-ledger', handleUniversalRefresh)
+  }, [fetchJobOrders, fetchJobSummary])
 
   // Sync passed customers if updated
   useEffect(() => {
@@ -701,7 +727,7 @@ export default function CashbookJobOrders({
         showSuccess('Job order created successfully')
       }
       setIsModalOpen(false)
-      fetchJobOrders()
+      fetchJobOrders(true)
       fetchJobSummary()
     } catch (err) {
       console.error('Failed to save job order:', err)
@@ -773,7 +799,7 @@ export default function CashbookJobOrders({
       showSuccess('Payment received and recorded successfully')
       setIsPaymentModalOpen(false)
       setSelectedJobForPayment(null)
-      fetchJobOrders()
+      fetchJobOrders(true)
       fetchJobSummary()
     } catch (err) {
       console.error('Failed to record customer payment:', err)
@@ -795,6 +821,7 @@ export default function CashbookJobOrders({
       await api.delete(`job-orders/${job.id}/`)
       setJobOrders(prev => prev.filter(j => j.id !== job.id))
       fetchJobSummary()
+      if (onRefreshJobOrders) onRefreshJobOrders()
       showSuccess('Job order deleted')
     } catch (err) {
       console.error('Failed to delete job order:', err)
@@ -870,8 +897,7 @@ export default function CashbookJobOrders({
       maxWidth: '100%',
       width: '100%',
       margin: '0 auto',
-      boxSizing: 'border-box',
-      overflowY: 'auto'
+      boxSizing: 'border-box'
     }}>
       {/* ========================================================= */}
       {/* COMMAND HEADER                                            */}
@@ -1844,7 +1870,7 @@ export default function CashbookJobOrders({
           } else {
             setJobOrders(prev => prev.map(j => j.id === savedJob.id ? { ...j, ...savedJob } : j))
           }
-          fetchJobOrders()
+          fetchJobOrders(true)
           fetchJobSummary()
         }}
       />

@@ -23,15 +23,6 @@ export function usePagination(items = [], pageSize = PAGE_SIZE_DESKTOP, resetKey
     setPage(1);
   }, [resetKey]);
 
-  // When a newly added item increases total count, return to page 1
-  const prevTotalRef = useRef(total);
-  useEffect(() => {
-    if (total > prevTotalRef.current) {
-      setPage(1);
-    }
-    prevTotalRef.current = total;
-  }, [total]);
-
   // Clamp page if total pages shrink (e.g., after deletion)
   useEffect(() => {
     if (page > totalPages) {

@@ -62,6 +62,34 @@ const CredMoreView = ({
     { id: 'labour_chart', label: 'labour chart', icon: BarChart3 },
   ];
 
+  const user = (() => {
+    try {
+      return JSON.parse(localStorage.getItem('user') || '{}');
+    } catch (e) {
+      return {};
+    }
+  })();
+  const isAdmin = user.role === 'Admin' || user.is_admin || user.is_superuser;
+  const isCashStaff = Boolean(user.is_cash_staff || user.access_list?.includes('cash_staff') || user.access_list?.includes('cashbook_staff')) && !isAdmin;
+  const accessList = (user.access_list || []).map(x => String(x).toLowerCase());
+
+  const canAccess = (id) => {
+    if (isAdmin) return true;
+    if (id === 'expenses') return accessList.includes('expenses') || accessList.includes('cash_staff') || isCashStaff || accessList.includes('cashbook');
+    if (id === 'job_orders') return accessList.includes('jobs') || accessList.includes('job_orders');
+    if (id === 'bank_accounts') return accessList.includes('banks') || accessList.includes('bank_accounts');
+    if (id === 'recycle_bin') return accessList.includes('recycle_bin');
+    if (id === 'customers' || id === 'customer_chart') return accessList.includes('customers');
+    if (id === 'vendors' || id === 'vendor_price_chart') return accessList.includes('vendors');
+    if (id === 'labour' || id === 'labour_chart') return accessList.includes('labour');
+    return false;
+  };
+
+  const filteredMenuItems = menuSectionItems.filter(item => canAccess(item.id));
+  const filteredCustomerItems = customerSectionItems.filter(item => canAccess(item.id));
+  const filteredVendorItems = vendorSectionItems.filter(item => canAccess(item.id));
+  const filteredLabourItems = labourSectionItems.filter(item => canAccess(item.id));
+
   const handleSearchSubmit = (e) => {
     e.preventDefault();
     if (onSearch) onSearch(searchTerm);
@@ -92,20 +120,36 @@ const CredMoreView = ({
     return (
       <div className="cred-more-page cred-more-mobile" style={{ paddingTop: '10px', paddingBottom: '80px' }}>
         {/* SECTION 1: MENU */}
-        <SectionLabel label="MENU" />
-        {renderSectionGrid(menuSectionItems)}
+        {filteredMenuItems.length > 0 && (
+          <>
+            <SectionLabel label="MENU" />
+            {renderSectionGrid(filteredMenuItems)}
+          </>
+        )}
 
         {/* SECTION 2: CUSTOMER */}
-        <SectionLabel label="CUSTOMER" />
-        {renderSectionGrid(customerSectionItems)}
+        {filteredCustomerItems.length > 0 && (
+          <>
+            <SectionLabel label="CUSTOMER" />
+            {renderSectionGrid(filteredCustomerItems)}
+          </>
+        )}
 
         {/* SECTION 3: VENDORS */}
-        <SectionLabel label="VENDORS" />
-        {renderSectionGrid(vendorSectionItems)}
+        {filteredVendorItems.length > 0 && (
+          <>
+            <SectionLabel label="VENDORS" />
+            {renderSectionGrid(filteredVendorItems)}
+          </>
+        )}
 
         {/* SECTION 4: LABOUR */}
-        <SectionLabel label="LABOUR" />
-        {renderSectionGrid(labourSectionItems)}
+        {filteredLabourItems.length > 0 && (
+          <>
+            <SectionLabel label="LABOUR" />
+            {renderSectionGrid(filteredLabourItems)}
+          </>
+        )}
       </div>
     );
   }
@@ -201,17 +245,33 @@ const CredMoreView = ({
       </div>
 
       {/* 3. GROUPED SECTIONS */}
-      <SectionLabel label="MENU" />
-      {renderSectionGrid(menuSectionItems)}
+      {filteredMenuItems.length > 0 && (
+        <>
+          <SectionLabel label="MENU" />
+          {renderSectionGrid(filteredMenuItems)}
+        </>
+      )}
 
-      <SectionLabel label="CUSTOMER" />
-      {renderSectionGrid(customerSectionItems)}
+      {filteredCustomerItems.length > 0 && (
+        <>
+          <SectionLabel label="CUSTOMER" />
+          {renderSectionGrid(filteredCustomerItems)}
+        </>
+      )}
 
-      <SectionLabel label="VENDORS" />
-      {renderSectionGrid(vendorSectionItems)}
+      {filteredVendorItems.length > 0 && (
+        <>
+          <SectionLabel label="VENDORS" />
+          {renderSectionGrid(filteredVendorItems)}
+        </>
+      )}
 
-      <SectionLabel label="LABOUR" />
-      {renderSectionGrid(labourSectionItems)}
+      {filteredLabourItems.length > 0 && (
+        <>
+          <SectionLabel label="LABOUR" />
+          {renderSectionGrid(filteredLabourItems)}
+        </>
+      )}
     </div>
   );
 };

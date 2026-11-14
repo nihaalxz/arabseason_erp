@@ -5,6 +5,7 @@ import SideRail from './SideRail';
 import CredTopStrip from './CredTopStrip';
 
 const AppShell = ({
+  currentUser = null,
   isMobile = false,
   activeDestination = 'HOME',
   activeTab = 'ledger',
@@ -75,6 +76,7 @@ const AppShell = ({
     <div className="cred-shell-desktop cred-app-root" style={{ background: 'var(--bg, #FFFFFF)', minHeight: 'calc(100vh - 50px)', flex: 1, display: 'flex' }}>
       {/* Fixed Black Sidebar with all Cashbook & Manage items */}
       <SideRail
+        currentUser={currentUser}
         activeTab={activeTab}
         onNavigate={onNavigate || onSelectDestination}
         onCreateBook={onCreateBook}

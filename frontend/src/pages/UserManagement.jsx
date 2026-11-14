@@ -98,7 +98,9 @@ const UserManagement = () => {
 
   // Hook universal top bar refresh event
   useEffect(() => {
-    const handleAppRefresh = () => fetchUsers()
+    const handleAppRefresh = () => {
+      fetchUsers()
+    }
     window.addEventListener('app:refresh', handleAppRefresh)
     return () => window.removeEventListener('app:refresh', handleAppRefresh)
   }, [])

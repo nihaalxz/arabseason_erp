@@ -149,6 +149,7 @@ const Sidebar = ({ isOpen, isPinned, isMobile, onTogglePin, onClose, currentUser
   if (activeModule === 'cashbook') {
     allNavItems = [
       { name: 'Cash Books (Shelf)', path: '/cashbook', icon: BookOpen, permission: 'cashbook' },
+      { name: 'Expenses', path: '/cashbook?tab=expenses', icon: Receipt, permission: 'expenses' },
       { name: 'Vendors', path: '/cashbook?tab=vendors', icon: Building2, permission: 'vendors' },
       { name: 'Labour', path: '/cashbook?tab=labour', icon: HardHat, permission: 'labour' },
       { name: 'Job Orders', path: '/cashbook?tab=job_orders', icon: Briefcase, permission: 'jobs' },

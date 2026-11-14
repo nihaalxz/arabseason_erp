@@ -43,6 +43,12 @@ export default function JobOrderDetailModal({
   useEffect(() => {
     setActiveJob(job)
     setActiveLightboxIndex(null)
+    // Fetch full detail with attachments and relations on-demand when opening modal
+    if (job && job.id) {
+      api.get(`job-orders/${job.id}/`).then(res => {
+        if (res.data) setActiveJob(res.data)
+      }).catch(() => {})
+    }
   }, [job])
 
   if (!isOpen || !activeJob) return null

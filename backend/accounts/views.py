@@ -117,6 +117,9 @@ class UserViewSet(viewsets.ModelViewSet):
             )
         return qs
 
+    def perform_create(self, serializer):
+        serializer.save()
+
     def perform_update(self, serializer):
         instance = serializer.instance
         new_is_active = serializer.validated_data.get('is_active', instance.is_active)

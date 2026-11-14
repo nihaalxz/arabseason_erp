@@ -31,8 +31,20 @@ const CredPageHeader = ({
   onOpenTransfer = () => {},
   isDarkMode = false,
   isMobile = false,
+  isCashStaff: propIsCashStaff = undefined,
   style = {}
 }) => {
+  const user = (() => {
+    try {
+      return JSON.parse(localStorage.getItem('user') || '{}');
+    } catch (e) {
+      return {};
+    }
+  })();
+  const isAdmin = user.role === 'Admin' || user.is_admin || user.is_superuser;
+  const isCashStaff = typeof propIsCashStaff === 'boolean'
+    ? propIsCashStaff
+    : (Boolean(user.is_cash_staff || user.access_list?.includes('cash_staff') || user.access_list?.includes('cashbook_staff')) && !isAdmin);
   // Build normalized options for scope dropdown
   const normalizedScopeOptions = scopeOptions.length > 0 
     ? scopeOptions 
@@ -163,8 +175,8 @@ const CredPageHeader = ({
             <span>export</span>
           </button>
 
-          {/* 3. + CREDIT (CUSTOMER) - Standalone action omitted on mobile since integrated into central + button */}
-          {!isMobile && (
+          {/* 3. + CREDIT (CUSTOMER) - Hidden for cash staff (staff only record expenses) */}
+          {!isMobile && !isCashStaff && (
             <button
               type="button"
               id="cred-header-credit-btn"
@@ -195,7 +207,7 @@ const CredPageHeader = ({
             </button>
           )}
 
-          {/* 4. - DEBIT (EXPENSE) - Standalone action omitted on mobile since integrated into central + button */}
+          {/* 4. - DEBIT (EXPENSES) */}
           {!isMobile && (
             <button
               type="button"
@@ -215,14 +227,19 @@ const CredPageHeader = ({
                 alignItems: 'center',
                 gap: '6px',
                 cursor: 'pointer',
+                boxShadow: 'none',
                 whiteSpace: 'nowrap',
-                transition: 'border-color 0.15s ease'
+                transition: 'all 0.15s ease'
               }}
-              onMouseEnter={(e) => { e.currentTarget.style.borderColor = isDarkMode ? '#FFFFFF' : 'var(--text, #0A0A0A)'; }}
-              onMouseLeave={(e) => { e.currentTarget.style.borderColor = isDarkMode ? '#3A3A3A' : 'var(--border, #E4E4E4)'; }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.borderColor = isDarkMode ? '#FFFFFF' : 'var(--text, #0A0A0A)';
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.borderColor = isDarkMode ? '#3A3A3A' : 'var(--border, #E4E4E4)';
+              }}
             >
               <Minus size={15} strokeWidth={2.4} />
-              <span>debit (expense)</span>
+              <span>debit (expenses)</span>
             </button>
           )}
         </div>

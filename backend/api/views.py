@@ -4652,7 +4652,33 @@ class PettyCashAccountViewSet(viewsets.ModelViewSet):
         return qs.order_by('-created_at')
 
     def perform_create(self, serializer):
-        serializer.save(created_by=self.request.user)
+        user = serializer.validated_data.get('owner') or serializer.validated_data.get('primary_user')
+        if user:
+            PettyCashAccount.objects.filter(primary_user=user).update(primary_user=None)
+            pca = serializer.save(created_by=self.request.user, owner=user, primary_user=user)
+            if hasattr(user, 'is_cash_staff') and not user.is_cash_staff and not is_admin_user(user):
+                user.is_cash_staff = True
+                user.save(update_fields=['is_cash_staff'])
+        else:
+            serializer.save(created_by=self.request.user)
+
+    def perform_update(self, serializer):
+        instance = serializer.instance
+        user = serializer.validated_data.get('owner', instance.owner)
+        if 'primary_user' in serializer.validated_data:
+            user = serializer.validated_data.get('primary_user') or user
+
+        if user:
+            PettyCashAccount.objects.filter(primary_user=user).exclude(pk=instance.pk).update(primary_user=None)
+            pca = serializer.save(owner=user, primary_user=user)
+            if hasattr(user, 'is_cash_staff') and not user.is_cash_staff and not is_admin_user(user):
+                user.is_cash_staff = True
+                user.save(update_fields=['is_cash_staff'])
+        else:
+            if 'owner' in serializer.validated_data or 'primary_user' in serializer.validated_data:
+                serializer.save(owner=None, primary_user=None)
+            else:
+                serializer.save()
 
     @action(detail=False, methods=['get'], url_path='summary')
     def summary(self, request):

@@ -83,41 +83,25 @@ const CredPagination = ({
 
     onPageChange(newPage);
 
-    // Scroll smoothly to the top of the page
-    const scrollToTop = () => {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      if (document.documentElement) {
-        document.documentElement.scrollTo({ top: 0, behavior: 'smooth' });
-      }
-      if (document.body) {
-        document.body.scrollTo({ top: 0, behavior: 'smooth' });
-      }
-
-      // Scroll common inner containers if they are the active scroll parent
-      const containers = document.querySelectorAll(
-        '.cred-shell-mobile-content, .main-content, .content-area, .cred-page-container, .dashboard-body, .cashbook-real-container, .dashboard-wrapper'
-      );
-      containers.forEach(el => {
-        if (el && typeof el.scrollTo === 'function') {
-          el.scrollTo({ top: 0, behavior: 'smooth' });
-        }
-      });
-
-      // Target element or page top anchor
-      if (scrollTargetRef && scrollTargetRef.current) {
+    // Gently scroll to the top of the table/list or active scroll container
+    try {
+      if (scrollTargetRef && scrollTargetRef.current && typeof scrollTargetRef.current.scrollIntoView === 'function') {
         scrollTargetRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      } else {
-        const topAnchor = document.querySelector(
-          '.cred-page-container, .cred-home-page, .cashbook-real-container, .cred-shell-mobile, .header, #root'
-        );
-        if (topAnchor && typeof topAnchor.scrollIntoView === 'function') {
-          topAnchor.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }
+        return;
       }
-    };
 
-    scrollToTop();
-    setTimeout(scrollToTop, 60);
+      // Find the active scroll container
+      const activeContainer = document.querySelector(
+        '.cred-shell-desktop-content, .cred-shell-mobile-content, .main-content'
+      );
+      if (activeContainer && activeContainer.scrollTop > 80) {
+        activeContainer.scrollTo({ top: 0, behavior: 'smooth' });
+      } else if (typeof window !== 'undefined' && window.scrollY > 80) {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    } catch (scrollErr) {
+      // Non-critical: fail silently if scrolling is not supported
+    }
   };
 
   const pageNumbers = getPageNumbers(page, totalPages);

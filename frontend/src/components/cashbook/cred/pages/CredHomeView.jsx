@@ -65,7 +65,8 @@ const CredHomeView = ({
   recycleBinCount = 0,
   selectedScope = '__all__',
   onScopeChange = () => {},
-  isLoading = false
+  isLoading = false,
+  isCashStaff = undefined
 }) => {
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -327,6 +328,7 @@ const CredHomeView = ({
         onOpenMembers={onOpenMembers}
         onOpenRecycleBin={onOpenRecycleBin}
         recycleBinCount={recycleBinCount}
+        isCashStaff={isCashStaff}
       />
 
       {/* 2. FOUR MONEYCARDS: SHARED CAROUSEL */}

@@ -16,6 +16,7 @@ import {
   TrendingUp,
   BarChart3
 } from 'lucide-react';
+import { isUserAdmin, canAccessPermission } from '../../../constants/permissions';
 
 /**
  * SideRail
@@ -30,6 +31,7 @@ import {
  * - Collapsed mode: icons with tooltips
  */
 const SideRail = ({
+  currentUser = null,
   activeTab = 'ledger',
   onNavigate = () => {},
   onCreateBook = () => {},
@@ -42,6 +44,49 @@ const SideRail = ({
   className = '',
   style = {}
 }) => {
+  const user = currentUser || (() => {
+    try {
+      return JSON.parse(localStorage.getItem('user') || '{}');
+    } catch (e) {
+      return {};
+    }
+  })();
+  const isAdmin = isUserAdmin(user);
+  const isCashStaff = Boolean(user?.is_cash_staff || user?.access_list?.includes('cash_staff') || user?.access_list?.includes('cashbook_staff')) && !isAdmin;
+  const accessList = (user?.access_list || []).map(x => String(x).toLowerCase());
+
+  const canAccessMenuItem = (key) => {
+    if (isAdmin) return true;
+    if (key === 'ledger') {
+      return accessList.includes('cashbook') || accessList.includes('cash_staff') || isCashStaff;
+    }
+    if (key === 'bank_dashboard') {
+      return accessList.includes('cashbook') && !isCashStaff;
+    }
+    if (key === 'expenses') {
+      return accessList.includes('expenses') || accessList.includes('cash_staff') || isCashStaff || accessList.includes('cashbook');
+    }
+    if (key === 'customers') {
+      return accessList.includes('customers');
+    }
+    if (key === 'vendors') {
+      return accessList.includes('vendors');
+    }
+    if (key === 'labour') {
+      return accessList.includes('labour');
+    }
+    if (key === 'job_orders') {
+      return accessList.includes('jobs') || accessList.includes('job_orders');
+    }
+    if (key === 'bank_accounts') {
+      return accessList.includes('banks') || accessList.includes('bank_accounts');
+    }
+    if (key === 'books') {
+      return accessList.includes('cashbook') && !isCashStaff;
+    }
+    return false;
+  };
+
   const [expandedKeys, setExpandedKeys] = useState(() => {
     const initial = {};
     if (activeTab === 'customers' || activeTab === 'customer_chart') initial['customers'] = true;
@@ -66,25 +111,28 @@ const SideRail = ({
     setExpandedKeys(prev => ({ ...prev, [key]: !prev[key] }));
   };
 
-  const menuItems = [
+  const allMenuItems = [
     { 
       key: 'ledger', 
       label: 'cash ledger', 
       icon: BookText, 
-      isActive: activeTab === 'ledger' || activeTab === 'home' || activeTab === 'cash_ledger' 
+      isActive: activeTab === 'ledger' || activeTab === 'home' || activeTab === 'cash_ledger',
+      isExactActive: activeTab === 'ledger' || activeTab === 'cash_ledger'
     },
     { 
       key: 'bank_dashboard', 
       label: 'dashboard', 
       icon: LayoutDashboard, 
-      isActive: activeTab === 'bank_dashboard' || activeTab === 'overview' 
+      isActive: activeTab === 'bank_dashboard' || activeTab === 'overview',
+      isExactActive: activeTab === 'bank_dashboard' || activeTab === 'overview'
     },
     { 
       key: 'expenses', 
       label: 'expenses', 
       icon: Receipt, 
       count: counts.expenses ?? null, 
-      isActive: activeTab === 'expenses' 
+      isActive: activeTab === 'expenses',
+      isExactActive: activeTab === 'expenses'
     },
     { 
       key: 'customers', 
@@ -124,23 +172,28 @@ const SideRail = ({
       label: 'job orders', 
       icon: Briefcase, 
       count: counts.jobOrders ?? null, 
-      isActive: activeTab === 'job_orders' || activeTab === 'jobs' 
+      isActive: activeTab === 'job_orders' || activeTab === 'jobs',
+      isExactActive: activeTab === 'job_orders' || activeTab === 'jobs'
     },
     { 
       key: 'bank_accounts', 
       label: 'accounts', 
       icon: Landmark, 
       count: counts.accounts ?? null, 
-      isActive: activeTab === 'bank_accounts' || activeTab === 'accounts' 
+      isActive: activeTab === 'bank_accounts' || activeTab === 'accounts',
+      isExactActive: activeTab === 'bank_accounts' || activeTab === 'accounts'
     },
     { 
       key: 'books', 
       label: 'books', 
       icon: Library, 
       count: books.length, 
-      isActive: activeTab === 'books' || activeTab === 'book' 
+      isActive: activeTab === 'books' || activeTab === 'book',
+      isExactActive: activeTab === 'books' || activeTab === 'book'
     },
   ];
+
+  const menuItems = allMenuItems.filter(item => canAccessMenuItem(item.key));
 
   return (
     <aside 

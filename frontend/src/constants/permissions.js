@@ -59,6 +59,19 @@ export const MODULE_PERMISSION_GROUPS = [
       { key: 'reports', label: 'Financial Reports', description: 'Ledgers, trial balances, statements and cash flows', defaultRoute: '/reports' },
       { key: 'accounting_settings', label: 'Accounting Settings', description: 'Tax configurations, bank accounts and currency', defaultRoute: '/accounting/settings' },
     ]
+  },
+  {
+    moduleId: 'cashbook',
+    title: 'Cashbook & Petty Cash',
+    description: 'Petty Cash Accounts, Expenses, Transfers & Allowances',
+    permissions: [
+      { key: 'cashbook', label: 'Cashbook View', description: 'Access cashbook module and ledger overview', defaultRoute: '/cashbook' },
+      { key: 'cash_staff', label: 'Cash Staff (Restricted)', description: 'Restrict user to own petty cash allowance & expense entries', defaultRoute: '/cashbook' },
+      { key: 'expenses', label: 'Company Expenses', description: 'View and manage company expenses', defaultRoute: '/cashbook?tab=expenses' },
+      { key: 'labour', label: 'Labour Payments', description: 'Manage worker and labour costs', defaultRoute: '/cashbook?tab=labour' },
+      { key: 'banks', label: 'Bank & Cash Accounts', description: 'Manage company bank and petty cash accounts', defaultRoute: '/cashbook?tab=bank_accounts' },
+      { key: 'recycle_bin', label: 'Cashbook Recycle Bin', description: 'View and restore deleted cashbook items', defaultRoute: '/cashbook?tab=recycle_bin' },
+    ]
   }
 ]
 
@@ -142,6 +155,10 @@ export const canAccessPermission = (user, permissionKey) => {
   // If asking for a specific permission
   if (!permissionKey) return true
 
+  if (permissionKey === 'cashbook') {
+    return list.includes('cashbook') || list.includes('cash_staff') || list.includes('cashbook_staff') || Boolean(user.is_cash_staff)
+  }
+
   return list.includes(permissionKey)
 }
 
@@ -155,6 +172,12 @@ export const hasModuleAccess = (user, moduleId) => {
   const list = (user.access_list || []).map(m => String(m).toLowerCase())
   if (list.includes(mod)) return true
 
+  if (mod === 'cashbook') {
+    if (user.is_cash_staff || list.includes('cash_staff') || list.includes('cashbook_staff') || list.includes('cashbook')) {
+      return true
+    }
+  }
+
   const group = MODULE_PERMISSION_GROUPS.find(g => g.moduleId.toLowerCase() === mod)
   if (!group) return false
 
@@ -167,7 +190,7 @@ export const hasModuleAccess = (user, moduleId) => {
 export const getFirstAccessibleRoute = (user, moduleId) => {
   if (!user) return '/login'
   if (moduleId && moduleId.toLowerCase() === 'cashbook') {
-    return isUserAdmin(user) ? '/cashbook' : '/'
+    return '/cashbook'
   }
   const group = MODULE_PERMISSION_GROUPS.find(g => g.moduleId.toLowerCase() === moduleId.toLowerCase())
   if (!group) return '/'

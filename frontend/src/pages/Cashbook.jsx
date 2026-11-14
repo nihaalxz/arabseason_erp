@@ -575,32 +575,50 @@ const Cashbook = ({ currentUser = null }) => {
 
   const getPermittedTab = useCallback((reqTab) => {
     if (isAdmin) return reqTab || 'ledger'
-    if (reqTab === 'recycle_bin') return 'recycle_bin'
+    if (reqTab === 'recycle_bin') {
+      return canAccessPermission(user, 'recycle_bin') ? 'recycle_bin' : (canAccessPermission(user, 'cashbook') ? 'ledger' : 'expenses')
+    }
     const tabMap = {
       expenses: 'expenses',
       labour: 'labour',
+      labour_chart: 'labour',
       bank_accounts: 'banks',
       recycle_bin: 'recycle_bin',
       vendors: 'vendors',
+      vendor_price_chart: 'vendors',
+      vendor_chart: 'vendors',
+      customers: 'customers',
+      customer_chart: 'customers',
       job_orders: 'jobs',
       ledger: 'cashbook',
+      home: 'cashbook',
       books: 'cashbook',
       book: 'cashbook',
       cash_ledger: 'cashbook',
+      bank_dashboard: 'cashbook',
+      overview: 'cashbook',
       more: 'cashbook'
     }
     const perm = tabMap[reqTab]
-    if (perm && canAccessPermission(user, perm)) {
-      return reqTab
+    if (perm) {
+      if (reqTab === 'books' || reqTab === 'book' || reqTab === 'bank_dashboard' || reqTab === 'overview') {
+        if (!isCashStaff && canAccessPermission(user, 'cashbook')) return reqTab
+      } else if (perm === 'cashbook') {
+        if (canAccessPermission(user, 'cashbook') || isCashStaff) return reqTab
+      } else if (canAccessPermission(user, perm)) {
+        return reqTab
+      }
     }
-    if (canAccessPermission(user, 'cashbook')) return 'ledger'
+    // Fallback: Pick first permitted tab in order of priority
+    if (canAccessPermission(user, 'cashbook') || isCashStaff) return 'ledger'
     if (canAccessPermission(user, 'expenses')) return 'expenses'
     if (canAccessPermission(user, 'labour')) return 'labour'
     if (canAccessPermission(user, 'banks')) return 'bank_accounts'
     if (canAccessPermission(user, 'vendors')) return 'vendors'
     if (canAccessPermission(user, 'jobs')) return 'job_orders'
-    return 'ledger'
-  }, [isAdmin, user])
+    if (canAccessPermission(user, 'customers')) return 'customers'
+    return 'expenses'
+  }, [isAdmin, isCashStaff, user])
 
   // View mode tab: 'bank_dashboard' | 'ledger' | 'books' | 'more' | 'cash_ledger' | list views
   const [activeTab, setActiveTab] = useState(() => {
@@ -1016,13 +1034,21 @@ const Cashbook = ({ currentUser = null }) => {
 
   const fetchJobOrdersList = useCallback(async () => {
     try {
-      const res = await api.get('job-orders/?limit=100')
+      const res = await api.get('job-orders/?view_scope=all&page_size=50')
       const data = res.data?.results || res.data || []
       setJobOrdersList(Array.isArray(data) ? data : [])
     } catch (err) {
-      console.error('Failed to load job orders for expense picker:', err)
+      console.error('Failed to load job orders:', err)
     }
   }, [])
+
+  const handleRefreshJobOrders = useCallback((updatedList) => {
+    if (Array.isArray(updatedList) && updatedList.length > 0) {
+      setJobOrdersList(updatedList)
+    } else {
+      fetchJobOrdersList()
+    }
+  }, [fetchJobOrdersList])
 
   const [vendorSummary, setVendorSummary] = useState(null)
   const fetchVendorsSummary = useCallback(async () => {
@@ -2510,11 +2536,21 @@ const Cashbook = ({ currentUser = null }) => {
     }
   }
 
+  const isDashboardOrLedgerTab = (tab) => (
+    tab === 'overview' ||
+    tab === 'dashboard' ||
+    tab === 'bank_flow' ||
+    tab === 'bank_dashboard' ||
+    tab === 'ledger' ||
+    tab === 'home' ||
+    tab === 'cash_ledger'
+  )
+
   useEffect(() => {
     fetchBooks()
     fetchBanks()
     fetchPettyCashAccounts()
-    if (activeTab === 'overview' || activeTab === 'dashboard' || activeTab === 'bank_flow' || activeTab === 'bank_dashboard') {
+    if (isDashboardOrLedgerTab(activeTab)) {
       fetchBankFlow()
       fetchDashboardData()
     }
@@ -2525,7 +2561,7 @@ const Cashbook = ({ currentUser = null }) => {
     const handlePettyUpdated = () => {
       fetchPettyCashAccounts()
       fetchBanks()
-      if (activeTab === 'overview' || activeTab === 'dashboard' || activeTab === 'bank_flow' || activeTab === 'bank_dashboard') {
+      if (isDashboardOrLedgerTab(activeTab)) {
         fetchBankFlow()
         fetchDashboardData()
       }
@@ -2535,11 +2571,17 @@ const Cashbook = ({ currentUser = null }) => {
   }, [])
 
   useEffect(() => {
-    if (activeTab === 'overview' || activeTab === 'dashboard' || activeTab === 'bank_flow' || activeTab === 'bank_dashboard') {
+    if (isDashboardOrLedgerTab(activeTab)) {
       fetchBankFlow()
       fetchDashboardData()
     }
   }, [activeTab])
+
+  useEffect(() => {
+    if ((activeTab === 'ledger' || activeTab === 'home' || activeTab === 'cash_ledger') && allCashEntries.length === 0 && !allEntriesLoading) {
+      fetchDashboardData()
+    }
+  }, [activeTab, allCashEntries.length, allEntriesLoading])
 
   useEffect(() => {
     fetchBankFlow()
@@ -3116,7 +3158,8 @@ const Cashbook = ({ currentUser = null }) => {
   // Open entry modal
   const handleOpenEntryModal = (type = 'in', entry = null) => {
     const isEdit = Boolean(entry && entry.id)
-    setEntryType(entry?.entry_type || type)
+    const effectiveType = isCashStaff ? 'out' : (entry?.entry_type || type)
+    setEntryType(effectiveType)
     setEditingEntry(isEdit ? entry : null)
     setEntryError('')
     setIsAddingCategory(false)
@@ -3131,7 +3174,7 @@ const Cashbook = ({ currentUser = null }) => {
     fetchExpensesList()
     const matchedUserPettyAcc = findUserPettyCashAccount(pettyCashAccounts, user)
     if (isEdit) {
-      setEntryType(entry.entry_type || type)
+      setEntryType(isCashStaff ? 'out' : (entry.entry_type || type))
       const isInsideBook = (activeTab === 'book' || activeTab === 'books') && selectedBook?.id
       const fallbackBookId = isInsideBook ? String(selectedBook.id) : ''
       setEntryFormData({
@@ -3191,10 +3234,10 @@ const Cashbook = ({ currentUser = null }) => {
         amount: entry?.amount || '',
         date: entry?.date || curDate,
         time: entry?.time || curTime,
-        remark: entry?.remark || (isCashStaff ? (type === 'in' ? 'Petty cash expense allowance request' : 'Company Expense') : ''),
-        category: entry?.category || (isCashStaff ? (type === 'in' ? 'Expense Allowance' : 'General') : (type === 'in' ? 'Sales' : 'Food')),
+        remark: entry?.remark || (isCashStaff ? 'Company Expense' : ''),
+        category: entry?.category || (isCashStaff ? 'General' : (type === 'in' ? 'Sales' : 'Food')),
         payment_mode: presetMode,
-        transaction_type: entry?.transaction_type || (isCashStaff && type === 'in' ? 'Petty Cash Allowance' : (presetMode === 'Bank Transfer' ? (type === 'in' ? 'Bank Deposit' : 'Bank Transfer') : 'Petty Cash')),
+        transaction_type: entry?.transaction_type || (presetMode === 'Bank Transfer' ? (type === 'in' ? 'Bank Deposit' : 'Bank Transfer') : 'Petty Cash'),
         bank_account: presetBankAcc,
         bank_account_name: presetBankName,
         petty_cash_account: presetPettyAcc,
@@ -3203,7 +3246,7 @@ const Cashbook = ({ currentUser = null }) => {
         customer: entry?.customer || '',
         vendor: entry?.vendor || '',
         labour: entry?.labour ? String(entry.labour) : '',
-        debit_type: isCashStaff ? (type === 'in' ? 'Transfer' : 'Company Expense') : (entry?.debit_type || 'Company Expense'),
+        debit_type: isCashStaff ? 'Company Expense' : (entry?.debit_type || 'Company Expense'),
         staff_user: isCashStaff ? user?.id : (entry?.staff_user || ''),
         staff_name: isCashStaff ? (user?.get_full_name || user?.username || '') : (entry?.staff_name || ''),
         source_account: fundingSources[0] ? String(fundingSources[0].id) : '',
@@ -3355,37 +3398,14 @@ const Cashbook = ({ currentUser = null }) => {
     }
 
     if (isCashStaff) {
-      if (entryType === 'in') {
-        const sourceId = entryFormData.source_account || (fundingSources[0] ? String(fundingSources[0].id) : '')
-        if (!sourceId) {
-          setEntryError('Please select a disbursing custodian (funding source account).')
-          return
-        }
-        if (!staffPrimaryAccount) {
-          setEntryError('No primary petty cash account assigned to you. Please contact an administrator.')
-          return
-        }
-      } else {
-        // Cash out
-        if (!staffPrimaryAccount) {
-          setEntryError('No primary petty cash account assigned to you. Please contact an administrator.')
-          return
-        }
-        const reqAmt = parseFloat(entryFormData.amount) || 0
-        const availBal = parseFloat(staffPrimaryAccount.balance || 0)
-        if (reqAmt > availBal) {
-          setEntryError(`Cannot cash out: Insufficient balance in ${staffPrimaryAccount.name}. Available: ${safeFormatAmount(availBal)} SAR, Requested: ${safeFormatAmount(reqAmt)} SAR.`)
-          return
-        }
-      }
-    } else if (isAdmin && entryType === 'in' && adminCashInMode === 'allowance') {
-      const sourceId = entryFormData.source_account || (fundingSources[0] ? String(fundingSources[0].id) : '')
-      if (!sourceId) {
-        setEntryError('Please select a disbursing custodian/source account.')
+      if (!staffPrimaryAccount) {
+        setEntryError('No primary petty cash account assigned to you. Please contact an administrator.')
         return
       }
-      if (!entryFormData.petty_cash_account && !entryFormData.staff_user) {
-        setEntryError('Please select a recipient staff member or petty cash account.')
+      const reqAmt = parseFloat(entryFormData.amount) || 0
+      const availBal = parseFloat(staffPrimaryAccount.balance || 0)
+      if (reqAmt > availBal) {
+        setEntryError(`Cannot record expense: Insufficient balance in ${staffPrimaryAccount.name}. Available: ${safeFormatAmount(availBal)} SAR, Requested: ${safeFormatAmount(reqAmt)} SAR.`)
         return
       }
     } else {
@@ -3622,47 +3642,19 @@ const Cashbook = ({ currentUser = null }) => {
       let payload = null
 
       if (isCashStaff) {
-        if (entryType === 'in') {
-          payload = {
-            entry_type: 'in',
-            amount: parseFloat(entryFormData.amount),
-            date: dateVal,
-            time: timeVal,
-            remark: entryFormData.remark || 'Petty cash expense allowance request',
-            category: entryFormData.category || 'Expense Allowance',
-            payment_mode: 'Petty Cash',
-            source_account: entryFormData.source_account || (fundingSources[0] ? String(fundingSources[0].id) : null)
-          }
-        } else {
-          payload = {
-            entry_type: 'out',
-            amount: parseFloat(entryFormData.amount),
-            date: dateVal,
-            time: timeVal,
-            remark: entryFormData.remark || 'Company Expense',
-            category: entryFormData.category || 'General',
-            debit_type: 'Company Expense',
-            payment_mode: 'Petty Cash'
-          }
-        }
-      } else if (isAdmin && entryType === 'in' && adminCashInMode === 'allowance') {
-        const destPca = entryFormData.petty_cash_account || (entryFormData.staff_user ? pettyCashAccounts.find(a => a.primary_user === parseInt(entryFormData.staff_user) || a.owner === parseInt(entryFormData.staff_user))?.id : null)
-        const matchedStaffObj = staffUsers.find(u => String(u.id) === String(entryFormData.staff_user))
+        const resolvedStaffParty = (entryFormData.party_name || '').trim() || (entryFormData.remark || '').trim() || entryFormData.category || 'Company Expense'
         payload = {
-          entry_type: 'in',
+          entry_type: 'out',
           amount: parseFloat(entryFormData.amount),
           date: dateVal,
           time: timeVal,
-          remark: entryFormData.remark || 'Petty cash staff allowance disbursement',
-          category: entryFormData.category || 'Expense Allowance',
+          remark: entryFormData.remark || 'Company Expense',
+          category: entryFormData.category || 'General',
+          debit_type: 'Company Expense',
           payment_mode: 'Petty Cash',
-          transaction_type: 'Petty Cash Allowance',
-          debit_type: 'Transfer',
-          source_account: entryFormData.source_account || (fundingSources[0] ? String(fundingSources[0].id) : null),
-          petty_cash_account: destPca,
-          staff_user: entryFormData.staff_user || null,
-          staff_name: entryFormData.staff_name || matchedStaffObj?.get_full_name || matchedStaffObj?.username || '',
-          is_staff_allowance: true
+          party_name: resolvedStaffParty,
+          petty_cash_account: staffPrimaryAccount?.id || null,
+          petty_cash_account_name: staffPrimaryAccount?.name || ''
         }
       } else {
         payload = {
@@ -12550,6 +12542,7 @@ const Cashbook = ({ currentUser = null }) => {
       {/* CRED DESIGN SYSTEM APP SHELL (DESKTOP & MOBILE RESTYLE)   */}
       {/* ========================================================= */}
       <AppShell
+        currentUser={user}
         isMobile={isMobileScreen}
         activeDestination={getActiveDestination()}
         activeTab={activeTab}
@@ -12675,6 +12668,7 @@ const Cashbook = ({ currentUser = null }) => {
             selectedScope={selectedPettyCashAccountId || '__all__'}
             onScopeChange={(id) => setSelectedPettyCashAccountId(id)}
             isLoading={allEntriesLoading}
+            isCashStaff={isCashStaff}
           />
         ) : activeTab === 'books' || activeTab === 'book' ? (
           <CredBooksView
@@ -12922,7 +12916,7 @@ const Cashbook = ({ currentUser = null }) => {
               pettyCashAccounts={pettyCashAccounts}
               books={books}
               initialJobOrders={jobOrdersList}
-              onRefreshJobOrders={fetchJobOrdersList}
+              onRefreshJobOrders={handleRefreshJobOrders}
               onBack={() => setActiveTab('more')}
               onNavigate={(tab, params) => navigateToTab(tab, params)}
             />
@@ -12988,6 +12982,7 @@ const Cashbook = ({ currentUser = null }) => {
             selectedScope={selectedPettyCashAccountId || '__all__'}
             onScopeChange={(id) => setSelectedPettyCashAccountId(id)}
             isLoading={allEntriesLoading}
+            isCashStaff={isCashStaff}
           />
         )}
       </AppShell>
@@ -13074,50 +13069,52 @@ const Cashbook = ({ currentUser = null }) => {
               </button>
             </div>
 
-            {/* Option 1: Credit (Cash In) */}
-            <button
-              type="button"
-              onClick={() => {
-                setMobileActionMenuOpen(false)
-                handleOpenEntryModal('in')
-              }}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '12px',
-                padding: '12px 14px',
-                borderRadius: '16px',
-                background: isDarkMode ? '#181A1D' : '#F8FAFC',
-                border: isDarkMode ? '1px solid #26292E' : '1px solid #EDEDED',
-                color: 'var(--text, #0A0A0A)',
-                cursor: 'pointer',
-                textAlign: 'left',
-                transition: 'background-color 0.15s ease, transform 0.1s ease',
-                width: '100%',
-                boxSizing: 'border-box'
-              }}
-              onMouseEnter={(e) => e.currentTarget.style.backgroundColor = isDarkMode ? '#22252A' : '#F1F5F9'}
-              onMouseLeave={(e) => e.currentTarget.style.backgroundColor = isDarkMode ? '#181A1D' : '#F8FAFC'}
-            >
-              <div style={{
-                width: 38,
-                height: 38,
-                borderRadius: '50%',
-                background: isDarkMode ? 'rgba(22, 163, 74, 0.18)' : '#DCFCE7',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                color: '#16A34A',
-                flexShrink: 0
-              }}>
-                <ArrowDownLeft size={18} strokeWidth={2.4} />
-              </div>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text, #0A0A0A)', letterSpacing: '-0.01em' }}>Credit (Cash In)</div>
-                <div style={{ fontSize: '12px', color: 'var(--text-muted, #8C8C8C)', marginTop: '2px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Record customer payment or capital deposit</div>
-              </div>
-              <LucideChevronRight size={16} color="var(--text-muted, #8C8C8C)" style={{ flexShrink: 0 }} />
-            </button>
+            {/* Option 1: Credit (Cash In) - Admins only */}
+            {!isCashStaff && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileActionMenuOpen(false)
+                  handleOpenEntryModal('in')
+                }}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '12px',
+                  padding: '12px 14px',
+                  borderRadius: '16px',
+                  background: isDarkMode ? '#181A1D' : '#F8FAFC',
+                  border: isDarkMode ? '1px solid #26292E' : '1px solid #EDEDED',
+                  color: 'var(--text, #0A0A0A)',
+                  cursor: 'pointer',
+                  textAlign: 'left',
+                  transition: 'background-color 0.15s ease, transform 0.1s ease',
+                  width: '100%',
+                  boxSizing: 'border-box'
+                }}
+                onMouseEnter={(e) => e.currentTarget.style.backgroundColor = isDarkMode ? '#22252A' : '#F1F5F9'}
+                onMouseLeave={(e) => e.currentTarget.style.backgroundColor = isDarkMode ? '#181A1D' : '#F8FAFC'}
+              >
+                <div style={{
+                  width: 38,
+                  height: 38,
+                  borderRadius: '50%',
+                  background: isDarkMode ? 'rgba(220, 38, 38, 0.18)' : '#DCFCE7',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: '#16A34A',
+                  flexShrink: 0
+                }}>
+                  <ArrowDownLeft size={18} strokeWidth={2.4} />
+                </div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text, #0A0A0A)', letterSpacing: '-0.01em' }}>Credit (Cash In)</div>
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted, #8C8C8C)', marginTop: '2px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Record customer payment or capital deposit</div>
+                </div>
+                <LucideChevronRight size={16} color="var(--text-muted, #8C8C8C)" style={{ flexShrink: 0 }} />
+              </button>
+            )}
 
             {/* Option 2: Debit (Expense / Cash Out) */}
             <button
@@ -13155,59 +13152,65 @@ const Cashbook = ({ currentUser = null }) => {
                 color: '#DC2626',
                 flexShrink: 0
               }}>
-                <ArrowUpRight size={18} strokeWidth={2.4} />
+                {isCashStaff ? <Plus size={18} strokeWidth={2.4} /> : <ArrowUpRight size={18} strokeWidth={2.4} />}
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text, #0A0A0A)', letterSpacing: '-0.01em' }}>Debit (Cash Out)</div>
-                <div style={{ fontSize: '12px', color: 'var(--text-muted, #8C8C8C)', marginTop: '2px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Record operational expense or payment</div>
+                <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text, #0A0A0A)', letterSpacing: '-0.01em' }}>
+                  {isCashStaff ? 'Add Expense' : 'Debit (Cash Out)'}
+                </div>
+                <div style={{ fontSize: '12px', color: 'var(--text-muted, #8C8C8C)', marginTop: '2px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {isCashStaff ? 'Record company expense paid from your petty cash' : 'Record operational expense or payment'}
+                </div>
               </div>
               <LucideChevronRight size={16} color="var(--text-muted, #8C8C8C)" style={{ flexShrink: 0 }} />
             </button>
 
-            {/* Option 3: Transfer Funds */}
-            <button
-              type="button"
-              onClick={() => {
-                setMobileActionMenuOpen(false)
-                handleOpenTransferModal()
-              }}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '12px',
-                padding: '12px 14px',
-                borderRadius: '16px',
-                background: isDarkMode ? '#181A1D' : '#F8FAFC',
-                border: isDarkMode ? '1px solid #26292E' : '1px solid #EDEDED',
-                color: 'var(--text, #0A0A0A)',
-                cursor: 'pointer',
-                textAlign: 'left',
-                transition: 'background-color 0.15s ease, transform 0.1s ease',
-                width: '100%',
-                boxSizing: 'border-box'
-              }}
-              onMouseEnter={(e) => e.currentTarget.style.backgroundColor = isDarkMode ? '#22252A' : '#F1F5F9'}
-              onMouseLeave={(e) => e.currentTarget.style.backgroundColor = isDarkMode ? '#181A1D' : '#F8FAFC'}
-            >
-              <div style={{
-                width: 38,
-                height: 38,
-                borderRadius: '50%',
-                background: isDarkMode ? 'rgba(99, 102, 241, 0.18)' : '#EEF2FF',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                color: '#6366F1',
-                flexShrink: 0
-              }}>
-                <ArrowLeftRight size={18} strokeWidth={2.4} />
-              </div>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text, #0A0A0A)', letterSpacing: '-0.01em' }}>Transfer Funds</div>
-                <div style={{ fontSize: '12px', color: 'var(--text-muted, #8C8C8C)', marginTop: '2px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Move money between Petty Cash & Banks</div>
-              </div>
-              <LucideChevronRight size={16} color="var(--text-muted, #8C8C8C)" style={{ flexShrink: 0 }} />
-            </button>
+            {/* Option 3: Transfer Funds - Admins only */}
+            {!isCashStaff && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileActionMenuOpen(false)
+                  handleOpenTransferModal()
+                }}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '12px',
+                  padding: '12px 14px',
+                  borderRadius: '16px',
+                  background: isDarkMode ? '#181A1D' : '#F8FAFC',
+                  border: isDarkMode ? '1px solid #26292E' : '1px solid #EDEDED',
+                  color: 'var(--text, #0A0A0A)',
+                  cursor: 'pointer',
+                  textAlign: 'left',
+                  transition: 'background-color 0.15s ease, transform 0.1s ease',
+                  width: '100%',
+                  boxSizing: 'border-box'
+                }}
+                onMouseEnter={(e) => e.currentTarget.style.backgroundColor = isDarkMode ? '#22252A' : '#F1F5F9'}
+                onMouseLeave={(e) => e.currentTarget.style.backgroundColor = isDarkMode ? '#181A1D' : '#F8FAFC'}
+              >
+                <div style={{
+                  width: 38,
+                  height: 38,
+                  borderRadius: '50%',
+                  background: isDarkMode ? 'rgba(99, 102, 241, 0.18)' : '#EEF2FF',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: '#6366F1',
+                  flexShrink: 0
+                }}>
+                  <ArrowLeftRight size={18} strokeWidth={2.4} />
+                </div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text, #0A0A0A)', letterSpacing: '-0.01em' }}>Transfer Funds</div>
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted, #8C8C8C)', marginTop: '2px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Move money between Petty Cash & Banks</div>
+                </div>
+                <LucideChevronRight size={16} color="var(--text-muted, #8C8C8C)" style={{ flexShrink: 0 }} />
+              </button>
+            )}
           </div>
         </>
       )}
@@ -14555,7 +14558,7 @@ const Cashbook = ({ currentUser = null }) => {
             pettyCashAccounts={pettyCashAccounts}
             books={books}
             initialJobOrders={jobOrdersList}
-            onRefreshJobOrders={fetchJobOrdersList}
+            onRefreshJobOrders={handleRefreshJobOrders}
             onReceivePayment={(job) => {
               const cust = customers.find(c => String(c.id) === String(job.customer || job.customer_id))
               const total = parseFloat(job.total_amount) || 0
@@ -14844,7 +14847,7 @@ const Cashbook = ({ currentUser = null }) => {
                     onMouseEnter={(e) => e.currentTarget.style.opacity = '0.9'}
                     onMouseLeave={(e) => e.currentTarget.style.opacity = '1'}
                   >
-                    <Plus size={16} strokeWidth={2.8} /> {isCashStaff ? 'Request Allowance' : 'Credit (Customer)'}
+                    <Plus size={16} strokeWidth={2.8} /> Credit (Customer)
                   </button>
 
                   <button
@@ -17762,7 +17765,7 @@ const Cashbook = ({ currentUser = null }) => {
         className="cred-modal-shell"
         isOpen={isEntryModalOpen} 
         onClose={() => { setIsEntryModalOpen(false); setIsAddingLabourer(false); }} 
-        title={editingEntry ? `Edit Entry` : `Add Transaction`}
+        title={editingEntry ? (isCashStaff ? `Edit Expense` : `Edit Entry`) : `Add Transaction`}
         maxWidth="680px"
         style={{
           borderRadius: '24px',
@@ -17792,10 +17795,16 @@ const Cashbook = ({ currentUser = null }) => {
               title={isInsufficientCashoutBalance ? `Cannot cash out: Insufficient balance in ${selectedCashoutAccount?.name || 'account'}` : ''}
               style={{
                 opacity: isInsufficientCashoutBalance ? 0.5 : 1,
-                cursor: isInsufficientCashoutBalance ? 'not-allowed' : 'pointer'
+                cursor: isInsufficientCashoutBalance ? 'not-allowed' : 'pointer',
+                ...(isCashStaff || entryType === 'out' ? {
+                  background: '#dc2626',
+                  color: '#ffffff',
+                  border: 'none',
+                  boxShadow: '0 2px 8px rgba(220, 38, 38, 0.25)'
+                } : {})
               }}
             >
-              {submittingEntry ? 'Saving...' : (editingEntry ? 'Update Entry' : (entryType === 'in' ? (isCashStaff ? '+ Request Allowance' : (adminCashInMode === 'allowance' ? 'Disburse Allowance' : '+ Save Credit (Customer)')) : (isCashStaff ? '— Save Expense' : '— Save Debit (Expense)')))}
+              {submittingEntry ? 'Saving...' : (editingEntry ? (isCashStaff ? 'Update Expense' : 'Update Entry') : (entryType === 'in' ? '+ Save Credit (Customer)' : (isCashStaff ? '— Save Debit (Expenses)' : '— Save Debit (Expense)')))}
             </button>
           </div>
         )}
@@ -17803,127 +17812,142 @@ const Cashbook = ({ currentUser = null }) => {
         <form id="cashbook-entry-form" onSubmit={handleSubmitEntry} style={{ width: '100%', maxWidth: '100%', minWidth: 0, boxSizing: 'border-box', overflowX: 'hidden' }}>
           {entryError && <div className="error-message" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '1.25rem' }}><AlertCircle size={18} /> {entryError}</div>}
 
-          {/* Toggle Type / Credit-Debit Designation */}
-          <div style={{ marginBottom: '16px', width: '100%', maxWidth: '100%', boxSizing: 'border-box' }}>
-            <div style={{ display: 'flex', alignItems: 'center', marginBottom: '6px' }}>
-              <label className="cred-form-label" style={{ margin: 0, textTransform: 'none', fontSize: '12.5px', fontWeight: 500, color: isDarkMode ? '#cbd5e1' : '#475569' }}>
-                <span>Designation (Credit / Debit)</span>
-              </label>
-              <span className="cred-required-dot" />
-            </div>
-            <div 
-              className="cb-designation-pill-track"
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-                gap: '12px',
-                background: 'transparent',
-                backgroundColor: 'transparent',
-                border: 'none',
-                padding: '0',
-                width: '100%',
-                maxWidth: '100%',
-                boxSizing: 'border-box'
-              }}
-            >
-              <button
-                type="button"
-                className={`cb-designation-btn ${entryType === 'in' ? 'active-credit' : ''}`}
-                onClick={() => setEntryType('in')}
+          {/* Toggle Type / Credit-Debit Designation - For Admin */}
+          {!isCashStaff && (
+            <div style={{ marginBottom: '16px', width: '100%', maxWidth: '100%', boxSizing: 'border-box' }}>
+              <div style={{ display: 'flex', alignItems: 'center', marginBottom: '6px' }}>
+                <label className="cred-form-label" style={{ margin: 0, textTransform: 'none', fontSize: '12.5px', fontWeight: 500, color: isDarkMode ? '#cbd5e1' : '#475569' }}>
+                  <span>Designation (Credit / Debit)</span>
+                </label>
+                <span className="cred-required-dot" />
+              </div>
+              <div 
+                className="cb-designation-pill-track"
                 style={{
-                  padding: '0 1rem',
-                  height: '42px',
-                  minHeight: '42px',
-                  borderRadius: '9999px',
-                  border: entryType === 'in' ? 'none' : (isDarkMode ? '1.5px solid rgba(74, 222, 128, 0.35)' : '1.5px solid #86efac'),
-                  cursor: 'pointer',
-                  fontWeight: '600',
-                  fontSize: '13.5px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '6px',
-                  background: entryType === 'in' 
-                    ? '#16a34a' 
-                    : (isDarkMode ? '#141619' : '#ffffff'),
-                  color: entryType === 'in' 
-                    ? '#ffffff' 
-                    : (isDarkMode ? '#86efac' : '#15803d'),
-                  boxShadow: 'none',
-                  transform: 'none',
-                  transition: 'all 0.18s cubic-bezier(0.16, 1, 0.3, 1)'
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                  gap: '12px',
+                  background: 'transparent',
+                  backgroundColor: 'transparent',
+                  border: 'none',
+                  padding: '0',
+                  width: '100%',
+                  maxWidth: '100%',
+                  boxSizing: 'border-box'
                 }}
               >
-                <Plus size={16} strokeWidth={2.5} /> {isCashStaff ? 'Request Allowance' : 'Credit (Customer)'}
-              </button>
-              <button
-                type="button"
-                className={`cb-designation-btn ${entryType === 'out' ? 'active-debit' : ''}`}
-                onClick={() => setEntryType('out')}
-                style={{
-                  padding: '0 1rem',
-                  height: '42px',
-                  minHeight: '42px',
-                  borderRadius: '9999px',
-                  border: entryType === 'out' ? 'none' : (isDarkMode ? '1.5px solid rgba(248, 113, 113, 0.35)' : '1.5px solid #fca5a5'),
-                  cursor: 'pointer',
-                  fontWeight: '600',
-                  fontSize: '13.5px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '6px',
-                  background: entryType === 'out' 
-                    ? '#dc2626' 
-                    : (isDarkMode ? '#141619' : '#ffffff'),
-                  color: entryType === 'out' 
-                    ? '#ffffff' 
-                    : (isDarkMode ? '#fca5a5' : '#b91c1c'),
-                  boxShadow: 'none',
-                  transform: 'none',
-                  transition: 'all 0.18s cubic-bezier(0.16, 1, 0.3, 1)'
-                }}
-              >
-                <Minus size={16} strokeWidth={2.5} /> {isCashStaff ? 'Expense (Cash Out)' : 'Debit (Expense)'}
-              </button>
+                <button
+                  type="button"
+                  className={`cb-designation-btn ${entryType === 'in' ? 'active-credit' : ''}`}
+                  onClick={() => setEntryType('in')}
+                  style={{
+                    padding: '0 1rem',
+                    height: '42px',
+                    minHeight: '42px',
+                    borderRadius: '9999px',
+                    border: entryType === 'in' ? 'none' : (isDarkMode ? '1.5px solid rgba(74, 222, 128, 0.35)' : '1.5px solid #86efac'),
+                    cursor: 'pointer',
+                    fontWeight: '600',
+                    fontSize: '13.5px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '6px',
+                    background: entryType === 'in' 
+                      ? '#16a34a' 
+                      : (isDarkMode ? '#141619' : '#ffffff'),
+                    color: entryType === 'in' 
+                      ? '#ffffff' 
+                      : (isDarkMode ? '#86efac' : '#15803d'),
+                    boxShadow: 'none',
+                    transform: 'none',
+                    transition: 'all 0.18s cubic-bezier(0.16, 1, 0.3, 1)'
+                  }}
+                >
+                  <Plus size={16} strokeWidth={2.5} /> Credit (Customer)
+                </button>
+                <button
+                  type="button"
+                  className={`cb-designation-btn ${entryType === 'out' ? 'active-debit' : ''}`}
+                  onClick={() => setEntryType('out')}
+                  style={{
+                    padding: '0 1rem',
+                    height: '42px',
+                    minHeight: '42px',
+                    borderRadius: '9999px',
+                    border: entryType === 'out' ? 'none' : (isDarkMode ? '1.5px solid rgba(248, 113, 113, 0.35)' : '1.5px solid #fca5a5'),
+                    cursor: 'pointer',
+                    fontWeight: '600',
+                    fontSize: '13.5px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '6px',
+                    background: entryType === 'out' 
+                      ? '#dc2626' 
+                      : (isDarkMode ? '#141619' : '#ffffff'),
+                    color: entryType === 'out' 
+                      ? '#ffffff' 
+                      : (isDarkMode ? '#fca5a5' : '#b91c1c'),
+                    boxShadow: 'none',
+                    transform: 'none',
+                    transition: 'all 0.18s cubic-bezier(0.16, 1, 0.3, 1)'
+                  }}
+                >
+                  <Minus size={16} strokeWidth={2.5} /> Debit (Expense)
+                </button>
+              </div>
             </div>
-          </div>
+          )}
 
-          {/* Admin toggle for Cash In: Customer Payment vs Disburse Staff Allowance */}
-          {entryType === 'in' && isAdmin && (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '8px', marginBottom: '16px' }}>
-              <button
-                type="button"
-                onClick={() => setAdminCashInMode('customer')}
+          {/* Designation for Staff: Prominent red Debit (Expenses) button matching admin modal */}
+          {isCashStaff && (
+            <div style={{ marginBottom: '16px', width: '100%', maxWidth: '100%', boxSizing: 'border-box' }}>
+              <div style={{ display: 'flex', alignItems: 'center', marginBottom: '6px' }}>
+                <label className="cred-form-label" style={{ margin: 0, textTransform: 'none', fontSize: '12.5px', fontWeight: 500, color: isDarkMode ? '#cbd5e1' : '#475569' }}>
+                  <span>Designation (Credit / Debit)</span>
+                </label>
+                <span className="cred-required-dot" />
+              </div>
+              <div 
+                className="cb-designation-pill-track"
                 style={{
-                  padding: '8px 12px',
-                  borderRadius: '10px',
-                  border: adminCashInMode === 'customer' ? '1.5px solid #16a34a' : '1px solid #e2e8f0',
-                  background: adminCashInMode === 'customer' ? (isDarkMode ? 'rgba(22, 163, 74, 0.2)' : '#f0fdf4') : 'transparent',
-                  color: adminCashInMode === 'customer' ? '#16a34a' : (isDarkMode ? '#cbd5e1' : '#64748b'),
-                  fontWeight: 600,
-                  fontSize: '12.5px',
-                  cursor: 'pointer'
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(1, minmax(0, 1fr))',
+                  gap: '12px',
+                  background: 'transparent',
+                  backgroundColor: 'transparent',
+                  border: 'none',
+                  padding: '0',
+                  width: '100%',
+                  maxWidth: '100%',
+                  boxSizing: 'border-box'
                 }}
               >
-                Customer Payment
-              </button>
-              <button
-                type="button"
-                onClick={() => setAdminCashInMode('allowance')}
-                style={{
-                  padding: '8px 12px',
-                  borderRadius: '10px',
-                  border: adminCashInMode === 'allowance' ? '1.5px solid #2563eb' : '1px solid #e2e8f0',
-                  background: adminCashInMode === 'allowance' ? (isDarkMode ? 'rgba(37, 99, 235, 0.2)' : '#eff6ff') : 'transparent',
-                  color: adminCashInMode === 'allowance' ? '#2563eb' : (isDarkMode ? '#cbd5e1' : '#64748b'),
-                  fontWeight: 600,
-                  fontSize: '12.5px',
-                  cursor: 'pointer'
-                }}
-              >
-                Disburse Staff Allowance
-              </button>
+                <button
+                  type="button"
+                  className="cb-designation-btn active-debit"
+                  style={{
+                    padding: '0 1rem',
+                    height: '42px',
+                    minHeight: '42px',
+                    borderRadius: '9999px',
+                    border: 'none',
+                    cursor: 'default',
+                    fontWeight: '600',
+                    fontSize: '13.5px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '6px',
+                    background: '#dc2626',
+                    color: '#ffffff',
+                    boxShadow: 'none'
+                  }}
+                >
+                  <Minus size={16} strokeWidth={2.5} /> Debit (Expenses)
+                </button>
+              </div>
             </div>
           )}
 
@@ -17973,406 +17997,188 @@ const Cashbook = ({ currentUser = null }) => {
             </div>
           )}
 
+          {/* Type selector for staff: locked to Company Expense matching admin layout */}
+          {isCashStaff && (
+            <div style={{ marginBottom: '16px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', marginBottom: '6px' }}>
+                <label className="cred-form-label" style={{ margin: 0, textTransform: 'none', fontSize: '12.5px', fontWeight: 500, color: isDarkMode ? '#cbd5e1' : '#475569' }}>
+                  <span>Type</span>
+                </label>
+                <span className="cred-required-dot" />
+              </div>
+              <CashbookSelect
+                value="Company Expense"
+                onChange={() => {}}
+                options={[
+                  { id: 'Company Expense', label: 'Company Expense' }
+                ]}
+                variant="modal-field"
+                ariaLabel="Debit Type"
+                isDark={isDarkMode}
+                disabled={true}
+              />
+            </div>
+          )}
+
           {isCashStaff ? (
             /* ========================================================= */
-            /* CASH STAFF VIEW (SIMPLIFIED & RESTRICTED)                  */
+            /* CASH STAFF VIEW (DEBIT EXPENSES MATCHING ADMIN DESIGN)    */
             /* ========================================================= */
             <div className="form-grid" style={{ width: '100%', maxWidth: '100%', minWidth: 0, boxSizing: 'border-box' }}>
-              {entryType === 'in' ? (
-                <>
-                  {/* Staff Allowance Request Form */}
-                  <div className="form-group">
-                    <div style={{ height: '20px', display: 'flex', alignItems: 'center', marginBottom: '4px' }}>
-                      <label className="cred-form-label" style={{ margin: 0, fontWeight: 700, fontSize: '0.74rem' }}>
-                        Disbursing Custodian *
-                      </label>
-                    </div>
-                    <CashbookSelect
-                      value={entryFormData.source_account || (fundingSources[0] ? String(fundingSources[0].id) : '')}
-                      onChange={(val) => setEntryFormData(prev => ({ ...prev, source_account: val }))}
-                      options={fundingSources.map(fs => ({
-                        id: String(fs.id),
-                        label: `${fs.holder_name || fs.name} (${fs.name})`
-                      }))}
-                      variant="modal-field"
-                      ariaLabel="Disbursing Custodian"
-                      isDark={isDarkMode}
-                    />
-                  </div>
-
-                  <div className="form-group">
-                    <div style={{ height: '20px', display: 'flex', alignItems: 'center', marginBottom: '4px' }}>
-                      <label className="cred-form-label" style={{ margin: 0, fontWeight: 700, fontSize: '0.74rem' }}>
-                        Purpose / Category *
-                      </label>
-                    </div>
-                    <CashbookSelect
-                      value={entryFormData.category || 'Expense Allowance'}
-                      onChange={(val) => setEntryFormData(prev => ({ ...prev, category: val }))}
-                      options={[
-                        { id: 'Expense Allowance', label: 'Expense Allowance' },
-                        { id: 'Vehicle Fuel', label: 'Vehicle Fuel' },
-                        { id: 'Travel Expenses', label: 'Travel Expenses' },
-                        { id: 'Food & Refreshments', label: 'Food & Refreshments' },
-                        { id: 'Site Supplies', label: 'Site Supplies' },
-                        { id: 'General', label: 'General' }
-                      ]}
-                      variant="modal-field"
-                      ariaLabel="Purpose Category"
-                      isDark={isDarkMode}
-                    />
-                  </div>
-
-                  <div className="form-group col-span-2">
-                    <div style={{ height: '20px', display: 'flex', alignItems: 'center', marginBottom: '4px' }}>
-                      <label className="cred-form-label" style={{ margin: 0, fontWeight: 700, fontSize: '0.74rem' }}>
-                        Receiving Account (Locked)
-                      </label>
-                    </div>
-                    <div style={{
-                      padding: '8px 12px',
-                      borderRadius: '10px',
-                      background: isDarkMode ? '#1e2024' : '#f8fafc',
-                      border: isDarkMode ? '1px solid #33363d' : '1px solid #cbd5e1',
-                      fontSize: '0.82rem',
-                      color: staffPrimaryAccount ? (isDarkMode ? '#f1f5f9' : '#0f172a') : '#ef4444',
-                      fontWeight: 600,
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '8px'
-                    }}>
-                      <LucideWallet size={15} />
-                      <span>
-                        {staffPrimaryAccount
-                          ? `${staffPrimaryAccount.name} (${staffPrimaryAccount.holder_name || 'Primary Account'})`
-                          : '⚠️ No primary petty cash account assigned to your user. Please contact an administrator.'}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="form-group">
-                    <div style={{ height: '20px', display: 'flex', alignItems: 'center', marginBottom: '4px' }}>
-                      <label className="cred-form-label" style={{ margin: 0, fontWeight: 700, fontSize: '0.74rem' }}>
-                        Requested Amount (SAR) *
-                      </label>
-                    </div>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0.01"
-                      placeholder="0.00"
-                      className="cred-input"
-                      value={entryFormData.amount}
-                      onChange={(e) => setEntryFormData(prev => ({ ...prev, amount: e.target.value }))}
-                      required
-                      style={{ height: '38px', minHeight: '38px', fontSize: '1rem', fontWeight: 800, width: '100%', boxSizing: 'border-box', borderRadius: '10px' }}
-                    />
-                  </div>
-
-                  <div className="form-group">
-                    <div style={{ height: '20px', display: 'flex', alignItems: 'center', marginBottom: '4px' }}>
-                      <label className="cred-form-label" style={{ margin: 0, fontWeight: 700, fontSize: '0.74rem' }}>
-                        Date *
-                      </label>
-                    </div>
-                    <input
-                      type="date"
-                      className="cred-input"
-                      value={entryFormData.date}
-                      onChange={(e) => setEntryFormData(prev => ({ ...prev, date: e.target.value }))}
-                      required
-                      style={{ height: '38px', minHeight: '38px', fontSize: '0.82rem', width: '100%', boxSizing: 'border-box', borderRadius: '10px' }}
-                    />
-                  </div>
-
-                  <div className="form-group col-span-2">
-                    <div style={{ height: '20px', display: 'flex', alignItems: 'center', marginBottom: '4px' }}>
-                      <label className="cred-form-label" style={{ margin: 0, fontWeight: 700, fontSize: '0.74rem' }}>
-                        Remark / Reason
-                      </label>
-                    </div>
-                    <input
-                      type="text"
-                      placeholder="e.g. Fuel for delivery van 4, urgent trip to Riyadh"
-                      className="cred-input"
-                      value={entryFormData.remark}
-                      onChange={(e) => setEntryFormData(prev => ({ ...prev, remark: e.target.value }))}
-                      style={{ height: '38px', minHeight: '38px', fontSize: '0.82rem', width: '100%', boxSizing: 'border-box', borderRadius: '10px' }}
-                    />
-                  </div>
-                </>
-              ) : (
-                <>
-                  {/* Staff Company Expense Form */}
-                  <div className="form-group col-span-2">
-                    <div style={{ height: '20px', display: 'flex', alignItems: 'center', marginBottom: '4px' }}>
-                      <label className="cred-form-label" style={{ margin: 0, fontWeight: 700, fontSize: '0.74rem' }}>
-                        Paying Account (Locked)
-                      </label>
-                    </div>
-                    <div style={{
-                      padding: '8px 12px',
-                      borderRadius: '10px',
-                      background: isDarkMode ? '#1e2024' : '#f8fafc',
-                      border: isDarkMode ? '1px solid #33363d' : '1px solid #cbd5e1',
-                      fontSize: '0.82rem',
-                      color: isDarkMode ? '#f1f5f9' : '#0f172a',
-                      fontWeight: 600,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between'
-                    }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <LucideWallet size={15} />
-                        <span>{staffPrimaryAccount ? staffPrimaryAccount.name : 'Primary Account'}</span>
-                      </div>
-                      <span style={{ fontWeight: 700, color: (staffPrimaryAccount?.balance || 0) > 0 ? '#16a34a' : '#ef4444' }}>
-                        Available: SAR {safeFormatAmount(staffPrimaryAccount?.balance || 0)}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="form-group">
-                    <div style={{ height: '20px', display: 'flex', alignItems: 'center', marginBottom: '4px' }}>
-                      <label className="cred-form-label" style={{ margin: 0, fontWeight: 700, fontSize: '0.74rem' }}>
-                        Expense Category *
-                      </label>
-                    </div>
-                    <CashbookSelect
-                      value={entryFormData.category || 'General'}
-                      onChange={(val) => setEntryFormData(prev => ({ ...prev, category: val }))}
-                      options={[
-                        { id: 'General', label: 'General' },
-                        { id: 'Vehicle Fuel', label: 'Vehicle Fuel' },
-                        { id: 'Travel Expenses', label: 'Travel Expenses' },
-                        { id: 'Food', label: 'Food & Refreshments' },
-                        { id: 'Site Supplies', label: 'Site Supplies' },
-                        { id: 'Office Supplies', label: 'Office Supplies' },
-                        { id: 'Maintenance', label: 'Vehicle/Office Maintenance' }
-                      ]}
-                      variant="modal-field"
-                      ariaLabel="Expense Category"
-                      isDark={isDarkMode}
-                    />
-                  </div>
-
-                  <div className="form-group">
-                    <div style={{ height: '20px', display: 'flex', alignItems: 'center', marginBottom: '4px' }}>
-                      <label className="cred-form-label" style={{ margin: 0, fontWeight: 700, fontSize: '0.74rem' }}>
-                        Expense Amount (SAR) *
-                      </label>
-                    </div>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0.01"
-                      placeholder="0.00"
-                      className="cred-input"
-                      value={entryFormData.amount}
-                      onChange={(e) => setEntryFormData(prev => ({ ...prev, amount: e.target.value }))}
-                      required
-                      style={{ height: '38px', minHeight: '38px', fontSize: '1rem', fontWeight: 800, width: '100%', boxSizing: 'border-box', borderRadius: '10px' }}
-                    />
-                    {parseFloat(entryFormData.amount || 0) > (parseFloat(staffPrimaryAccount?.balance || 0)) && (
-                      <div style={{ color: '#ef4444', fontSize: '0.72rem', marginTop: '4px', fontWeight: 600 }}>
-                        ⚠️ Amount exceeds your available balance (SAR {safeFormatAmount(staffPrimaryAccount?.balance || 0)})
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="form-group">
-                    <div style={{ height: '20px', display: 'flex', alignItems: 'center', marginBottom: '4px' }}>
-                      <label className="cred-form-label" style={{ margin: 0, fontWeight: 700, fontSize: '0.74rem' }}>
-                        Date *
-                      </label>
-                    </div>
-                    <input
-                      type="date"
-                      className="cred-input"
-                      value={entryFormData.date}
-                      onChange={(e) => setEntryFormData(prev => ({ ...prev, date: e.target.value }))}
-                      required
-                      style={{ height: '38px', minHeight: '38px', fontSize: '0.82rem', width: '100%', boxSizing: 'border-box', borderRadius: '10px' }}
-                    />
-                  </div>
-
-                  <div className="form-group">
-                    <div style={{ height: '20px', display: 'flex', alignItems: 'center', marginBottom: '4px' }}>
-                      <label className="cred-form-label" style={{ margin: 0, fontWeight: 700, fontSize: '0.74rem' }}>
-                        Time
-                      </label>
-                    </div>
-                    <input
-                      type="text"
-                      className="cred-input"
-                      value={entryFormData.time}
-                      onChange={(e) => setEntryFormData(prev => ({ ...prev, time: e.target.value }))}
-                      style={{ height: '38px', minHeight: '38px', fontSize: '0.82rem', width: '100%', boxSizing: 'border-box', borderRadius: '10px' }}
-                    />
-                  </div>
-
-                  <div className="form-group col-span-2">
-                    <div style={{ height: '20px', display: 'flex', alignItems: 'center', marginBottom: '4px' }}>
-                      <label className="cred-form-label" style={{ margin: 0, fontWeight: 700, fontSize: '0.74rem' }}>
-                        Remark / Description *
-                      </label>
-                    </div>
-                    <input
-                      type="text"
-                      placeholder="e.g. Fuel for Toyota Hilux, repair tire"
-                      className="cred-input"
-                      value={entryFormData.remark}
-                      onChange={(e) => setEntryFormData(prev => ({ ...prev, remark: e.target.value }))}
-                      required
-                      style={{ height: '38px', minHeight: '38px', fontSize: '0.82rem', width: '100%', boxSizing: 'border-box', borderRadius: '10px' }}
-                    />
-                  </div>
-                </>
-              )}
-            </div>
-          ) : (isAdmin && entryType === 'in' && adminCashInMode === 'allowance') ? (
-            /* ========================================================= */
-            /* ADMIN DISBURSE STAFF ALLOWANCE VIEW                        */
-            /* ========================================================= */
-            <div className="form-grid" style={{ width: '100%', maxWidth: '100%', minWidth: 0, boxSizing: 'border-box' }}>
-              <div className="form-group">
-                <div style={{ height: '20px', display: 'flex', alignItems: 'center', marginBottom: '4px' }}>
-                  <label className="cred-form-label" style={{ margin: 0, fontWeight: 700, fontSize: '0.74rem' }}>
-                    Funding Source Account *
-                  </label>
-                </div>
-                <CashbookSelect
-                  value={entryFormData.source_account || (fundingSources[0] ? String(fundingSources[0].id) : '')}
-                  onChange={(val) => setEntryFormData(prev => ({ ...prev, source_account: val }))}
-                  options={fundingSources.map(fs => ({
-                    id: String(fs.id),
-                    label: `${fs.name} (Available: SAR ${safeFormatAmount(fs.balance)})`
-                  }))}
-                  variant="modal-field"
-                  ariaLabel="Funding Source Account"
-                  isDark={isDarkMode}
+              {/* Row 1: Payee / Recipient Name (Optional) (Full width) */}
+              <div className="form-group col-span-2">
+                <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontWeight: '700', minHeight: '20px', marginBottom: '4px', fontSize: '0.74rem', color: isDarkMode ? '#cbd5e1' : '#475569' }}>
+                  <span>Payee / Recipient Name (Optional)</span>
+                  <span style={{ fontSize: '0.7rem', color: isDarkMode ? '#71767b' : '#64748b', fontWeight: '500' }}>Vendor or entity paid</span>
+                </label>
+                <input
+                  type="text"
+                  className="cred-input"
+                  placeholder="e.g. Office supplies vendor, utility company..."
+                  value={entryFormData.party_name}
+                  onChange={(e) => setEntryFormData(prev => ({ ...prev, party_name: e.target.value }))}
+                  style={{ height: '42px', minHeight: '42px', borderRadius: '10px', boxSizing: 'border-box' }}
                 />
               </div>
 
-              <div className="form-group">
-                <div style={{ height: '20px', display: 'flex', alignItems: 'center', marginBottom: '4px' }}>
-                  <label className="cred-form-label" style={{ margin: 0, fontWeight: 700, fontSize: '0.74rem' }}>
-                    Recipient Staff Member *
+              {/* Row 2: Category * (Full width) */}
+              <div className="form-group col-span-2">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', minHeight: '20px', marginBottom: '4px' }}>
+                  <label style={{ margin: 0, fontWeight: '700', fontSize: '0.74rem', color: isDarkMode ? '#cbd5e1' : '#475569' }}>
+                    Category *
                   </label>
                 </div>
-                <CashbookSelect
-                  value={entryFormData.staff_user ? String(entryFormData.staff_user) : ''}
-                  onChange={(val) => {
-                    const matchedUser = staffUsers.find(u => String(u.id) === String(val))
-                    const matchedPca = pettyCashAccounts.find(a => a.primary_user === parseInt(val) || a.owner === parseInt(val))
-                    setEntryFormData(prev => ({
-                      ...prev,
-                      staff_user: val,
-                      staff_name: matchedUser ? (matchedUser.get_full_name || matchedUser.username) : '',
-                      petty_cash_account: matchedPca ? String(matchedPca.id) : prev.petty_cash_account,
-                      petty_cash_account_name: matchedPca ? matchedPca.name : prev.petty_cash_account_name
-                    }))
-                  }}
-                  options={[
-                    { id: '', label: '-- Select Staff User --' },
-                    ...staffUsers.map(u => ({
-                      id: String(u.id),
-                      label: `${u.get_full_name || u.username}${u.role ? ` (${u.role})` : ''}`
-                    }))
-                  ]}
-                  variant="modal-field"
-                  ariaLabel="Recipient Staff Member"
-                  isDark={isDarkMode}
-                />
-              </div>
-
-              <div className="form-group">
-                <div style={{ height: '20px', display: 'flex', alignItems: 'center', marginBottom: '4px' }}>
-                  <label className="cred-form-label" style={{ margin: 0, fontWeight: 700, fontSize: '0.74rem' }}>
-                    Purpose / Category *
-                  </label>
-                </div>
-                <CashbookSelect
-                  value={entryFormData.category || 'Expense Allowance'}
+                <CashbookSelect 
+                  value={entryFormData.category || 'General'}
                   onChange={(val) => setEntryFormData(prev => ({ ...prev, category: val }))}
                   options={[
-                    { id: 'Expense Allowance', label: 'Expense Allowance' },
+                    { id: 'General', label: 'General' },
                     { id: 'Vehicle Fuel', label: 'Vehicle Fuel' },
                     { id: 'Travel Expenses', label: 'Travel Expenses' },
-                    { id: 'Food & Refreshments', label: 'Food & Refreshments' },
+                    { id: 'Food', label: 'Food & Refreshments' },
                     { id: 'Site Supplies', label: 'Site Supplies' },
-                    { id: 'General', label: 'General' }
+                    { id: 'Office Supplies', label: 'Office Supplies' },
+                    { id: 'Maintenance', label: 'Vehicle/Office Maintenance' }
                   ]}
                   variant="modal-field"
-                  ariaLabel="Purpose Category"
+                  ariaLabel="Expense Category"
                   isDark={isDarkMode}
                 />
               </div>
 
+              {/* Row 3: Remark / Description * (Full width) */}
+              <div className="form-group col-span-2">
+                <label style={{ display: 'block', minHeight: '20px', lineHeight: '20px', marginBottom: '4px', fontSize: '0.74rem', fontWeight: '700', color: isDarkMode ? '#cbd5e1' : '#475569' }}>
+                  Remark / Description *
+                </label>
+                <input 
+                  type="text" 
+                  className="cred-input" 
+                  placeholder="e.g. Fuel for Toyota Hilux, repair tire"
+                  value={entryFormData.remark} 
+                  onChange={(e) => setEntryFormData(prev => ({ ...prev, remark: e.target.value }))}
+                  required
+                  style={{ height: '42px', minHeight: '42px', borderRadius: '10px', boxSizing: 'border-box' }}
+                />
+              </div>
+
+              {/* Row 4: Paid Amount * (Col 1) | Payment Mode * (Col 2) */}
               <div className="form-group">
-                <div style={{ height: '20px', display: 'flex', alignItems: 'center', marginBottom: '4px' }}>
-                  <label className="cred-form-label" style={{ margin: 0, fontWeight: 700, fontSize: '0.74rem' }}>
-                    Disburse Amount (SAR) *
+                <div style={{ display: 'flex', alignItems: 'center', minHeight: '20px', marginBottom: '4px' }}>
+                  <label style={{ margin: 0, fontSize: '0.74rem', fontWeight: '700', color: isDarkMode ? '#cbd5e1' : '#475569' }}>
+                    Paid Amount *
                   </label>
                 </div>
-                <input
-                  type="number"
-                  step="0.01"
+                <input 
+                  type="number" 
+                  step="0.01" 
                   min="0.01"
-                  placeholder="0.00"
-                  className="cred-input"
-                  value={entryFormData.amount}
+                  className="cred-input" 
+                  placeholder="e.g. 50"
+                  value={entryFormData.amount} 
                   onChange={(e) => setEntryFormData(prev => ({ ...prev, amount: e.target.value }))}
                   required
-                  style={{ height: '38px', minHeight: '38px', fontSize: '1rem', fontWeight: 800, width: '100%', boxSizing: 'border-box', borderRadius: '10px' }}
+                  style={{ 
+                    fontSize: '1.05rem', 
+                    fontWeight: '800', 
+                    color: isDarkMode ? '#ffffff' : '#0f172a',
+                    background: isDarkMode ? '#1a1c20' : '#ffffff',
+                    border: (parseFloat(entryFormData.amount || 0) > (parseFloat(staffPrimaryAccount?.balance || 0))) ? '1.5px solid #ef4444' : (isDarkMode ? '1px solid #2e323a' : '1px solid #cbd5e1'),
+                    borderRadius: '10px',
+                    padding: '0 0.85rem',
+                    height: '42px',
+                    minHeight: '42px',
+                    boxSizing: 'border-box',
+                    width: '100%',
+                    outline: 'none'
+                  }}
                 />
+                {parseFloat(entryFormData.amount || 0) > (parseFloat(staffPrimaryAccount?.balance || 0)) && (
+                  <div style={{ color: '#ef4444', fontSize: '0.72rem', marginTop: '4px', fontWeight: 600 }}>
+                    ⚠️ Amount exceeds your available balance (SAR {safeFormatAmount(staffPrimaryAccount?.balance || 0)})
+                  </div>
+                )}
               </div>
 
               <div className="form-group">
-                <div style={{ height: '20px', display: 'flex', alignItems: 'center', marginBottom: '4px' }}>
-                  <label className="cred-form-label" style={{ margin: 0, fontWeight: 700, fontSize: '0.74rem' }}>
-                    Date *
+                <div style={{ display: 'flex', alignItems: 'center', minHeight: '20px', marginBottom: '4px' }}>
+                  <label style={{ margin: 0, fontWeight: '700', fontSize: '0.74rem', color: isDarkMode ? '#cbd5e1' : '#475569' }}>
+                    Payment Mode *
                   </label>
                 </div>
-                <input
-                  type="date"
-                  className="cred-input"
-                  value={entryFormData.date}
-                  onChange={(e) => setEntryFormData(prev => ({ ...prev, date: e.target.value }))}
-                  required
-                  style={{ height: '38px', minHeight: '38px', fontSize: '0.82rem', width: '100%', boxSizing: 'border-box', borderRadius: '10px' }}
+                <CashbookSelect 
+                  value="Petty Cash"
+                  onChange={() => {}}
+                  options={[{ id: 'Petty Cash', label: 'Petty Cash' }]}
+                  variant="modal-field"
+                  ariaLabel="Payment Mode"
+                  isDark={isDarkMode}
+                  disabled={true}
                 />
               </div>
 
-              <div className="form-group">
-                <div style={{ height: '20px', display: 'flex', alignItems: 'center', marginBottom: '4px' }}>
-                  <label className="cred-form-label" style={{ margin: 0, fontWeight: 700, fontSize: '0.74rem' }}>
-                    Time
-                  </label>
-                </div>
-                <input
-                  type="text"
-                  className="cred-input"
-                  value={entryFormData.time}
-                  onChange={(e) => setEntryFormData(prev => ({ ...prev, time: e.target.value }))}
-                  style={{ height: '38px', minHeight: '38px', fontSize: '0.82rem', width: '100%', boxSizing: 'border-box', borderRadius: '10px' }}
-                />
-              </div>
-
+              {/* Row 5: Petty Cash Account (Full width, with balance badge) */}
               <div className="form-group col-span-2">
-                <div style={{ height: '20px', display: 'flex', alignItems: 'center', marginBottom: '4px' }}>
-                  <label className="cred-form-label" style={{ margin: 0, fontWeight: 700, fontSize: '0.74rem' }}>
-                    Remark / Description
-                  </label>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', minHeight: '20px', marginBottom: '4px', flexWrap: 'wrap', gap: '6px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <label style={{ margin: 0, fontWeight: '700', fontSize: '0.74rem', color: isDarkMode ? '#cbd5e1' : '#475569' }}>
+                      Petty Cash *
+                    </label>
+                    <span style={{
+                      fontSize: '0.72rem',
+                      fontWeight: '700',
+                      padding: '1px 7px',
+                      borderRadius: '999px',
+                      background: (staffPrimaryAccount?.balance || 0) > 0 ? (isDarkMode ? 'rgba(34, 197, 94, 0.2)' : '#dcfce7') : (isDarkMode ? 'rgba(239, 68, 68, 0.2)' : '#fef2f2'),
+                      color: (staffPrimaryAccount?.balance || 0) > 0 ? (isDarkMode ? '#86efac' : '#15803d') : (isDarkMode ? '#f87171' : '#dc2626'),
+                      border: (staffPrimaryAccount?.balance || 0) > 0 ? (isDarkMode ? '1px solid rgba(34, 197, 94, 0.4)' : '1px solid #bbf7d0') : (isDarkMode ? '1px solid rgba(239, 68, 68, 0.4)' : '1px solid #fecaca')
+                    }}>
+                      Bal: {safeFormatAmount(staffPrimaryAccount?.balance || 0)} SAR
+                    </span>
+                  </div>
                 </div>
-                <input
-                  type="text"
-                  placeholder="e.g. Weekly petty cash allowance disbursed to staff"
-                  className="cred-input"
-                  value={entryFormData.remark}
-                  onChange={(e) => setEntryFormData(prev => ({ ...prev, remark: e.target.value }))}
-                  style={{ height: '38px', minHeight: '38px', fontSize: '0.82rem', width: '100%', boxSizing: 'border-box', borderRadius: '10px' }}
-                />
+
+                <div style={{
+                  padding: '0 12px',
+                  height: '42px',
+                  borderRadius: '10px',
+                  background: isDarkMode ? '#1e2024' : '#f8fafc',
+                  border: isDarkMode ? '1px solid #33363d' : '1px solid #cbd5e1',
+                  fontSize: '0.82rem',
+                  color: isDarkMode ? '#f1f5f9' : '#0f172a',
+                  fontWeight: 600,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between'
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <LucideWallet size={15} />
+                    <span>{staffPrimaryAccount ? staffPrimaryAccount.name : 'rameez Petty Cash'}</span>
+                  </div>
+                  <span style={{ fontWeight: 700, color: (staffPrimaryAccount?.balance || 0) > 0 ? '#16a34a' : '#ef4444' }}>
+                    Available: SAR {safeFormatAmount(staffPrimaryAccount?.balance || 0)}
+                  </span>
+                </div>
               </div>
             </div>
           ) : (

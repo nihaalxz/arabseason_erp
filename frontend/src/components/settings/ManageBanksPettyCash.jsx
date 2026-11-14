@@ -276,6 +276,7 @@ const ManageBanksPettyCash = () => {
         name: pettyForm.name.trim(),
         holder_name: pettyForm.holder_name.trim() || pettyForm.name.trim(),
         owner: linkedUserId,
+        primary_user: linkedUserId,
         linked_user: linkedUserId,
         balance: parseFloat(pettyForm.balance) || 0,
         currency: pettyForm.currency || 'SAR',

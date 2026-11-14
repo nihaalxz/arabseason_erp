@@ -176,6 +176,23 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
     return []
   }
 
+  // For list-view rows: fetch full job first (attachments stripped from list), then preview
+  const handlePreviewJobAttachments = (job) => {
+    if (!job) return
+    // If we already have attachment data (detail view), open directly
+    const existing = getJobAttachments(job)
+    if (existing.length > 0) {
+      handleOpenAttachmentPreview(existing, 0)
+      return
+    }
+    // List view: has_attachment flag tells us there's something to load
+    if (!job.has_attachment) return
+    api.get(`job-orders/${job.id}/`).then(res => {
+      const atts = getJobAttachments(res.data)
+      if (atts.length > 0) handleOpenAttachmentPreview(atts, 0)
+    }).catch(() => {})
+  }
+
   const handleDownloadAttachment = (dataUrl, fileName, mimeType) => {
     if (!dataUrl) return
     try {
@@ -396,7 +413,11 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
   }, [searchQuery])
 
   // When any filter/search changes: reset to page 1 and fetch
+  const isPageChangingFromFilter = useRef(false)
+  const isFirstPageMount = useRef(true)
+
   useEffect(() => {
+    isPageChangingFromFilter.current = true
     setPage(1)
     fetchJobs({ page: 1, status: filterStatus, payment: filterPayment, search: debouncedSearch, sortField, sortDirection, client: selectedClientBook, adminTab, staffFilter: assignedStaffFilter, createdBy: filterCreatedBy, salesperson: filterSalesperson })
   }, [filterStatus, filterPayment, debouncedSearch, sortField, sortDirection, selectedClientBook, adminTab, assignedStaffFilter, filterCreatedBy, filterSalesperson])
@@ -405,8 +426,16 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
     fetchJobSummary()
   }, [jobs.length])
 
-  // When page changes (pagination buttons), fetch using current filter refs
+  // When page changes (pagination buttons), fetch using current filter refs (skip on mount & filter resets)
   useEffect(() => {
+    if (isFirstPageMount.current) {
+      isFirstPageMount.current = false
+      return
+    }
+    if (isPageChangingFromFilter.current) {
+      isPageChangingFromFilter.current = false
+      return
+    }
     fetchJobs({ page })
   }, [page])
 
@@ -485,21 +514,39 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
   const COLORS = ['#0088FE', '#00C49F', '#FFBB28', '#FF8042', '#8884d8', '#82ca9d'];
 
 
-  useEffect(() => {
-    fetchLookups()
-  }, [])
-
-  const fetchLookups = async () => {
-    // Fetch each independently so one failure doesn't block others
+  // Lightweight lookups needed for main page table filter dropdowns
+  const fetchFilterLookups = async () => {
     try {
-      const cRes = await api.get('customers/', { params: { nopage: 'true' } })
+      const cRes = await api.get('customers/', { params: { nopage: 'true', lookup: 'true' } })
       const data = cRes.data
       setCustomers(Array.isArray(data) ? data : (data.results || []))
     } catch (err) {
       console.error('Failed to fetch customers', err)
     }
     try {
-      const vRes = await api.get('vendors/', { params: { nopage: 'true' } })
+      const sRes = await api.get('job-orders/staff-options/')
+      setStaffOptions(sRes.data || [])
+    } catch (err) {
+      console.error('Failed to fetch staff options', err)
+    }
+    try {
+      const spRes = await api.get('salespersons/', { params: { nopage: 'true' } })
+      const spData = spRes.data
+      setSalespersons(Array.isArray(spData) ? spData : (spData.results || []))
+    } catch (err) {
+      console.error('Failed to fetch salespersons', err)
+    }
+  }
+
+  useEffect(() => {
+    fetchFilterLookups()
+  }, [])
+
+  // Full lookups loaded on-demand when opening the Create/Edit modal
+  const fetchLookups = async () => {
+    fetchFilterLookups()
+    try {
+      const vRes = await api.get('vendors/', { params: { nopage: 'true', lookup: 'true' } })
       const data = vRes.data
       setVendors(Array.isArray(data) ? data : (data.results || []))
     } catch (err) {
@@ -510,12 +557,6 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
       setJobTitles(tRes.data || [])
     } catch (err) {
       console.error('Failed to fetch job titles', err)
-    }
-    try {
-      const sRes = await api.get('job-orders/staff-options/')
-      setStaffOptions(sRes.data || [])
-    } catch (err) {
-      console.error('Failed to fetch staff options', err)
     }
     try {
       const pRes = await api.get('project-plans/', { params: { nopage: 'true' } })
@@ -531,13 +572,6 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
       setAssignableAdmins(aRes.data || [])
     } catch (err) {
       console.error('Failed to fetch assignable admins', err)
-    }
-    try {
-      const spRes = await api.get('salespersons/', { params: { nopage: 'true' } })
-      const spData = spRes.data
-      setSalespersons(Array.isArray(spData) ? spData : (spData.results || []))
-    } catch (err) {
-      console.error('Failed to fetch salespersons', err)
     }
   }
 
@@ -841,6 +875,18 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
     setAddingExpense(false)
     setEditingExpenseId(null)
     setAddingPayment(false)
+    if (job) {
+      // Fetch full job details (including attachments) since list view strips blobs for speed
+      const listJob = job
+      api.get(`job-orders/${job.id}/`)
+        .then(res => _populateEditForm(res.data))
+        .catch(() => _populateEditForm(listJob))
+    } else {
+      _populateEditForm(null)
+    }
+  }
+
+  const _populateEditForm = (job) => {
     if (job) {
       setEditingJob(job)
       const initialDescriptions = job.description 
@@ -2501,8 +2547,8 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
                                 {isAdmin && adminTab === 'assigned' ? (
                                   <div style={{ display: 'flex', gap: '6px', alignItems: 'center', justifyContent: 'flex-end', width: '100%' }}>
                                     {(() => {
-                                      const jobAtts = getJobAttachments(job)
-                                      if (jobAtts.length === 0) return null
+                                      const hasAtts = getJobAttachments(job).length > 0 || job.has_attachment
+                                      if (!hasAtts) return null
                                       return (
                                         <button 
                                           type="button"
@@ -2525,9 +2571,9 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
                                           }}
                                           onClick={(e) => {
                                             e.stopPropagation()
-                                            handleOpenAttachmentPreview(jobAtts, 0)
+                                            handlePreviewJobAttachments(job)
                                           }}
-                                          title={`View all ${jobAtts.length} attached photos/files`}
+                                          title="View attached photos/files"
                                           aria-label="View Attachments"
                                           onMouseEnter={(e) => {
                                             e.currentTarget.style.color = 'var(--text, #0A0A0A)'
@@ -2539,7 +2585,6 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
                                           }}
                                         >
                                           <Paperclip size={15} strokeWidth={1.8} />
-                                          <span style={{ fontSize: '11px', fontWeight: 600 }}>{jobAtts.length}</span>
                                         </button>
                                       )
                                     })()}
@@ -2632,8 +2677,8 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
                                 ) : (
                                   <div style={{ display: 'flex', gap: '6px', alignItems: 'center', justifyContent: 'flex-end', width: '100%' }}>
                                     {(() => {
-                                      const jobAtts = getJobAttachments(job)
-                                      if (jobAtts.length === 0) return null
+                                      const hasAtts = getJobAttachments(job).length > 0 || job.has_attachment
+                                      if (!hasAtts) return null
                                       return (
                                         <button 
                                           type="button"
@@ -2656,9 +2701,9 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
                                           }}
                                           onClick={(e) => {
                                             e.stopPropagation()
-                                            handleOpenAttachmentPreview(jobAtts, 0)
+                                            handlePreviewJobAttachments(job)
                                           }}
-                                          title={`View all ${jobAtts.length} attached photos/files`}
+                                          title="View attached photos/files"
                                           aria-label="View Attachments"
                                           onMouseEnter={(e) => {
                                             e.currentTarget.style.color = 'var(--text, #0A0A0A)'
@@ -2670,9 +2715,6 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
                                           }}
                                         >
                                           <Paperclip size={15} strokeWidth={1.8} />
-                                          {jobAtts.length > 1 && (
-                                            <span style={{ fontSize: '11px', fontWeight: 600 }}>{jobAtts.length}</span>
-                                          )}
                                         </button>
                                       )
                                     })()}
@@ -2845,16 +2887,16 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
                                   </div>
                                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                                     {(() => {
-                                      const attList = getJobAttachments(job)
-                                      if (attList.length === 0) return null
+                                      const hasAtts = getJobAttachments(job).length > 0 || job.has_attachment
+                                      if (!hasAtts) return null
                                       return (
                                         <button
                                           type="button"
                                           onClick={(e) => {
                                             e.stopPropagation()
-                                            handleOpenAttachmentPreview(attList, 0)
+                                            handlePreviewJobAttachments(job)
                                           }}
-                                          title={`View ${attList.length} attachment(s)`}
+                                          title="View attachment(s)"
                                           style={{
                                             background: 'none',
                                             border: 'none',
@@ -2868,9 +2910,6 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
                                           }}
                                         >
                                           <Paperclip size={13} />
-                                          {attList.length > 1 && (
-                                            <span style={{ fontSize: '11px', fontWeight: 600 }}>{attList.length}</span>
-                                          )}
                                         </button>
                                       )
                                     })()}

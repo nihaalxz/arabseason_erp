@@ -148,8 +148,11 @@ export default function CashbookLabour({
   const [loading, setLoading] = useState(() => (!initialLabourList || initialLabourList.length === 0))
 
   // Sync initialLabourList when received or updated
+  const initialLabourRef = useRef(initialLabourList)
   useEffect(() => {
-    if (initialLabourList && initialLabourList.length > 0) {
+    if (initialLabourList && initialLabourList.length > 0 && initialLabourList !== initialLabourRef.current) {
+      initialLabourRef.current = initialLabourList
+      labourCountRef.current = initialLabourList.length
       setLabourEntries(initialLabourList)
       setLoading(false)
     }
@@ -231,31 +234,39 @@ export default function CashbookLabour({
     }
   }, [])
 
-  // Fetch Labour Entries with pagination
-  const fetchLabourEntries = useCallback(async () => {
+  const isFetchingLabourRef = useRef(false)
+  const labourCountRef = useRef(0)
+
+  // Fetch Labour Entries without loop
+  const fetchLabourEntries = useCallback(async (notifyParent = false) => {
+    if (isFetchingLabourRef.current) return
+    isFetchingLabourRef.current = true
     try {
-      setLoading(prev => labourEntries.length === 0 ? true : prev)
+      setLoading(prev => labourCountRef.current === 0 ? true : prev)
       const res = await api.get('labours/?page_size=50')
       const raw = res.data?.results || res.data || []
       const list = Array.isArray(raw) ? raw : []
+      labourCountRef.current = list.length
       setLabourEntries(list)
-      if (onRefreshLabour) onRefreshLabour(list)
+      if (notifyParent && onRefreshLabour) onRefreshLabour(list)
     } catch (err) {
       console.warn('Failed to load labour entries, trying fallback:', err)
       try {
         const res2 = await api.get('labours/?page_size=25')
         const raw2 = res2.data?.results || res2.data || []
         const list2 = Array.isArray(raw2) ? raw2 : []
+        labourCountRef.current = list2.length
         setLabourEntries(list2)
-        if (onRefreshLabour) onRefreshLabour(list2)
+        if (notifyParent && onRefreshLabour) onRefreshLabour(list2)
       } catch (e2) {
         console.error('Failed to load labour entries fallback:', e2)
-        if (labourEntries.length === 0) showError('Failed to load labour entries.')
+        if (labourCountRef.current === 0) showError('Failed to load labour entries.')
       }
     } finally {
+      isFetchingLabourRef.current = false
       setLoading(false)
     }
-  }, [onRefreshLabour, labourEntries.length])
+  }, [onRefreshLabour])
 
   // Fetch Job Orders for dropdown
   const fetchJobOrders = useCallback(async () => {

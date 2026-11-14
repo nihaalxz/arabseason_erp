@@ -380,7 +380,13 @@ class JobOrderSerializer(serializers.ModelSerializer):
 
         return super().validate(attrs)
 
+    def _is_list_view(self):
+        request = self.context.get('request')
+        return request is not None and request.parser_context.get('kwargs', {}).get('pk') is None
+
     def get_advance_payment_source(self, obj):
+        if self._is_list_view():
+            return None
         payments = getattr(obj, 'customer_payments', None)
         payment_list = payments.all() if payments is not None else obj.customer_payments.all()
         adv_payment = None
@@ -518,7 +524,8 @@ class JobOrderSerializer(serializers.ModelSerializer):
         return round(float(obj.prior_balance or 0) + float(obj.total_amount or 0), 2)
 
     def get_payment_history(self, obj):
-        # Limit history in list view to keep it fast, using in-memory prefetched list
+        if self._is_list_view():
+            return []
         payments = list(obj.customer_payments.all())[:10]
         return [
             {
@@ -530,7 +537,13 @@ class JobOrderSerializer(serializers.ModelSerializer):
         ]
 
     def get_purchase_expenses(self, obj):
-        expenses = obj.expenses.all()
+        if self._is_list_view():
+            return 0.0
+        if hasattr(obj, '_cached_purchase_expenses'):
+            return obj._cached_purchase_expenses
+        expenses = getattr(obj, '_prefetched_objects_cache', {}).get('expenses', None)
+        if expenses is None:
+            expenses = list(obj.expenses.all())
         purchase_cats = ['purchase', 'material', 'project material', 'raw material', 'supplies']
         purchase_sum = sum(
             float(e.amount) for e in expenses 
@@ -538,34 +551,72 @@ class JobOrderSerializer(serializers.ModelSerializer):
                (e.type and e.type.strip().lower() in purchase_cats) or 
                not (e.category and e.category.strip().lower() in ['labor', 'labour', 'vendor', 'subcontractor'])
         )
-        return round(purchase_sum, 2)
+        res = round(purchase_sum, 2)
+        obj._cached_purchase_expenses = res
+        return res
 
     def get_vendor_labor_costs(self, obj):
-        labour_costs = sum(float(l.payment_amount) for l in obj.labours.all())
+        if self._is_list_view():
+            return 0.0
+        if hasattr(obj, '_cached_vendor_labor_costs'):
+            return obj._cached_vendor_labor_costs
+        labours = getattr(obj, '_prefetched_objects_cache', {}).get('labours', None)
+        if labours is None:
+            labours = list(obj.labours.all())
+        labour_costs = sum(float(l.payment_amount) for l in labours)
+
+        expenses = getattr(obj, '_prefetched_objects_cache', {}).get('expenses', None)
+        if expenses is None:
+            expenses = list(obj.expenses.all())
         labor_expenses = sum(
-            float(e.amount) for e in obj.expenses.all()
+            float(e.amount) for e in expenses
             if (e.category and e.category.strip().lower() in ['labor', 'labour', 'vendor', 'subcontractor']) or 
                (e.type and e.type.strip().lower() in ['labor', 'labour', 'vendor', 'subcontractor'])
         )
-        vendor_payments = sum(float(vp.amount) for vp in obj.vendor_payments.all())
-        uncovered_vp = max(0.0, vendor_payments - labor_expenses)
-        return round(labor_expenses + labour_costs + uncovered_vp, 2)
+
+        vendor_payments = getattr(obj, '_prefetched_objects_cache', {}).get('vendor_payments', None)
+        if vendor_payments is None:
+            vendor_payments = list(obj.vendor_payments.all())
+        vp_sum = sum(float(vp.amount) for vp in vendor_payments)
+        uncovered_vp = max(0.0, vp_sum - labor_expenses)
+        res = round(labor_expenses + labour_costs + uncovered_vp, 2)
+        obj._cached_vendor_labor_costs = res
+        return res
 
     def get_total_cost(self, obj):
-        return round(self.get_purchase_expenses(obj) + self.get_vendor_labor_costs(obj), 2)
+        if self._is_list_view():
+            return 0.0
+        if hasattr(obj, '_cached_total_cost'):
+            return obj._cached_total_cost
+        val = round(self.get_purchase_expenses(obj) + self.get_vendor_labor_costs(obj), 2)
+        obj._cached_total_cost = val
+        return val
 
     def get_gross_margin(self, obj):
+        if self._is_list_view():
+            return 0.0
+        if hasattr(obj, '_cached_gross_margin'):
+            return obj._cached_gross_margin
         tot = float(obj.total_amount or 0)
-        return round(tot - self.get_total_cost(obj), 2)
+        val = round(tot - self.get_total_cost(obj), 2)
+        obj._cached_gross_margin = val
+        return val
 
     def get_margin_percentage(self, obj):
+        if self._is_list_view():
+            return 0.0
         tot = float(obj.total_amount or 0)
         if tot <= 0:
             return 0.0
         return round((self.get_gross_margin(obj) / tot) * 100, 2)
 
     def get_linked_project(self, obj):
-        p_plan = obj.project_plans.first()
+        if self._is_list_view():
+            return {'id': None, 'title': obj.project_name, 'status': 'Linked'} if obj.project_name else None
+        plans = getattr(obj, '_prefetched_objects_cache', {}).get('project_plans', None)
+        if plans is None:
+            plans = list(obj.project_plans.all())
+        p_plan = plans[0] if plans else None
         if p_plan:
             return {'id': p_plan.id, 'title': p_plan.title, 'status': p_plan.status}
         if obj.project_name:
@@ -575,6 +626,24 @@ class JobOrderSerializer(serializers.ModelSerializer):
     def to_representation(self, instance):
         data = super().to_representation(instance)
         cf = instance.custom_fields if isinstance(instance.custom_fields, dict) else {}
+
+        # Detect list view — strip heavy base64 blobs for speed
+        if self._is_list_view():
+            # List view: strip attachment blobs, keep lightweight metadata only
+            has_att = bool(data.get('attachment') or cf.get('attachment') or
+                          (isinstance(cf.get('attachments'), list) and len(cf.get('attachments', [])) > 0))
+            data['attachment'] = ''
+            data['attachments'] = []
+            data['has_attachment'] = has_att
+            data['attachment_name'] = data.get('attachment_name') or cf.get('attachment_name', '')
+            data['attachment_type'] = data.get('attachment_type') or cf.get('attachment_type', '')
+            # Strip blobs from custom_fields too
+            if isinstance(data.get('custom_fields'), dict):
+                data['custom_fields'] = {k: v for k, v in data['custom_fields'].items()
+                                          if k not in ('attachments', 'attachment')}
+            return data
+
+        # Detail view: include full attachment data
         if not data.get('attachment') and cf:
             if cf.get('attachment'):
                 data['attachment'] = cf.get('attachment')
@@ -598,6 +667,13 @@ class JobOrderSerializer(serializers.ModelSerializer):
             }]
         else:
             data['attachments'] = []
+
+        data['has_attachment'] = bool(data.get('attachment'))
+
+        # Prevent duplicate giant base64 attachments in custom_fields
+        if isinstance(data.get('custom_fields'), dict):
+            clean_cf = {k: v for k, v in data['custom_fields'].items() if k not in ('attachments', 'attachment')}
+            data['custom_fields'] = clean_cf
 
         return data
 
