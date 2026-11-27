@@ -1,9 +1,6 @@
-version: '3.8'
-
 services:
   db:
     image: mariadb:10.11
-    container_name: erp_mariadb
     restart: always
     command:
       - --skip-name-resolve
@@ -25,9 +22,8 @@ services:
 
   backend:
     build:
-      context: /data/coolify/erp/backend
+      context: ./backend
       dockerfile: Dockerfile
-    container_name: erp_backend
     restart: always
     command: sh -c "python manage.py migrate && gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 4 --worker-class gthread --threads 4 --timeout 120"
     environment:
@@ -36,16 +32,15 @@ services:
       - DATABASE_URL=mysql://erp_user:ArabSeasonSecure2026!@db:3306/erp_db
       - ALLOWED_HOSTS=*
       - CORS_ALLOW_ALL_ORIGINS=True
-      - CSRF_TRUSTED_ORIGINS=https://erp.arabseason.info,http://localhost
+      - CSRF_TRUSTED_ORIGINS=https://erp.arabseason.info,https://arabseason.info,http://localhost
     depends_on:
       db:
         condition: service_healthy
 
   frontend:
     build:
-      context: /data/coolify/erp/frontend
+      context: ./frontend
       dockerfile: Dockerfile
-    container_name: erp_frontend
     restart: always
     ports:
       - "3000:80"
@@ -54,3 +49,5 @@ services:
 
 volumes:
   mariadb_data:
+    external: true
+    name: psudgnvjsn8i8gn8zunbakhh_mariadb-data
