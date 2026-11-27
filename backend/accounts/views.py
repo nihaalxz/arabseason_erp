@@ -20,6 +20,13 @@ from .models import CustomUser
 from rest_framework import exceptions
 from django.db.models import Q
 
+def _resolve_is_cash_staff(user):
+    if getattr(user, 'is_staff', False) or getattr(user, 'is_superuser', False) or getattr(user, 'role', '') == 'Admin':
+        return False
+    normalized = [str(p).lower() for p in (getattr(user, 'access_list', None) or [])]
+    return bool('cash_staff' in normalized or 'cashbook_staff' in normalized)
+
+
 class MyTokenObtainPairSerializer(TokenObtainPairSerializer):
     def validate(self, attrs):
         username_or_email = (attrs.get(self.username_field) or '').strip()
@@ -58,7 +65,7 @@ class MyTokenObtainPairSerializer(TokenObtainPairSerializer):
                 'last_name': user.last_name,
                 'email': user.email,
                 'is_admin': user.is_staff or user.is_superuser or user.role == 'Admin',
-                'is_cash_staff': getattr(user, 'is_cash_staff', False) or 'cash_staff' in (getattr(user, 'access_list', []) or []) or 'cashbook_staff' in (getattr(user, 'access_list', []) or []),
+                'is_cash_staff': _resolve_is_cash_staff(user),
                 'role': user.role,
                 'access_list': user.access_list
             }
@@ -84,7 +91,7 @@ def check_auth_view(request):
                 'first_name': request.user.first_name,
                 'last_name': request.user.last_name,
                 'is_admin': request.user.is_staff or request.user.is_superuser or request.user.role == 'Admin',
-                'is_cash_staff': getattr(request.user, 'is_cash_staff', False) or 'cash_staff' in (getattr(request.user, 'access_list', []) or []) or 'cashbook_staff' in (getattr(request.user, 'access_list', []) or []),
+                'is_cash_staff': _resolve_is_cash_staff(request.user),
                 'role': request.user.role,
                 'access_list': request.user.access_list
             }

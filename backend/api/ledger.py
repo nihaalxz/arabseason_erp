@@ -364,14 +364,11 @@ def build_vendor_ledger(vendor_or_id, start_date=None, end_date=None, search=Non
                 'labour_id': lab.id,
             })
 
-    # 4. Job order contract allowance per assigned non-cancelled job (Debit)
-    # max(0, job.total_amount - vendor expenses on that job) when > 0
-    assigned_jobs = vendor.job_orders.exclude(status='Cancelled').prefetch_related('expenses')
+    # 4. Job order contract per assigned non-cancelled job (Debit)
+    assigned_jobs = vendor.job_orders.exclude(status='Cancelled')
     for j in assigned_jobs:
-        vexps = sum(float(e.amount or 0) for e in j.expenses.all() if e.vendor_id == vendor.id)
-        allowance = max(0.0, float(j.total_amount or 0) - vexps)
-        allowance = round(allowance, 2)
-        if allowance > 0:
+        j_amt = round(float(j.total_amount or 0), 2)
+        if j_amt > 0:
             j_date = j.created_at.date() if j.created_at else datetime.date.today()
             all_items.append({
                 'raw_id': j.id,
@@ -379,10 +376,10 @@ def build_vendor_ledger(vendor_or_id, start_date=None, end_date=None, search=Non
                 'date': j_date,
                 'ref': j.order_id or f"JOB-{j.id}",
                 'type': 'job_allowance',
-                'type_label': 'Contract Allowance',
+                'type_label': 'Job Contract',
                 'type_priority': 1,
-                'description': f"Job order contract allowance ({j.order_id} - {j.title})",
-                'debit': allowance,
+                'description': f"Job order contract ({j.order_id} - {j.title})",
+                'debit': j_amt,
                 'credit': 0.0,
                 'status': j.status,
                 'job_order_id': j.id,

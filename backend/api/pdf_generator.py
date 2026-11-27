@@ -870,6 +870,8 @@ class UniversalPDFGenerator:
         party_cell = [Spacer(1, 16.70), party_p]
 
         meta_rows = []
+        max_l_w = 0.0
+        max_v_w = 0.0
         if meta_pairs:
             for lbl, val in meta_pairs:
                 if not val:
@@ -877,6 +879,8 @@ class UniversalPDFGenerator:
                 v_str = str(val).strip()
                 if v_str in ('', '-', 'None', 'null', 'N/A', 'Tel: -', 'Contact: -'):
                     continue
+                max_l_w = max(max_l_w, stringWidth(f"{lbl} :", font_reg, 8.5))
+                max_v_w = max(max_v_w, stringWidth(v_str, font_reg, 8.5))
                 meta_rows.append([
                     Paragraph(f"{lbl} :", ParagraphStyle('ML', fontName=font_reg, fontSize=8.5, leading=10.5, alignment=2, textColor=colors.HexColor('#727272'))),
                     Paragraph(v_str, ParagraphStyle('MV', fontName=font_reg, fontSize=8.5, leading=10.5, alignment=2, textColor=colors.HexColor('#333333')))
@@ -885,24 +889,21 @@ class UniversalPDFGenerator:
         party_col_w = 230.00
         meta_col_w = doc_width - party_col_w
         if meta_rows:
-            # Tightened Y-axis spacing: reduced from 19.05 to 12.0
+            # Tightened Y-axis & horizontal label-value spacing (flush right against margin)
             rhs = [12.0] * 2 if len(meta_rows) == 2 else None
-            max_l_w = 0.0
-            if meta_pairs:
-                for ml, mv in meta_pairs:
-                    if ml:
-                        max_l_w = max(max_l_w, stringWidth(f"{ml} :", font_reg, 8.5))
-
-            lbl_col_w = max(70.0, min(95.0, max_l_w + 8.0))
-            val_col_w = meta_col_w - lbl_col_w
+            lbl_col_w = max(55.0, min(110.0, max_l_w + 8.0))
+            val_col_w = max(50.0, min(meta_col_w - lbl_col_w, max_v_w + 10.0))
 
             meta_table = Table(meta_rows, colWidths=[lbl_col_w, val_col_w], rowHeights=rhs)
+            meta_table.hAlign = 'RIGHT'
             meta_table.setStyle(TableStyle([
                 ('VALIGN', (0,0), (-1,-1), 'TOP'),
-                ('TOPPADDING', (0,0), (-1,-1), 0.5),    # Reduced from 1.5
-                ('BOTTOMPADDING', (0,0), (-1,-1), 0.5), # Reduced from 1.5
-                ('LEFTPADDING', (0,0), (-1,-1), 0),
-                ('RIGHTPADDING', (0,0), (-1,-1), 0.78),
+                ('TOPPADDING', (0,0), (-1,-1), 0.5),
+                ('BOTTOMPADDING', (0,0), (-1,-1), 0.5),
+                ('LEFTPADDING', (0,0), (0,-1), 0),
+                ('RIGHTPADDING', (0,0), (0,-1), 6.0),
+                ('LEFTPADDING', (1,0), (1,-1), 2.0),
+                ('RIGHTPADDING', (1,0), (1,-1), 0.78),
             ]))
             meta_cell = meta_table
         else:
@@ -911,6 +912,7 @@ class UniversalPDFGenerator:
         party_meta_table = Table([[party_cell, meta_cell]], colWidths=[party_col_w, meta_col_w])
         party_meta_table.setStyle(TableStyle([
             ('VALIGN', (0,0), (-1,-1), 'TOP'),
+            ('ALIGN', (1,0), (1,0), 'RIGHT'),
             ('LEFTPADDING', (0,0), (-1,-1), 0),
             ('RIGHTPADDING', (0,0), (-1,-1), 0),
             ('TOPPADDING', (0,0), (-1,-1), 0),
@@ -2856,6 +2858,54 @@ class UniversalPDFGenerator:
         buffer.close()
         return pdf_data
 
+    def generate_salary_voucher_pdf(self, salary):
+        """
+        Generates an official salary payment voucher PDF for a SalaryPayment instance.
+        """
+        particulars = []
+        base = float(salary.base_salary or 0)
+        ot_amt = float(salary.overtime_amount or 0)
+        ot_hrs = float(salary.overtime_hours or 0)
+        paid = float(salary.amount or 0)
+
+        if base > 0:
+            particulars.append({
+                'item': f"Base Salary - {salary.paid_month}",
+                'qty': '1',
+                'rate': f"{base:,.2f}",
+                'amount': f"{base:,.2f}"
+            })
+        if ot_amt > 0:
+            rate_str = f"{(ot_amt / ot_hrs):,.2f}" if ot_hrs > 0 else f"{ot_amt:,.2f}"
+            particulars.append({
+                'item': f"Overtime ({ot_hrs:g} hrs) - {salary.paid_month}",
+                'qty': f"{ot_hrs:g}" if ot_hrs > 0 else '1',
+                'rate': rate_str,
+                'amount': f"{ot_amt:,.2f}"
+            })
+        if not particulars:
+            particulars.append({
+                'item': f"Salary Payment - {salary.paid_month}",
+                'qty': '1',
+                'rate': f"{paid:,.2f}",
+                'amount': f"{paid:,.2f}"
+            })
+
+        voucher_data = {
+            'voucherType': 'PAYMENT VOUCHER - SALARY DISBURSEMENT',
+            'voucherNo': f"SAL-{salary.id}",
+            'date': str(salary.payment_date),
+            'amount': paid,
+            'payeeName': salary.staff_name,
+            'payeeRole': 'Staff / Employee',
+            'paymentMode': 'Cash / Bank Transfer',
+            'category': 'Salary & Payroll',
+            'description': f"Disbursement of salary for {salary.staff_name} for the period {salary.paid_month}. Total salary owed: {float(salary.total_salary or 0):,.2f} SAR.",
+            'particulars': particulars,
+            'notes': salary.description or ''
+        }
+        return self.generate_payment_voucher_pdf(voucher_data)
+
     def generate_payment_voucher_pdf(self, voucher_data):
         """
         Generates an official corporate Payment / Receipt / Agreement Voucher PDF
@@ -2869,6 +2919,21 @@ class UniversalPDFGenerator:
            double signature on Payment/Receipt vouchers.
         Strictly enforces: no '-' fields, voucher number once, date once, total once.
         """
+        v_type = voucher_data.get('voucherType') or 'Payment Voucher'
+        v_no = voucher_data.get('voucherNo') or f"VCH-{datetime.now().strftime('%Y%m%d%H%M')}"
+        v_date = voucher_data.get('date') or datetime.now().strftime('%Y-%m-%d')
+        v_type_upper = v_type.upper()
+        is_statement = ('STATEMENT' in v_type_upper)
+
+        payee_name = (
+            voucher_data.get('payeeName') or 
+            voucher_data.get('partyName') or 
+            voucher_data.get('customer_name') or 
+            voucher_data.get('vendor_name') or 
+            'Valued Client'
+        )
+        pdf_title = f"{v_type.title()} - {v_no} - {payee_name}"
+
         buffer = BytesIO()
         doc = BaseDocTemplate(
             buffer,
@@ -2876,7 +2941,11 @@ class UniversalPDFGenerator:
             leftMargin=45.60,
             rightMargin=34.79,
             topMargin=55.15,
-            bottomMargin=50.03
+            bottomMargin=50.03,
+            title=pdf_title,
+            author="Arab Season",
+            subject=v_type,
+            creator="Arab Season ERP"
         )
         frame = Frame(
             45.60, 50.03, 515.03, 841.69 - 55.15 - 50.03,
@@ -2888,28 +2957,17 @@ class UniversalPDFGenerator:
         doc_width = 515.03
         elements = []
 
-        v_type = voucher_data.get('voucherType') or 'Payment Voucher'
-        v_no = voucher_data.get('voucherNo') or f"VCH-{datetime.now().strftime('%Y%m%d%H%M')}"
-        v_date = voucher_data.get('date') or datetime.now().strftime('%Y-%m-%d')
-        v_type_upper = v_type.upper()
-        is_statement = ('STATEMENT' in v_type_upper)
-
         # 1. Header
         title_clean = v_type.upper()
+        formatted_v_date = format_doc_date(v_date)
 
-        # 1. Header (Vouchers do not repeat title under the header; number is displayed in meta block)
-        header = self.build_reference_header(doc_width, title_clean, "")
+        # Show Date directly beneath the Voucher title (top-right header)
+        header_date_str = f"Date : {formatted_v_date}" if formatted_v_date else ""
+        header = self.build_reference_header(doc_width, title_clean, header_date_str)
         elements.append(header)
         elements.append(Spacer(1, 67.66))
 
         # 2. Party & Meta
-        payee_name = (
-            voucher_data.get('payeeName') or 
-            voucher_data.get('partyName') or 
-            voucher_data.get('customer_name') or 
-            voucher_data.get('vendor_name') or 
-            'Valued Client'
-        )
         payee_role = voucher_data.get('payeeRole') or ''
         payee_phone = voucher_data.get('payeePhone') or ''
         account_name = voucher_data.get('accountName') or ''
@@ -2948,7 +3006,6 @@ class UniversalPDFGenerator:
 
         meta_pairs = [
             ("Voucher No", str(v_no)),
-            ("Date", format_doc_date(v_date))
         ]
         job_order_ref = voucher_data.get('jobOrder') or voucher_data.get('job_order') or voucher_data.get('job')
         if job_order_ref and str(job_order_ref).strip() not in ('', '-', 'None', 'null'):
@@ -3250,7 +3307,7 @@ class UniversalPDFGenerator:
             )
             totals_block.keepWithNext = True
             elements.append(totals_block)
-            elements.append(Spacer(1, 23.00))
+            elements.append(Spacer(1, 130.00 if len(particulars) <= 3 else 60.00))
 
             sig_style = 'double' if any(k in v_type_upper for k in ['PAYMENT', 'RECEIPT', 'SALARY']) else 'single'
             sigs = self.build_reference_signatures_and_notes(

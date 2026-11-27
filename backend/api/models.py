@@ -164,13 +164,25 @@ class JobOrder(models.Model):
 
     assigned_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='delegated_job_orders', help_text="Staff member who created and delegated the job order")
 
-    assignment_status = models.CharField(max_length=30, choices=(('unassigned', 'Unassigned'), ('pending', 'Pending Acceptance'), ('accepted', 'Accepted'), ('rejected', 'Rejected')), default='unassigned', db_index=True)
+    assignment_status = models.CharField(max_length=30, choices=(('unassigned', 'Unassigned'), ('pending', 'Pending Acceptance'), ('accepted', 'Accepted'), ('rejected', 'Rejected'), ('cancelled', 'Cancelled')), default='unassigned', db_index=True)
 
     assigned_at = models.DateTimeField(null=True, blank=True)
 
     accepted_at = models.DateTimeField(null=True, blank=True)
 
     original_creator_name = models.CharField(max_length=255, blank=True, null=True, help_text="Historical record of staff creator name retained after acceptance")
+
+    # ── Cancellation Request & Approval Fields ──
+    CANCELLATION_STATUS_CHOICES = (
+        ('none', 'None'),
+        ('pending', 'Pending Approval'),
+        ('approved', 'Approved'),
+        ('rejected', 'Rejected'),
+    )
+    cancellation_status = models.CharField(max_length=20, choices=CANCELLATION_STATUS_CHOICES, default='none', db_index=True)
+    cancellation_requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='cancellation_requested_jobs')
+    cancellation_requested_at = models.DateTimeField(null=True, blank=True)
+    cancellation_request_reason = models.TextField(blank=True, default='')
 
     attachment = models.TextField(blank=True, default='')
 
@@ -730,6 +742,8 @@ class ProjectPlan(models.Model):
 
     workers = models.JSONField(default=list, blank=True)
 
+    images = models.JSONField(default=list, blank=True)
+
     status = models.CharField(max_length=50, choices=STATUS_CHOICES, default='Planned')
 
     start_date = models.DateField(null=True, blank=True)
@@ -757,7 +771,7 @@ class ProjectPlan(models.Model):
 
 
 class SalaryPayment(models.Model):
-
+    staff = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='salary_vouchers')
     staff_name = models.CharField(max_length=255)
 
     paid_month = models.CharField(max_length=50)
@@ -775,6 +789,12 @@ class SalaryPayment(models.Model):
     payment_date = models.DateField()
 
     description = models.TextField(blank=True)
+
+    created_via = models.CharField(
+        max_length=20,
+        default='salary',
+        choices=[('salary', 'Salary Page'), ('cashbook', 'Cashbook')]
+    )
 
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='salary_payments')
 
@@ -944,52 +964,395 @@ class CashBookEntry(models.Model):
 
 
 
-class StaffTimesheet(models.Model):
 
-    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='timesheets')
+class Shift(models.Model):
+    OT_MODE_CHOICES = (
+        ('BEYOND_TOTAL', 'Beyond Scheduled Total Hours'),
+        ('OUTSIDE_SEGMENTS', 'Outside Scheduled Windows'),
+    )
+    OT_THRESHOLD_MODE_CHOICES = (
+        ('ALL_OR_NOTHING', 'All-or-Nothing (All extra time counted once passed threshold)'),
+        ('DEDUCT_BUFFER', 'Deductible Buffer (Only extra minutes exceeding threshold counted)'),
+    )
+    LATE_COUNT_MODE_CHOICES = (
+        ('FULL_AFTER_GRACE', 'Count Full Minutes From Start After Grace Breached'),
+        ('BEYOND_GRACE', 'Count Only Minutes Beyond Grace Period'),
+    )
 
-    staff_name = models.CharField(max_length=255)
-
-    date = models.DateField()
-
-    in_time = models.CharField(max_length=50, blank=True, default='')
-
-    lunch_time = models.CharField(max_length=50, blank=True, default='')
-
-    out_time = models.CharField(max_length=50, blank=True, default='')
-
-    debit = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
-
-    credit = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
-
-    overtime_hours = models.DecimalField(max_digits=8, decimal_places=2, default=0.00)
-
-    overtime_text = models.CharField(max_length=50, blank=True, default='')
-
-    ot_details = models.TextField(blank=True, default='')
-
-    is_off_day = models.BooleanField(default=False)
-
-    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='created_timesheets')
-
+    name = models.CharField(max_length=100)
+    code = models.CharField(max_length=50, unique=True)
+    description = models.TextField(blank=True, default='')
+    weekly_off = models.JSONField(default=list, help_text="List of weekly off weekday numbers or names [4, 'Friday']")
+    grace_in = models.IntegerField(default=15, help_text="Grace period in minutes for late arrival")
+    grace_out = models.IntegerField(default=15, help_text="Grace period in minutes for early departure")
+    grace_deductible = models.BooleanField(default=False, help_text="If False, full arrival delta is recorded as late once grace is breached. If True, only minutes exceeding grace are recorded.")
+    late_count_mode = models.CharField(max_length=30, choices=LATE_COUNT_MODE_CHOICES, default='FULL_AFTER_GRACE')
+    gap_paid = models.BooleanField(default=False, help_text="Whether time worked during shift gap is paid as regular time")
+    ot_mode = models.CharField(max_length=30, choices=OT_MODE_CHOICES, default='BEYOND_TOTAL')
+    ot_threshold_mode = models.CharField(max_length=30, choices=OT_THRESHOLD_MODE_CHOICES, default='ALL_OR_NOTHING')
+    ot_after_minutes = models.IntegerField(default=30, help_text="Minutes after scheduled hours required before overtime begins accruing")
+    ot_rounding = models.IntegerField(default=15, help_text="Round overtime to nearest N minutes (e.g. 15)")
+    half_day_hours = models.DecimalField(max_digits=5, decimal_places=2, default=4.00)
+    absent_hours = models.DecimalField(max_digits=5, decimal_places=2, default=2.00)
+    max_segment_hours = models.DecimalField(max_digits=5, decimal_places=2, default=8.00)
+    is_default = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True)
+    version = models.IntegerField(default=1)
     created_at = models.DateTimeField(auto_now_add=True)
-
     updated_at = models.DateTimeField(auto_now=True)
 
-
-
     class Meta:
-
-        ordering = ['date', 'created_at', 'id']
-
-
+        ordering = ['name', 'id']
 
     def __str__(self):
+        return f"{self.name} ({self.code})"
 
+
+class ShiftSegment(models.Model):
+    shift = models.ForeignKey(Shift, on_delete=models.CASCADE, related_name='segments')
+    order = models.IntegerField(default=1)
+    name = models.CharField(max_length=100, blank=True, default='Shift Segment')
+    start_time = models.TimeField()
+    end_time = models.TimeField()
+    crosses_midnight = models.BooleanField(default=False)
+    tolerance_early_in = models.IntegerField(default=90, help_text="Max minutes before start time an IN punch will associate with this segment")
+    tolerance_late_out = models.IntegerField(default=180, help_text="Max minutes after end time an OUT punch will associate with this segment")
+
+    class Meta:
+        ordering = ['shift', 'order', 'start_time']
+
+    def __str__(self):
+        return f"{self.shift.name} - Segment {self.order} ({self.start_time} - {self.end_time})"
+
+
+class ShiftAssignment(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='shift_assignments')
+    shift = models.ForeignKey(Shift, on_delete=models.CASCADE, related_name='user_assignments')
+    effective_from = models.DateField()
+    effective_to = models.DateField(null=True, blank=True)
+    notes = models.CharField(max_length=255, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-effective_from', 'user']
+
+    def __str__(self):
+        return f"{self.user.username} -> {self.shift.name} (from {self.effective_from})"
+
+
+class ShiftOverride(models.Model):
+    SCOPE_CHOICES = (
+        ('all', 'All Employees'),
+        ('group', 'Department / Role Group'),
+        ('user', 'Specific User'),
+    )
+
+    scope = models.CharField(max_length=20, choices=SCOPE_CHOICES, default='all')
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, null=True, blank=True, related_name='shift_overrides')
+    target_role = models.CharField(max_length=50, blank=True, default='', help_text="Target role if scope is group")
+    shift = models.ForeignKey(Shift, on_delete=models.CASCADE, related_name='overrides')
+    date_from = models.DateField()
+    date_to = models.DateField()
+    reason = models.CharField(max_length=255, help_text="e.g. Ramadan Hours, Emergency Schedule")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-date_from']
+
+    def __str__(self):
+        return f"{self.reason} ({self.date_from} to {self.date_to}) -> {self.shift.name}"
+
+
+class Holiday(models.Model):
+    date = models.DateField(unique=True)
+    name = models.CharField(max_length=150)
+    is_paid = models.BooleanField(default=True)
+    ot_multiplier = models.DecimalField(max_digits=4, decimal_places=2, default=1.50)
+
+    class Meta:
+        ordering = ['date']
+
+    def __str__(self):
+        return f"{self.date} - {self.name}"
+
+
+class PayrollSettings(models.Model):
+    OT_RATE_MODE_CHOICES = (
+        ('PER_EMPLOYEE_HOURLY', 'Per-Employee Hourly Rate (From EmployeeOTRate Table)'),
+        ('FIXED_HOURLY', 'Fixed Flat Hourly SAR Rate for All Staff'),
+        ('MULTIPLIER', 'Base Salary Multiplier (Formula: Wage Basis / Divisor x Multiplier)'),
+    )
+    WAGE_BASIS_CHOICES = (
+        ('basic', 'Basic Salary Only'),
+        ('total', 'Total Salary (Basic + Allowances)'),
+    )
+    HOURS_SOURCE_CHOICES = (
+        ('shift', 'Scheduled Shift Total Hours'),
+        ('fixed', 'Fixed Working Hours Per Day'),
+    )
+    LATE_COUNT_MODE_CHOICES = (
+        ('FULL_AFTER_GRACE', 'Count Full Minutes From Start After Grace Breached'),
+        ('BEYOND_GRACE', 'Count Only Minutes Beyond Grace Period'),
+    )
+
+    ot_rate_mode = models.CharField(max_length=30, choices=OT_RATE_MODE_CHOICES, default='PER_EMPLOYEE_HOURLY')
+    ot_fixed_rate = models.DecimalField(max_digits=10, decimal_places=2, default=15.00, help_text="Flat hourly OT rate in SAR when in FIXED_HOURLY mode")
+    rest_day_fixed_rate = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True, help_text="Rest day flat hourly OT rate in SAR. Falls back to ot_fixed_rate if null")
+    holiday_fixed_rate = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True, help_text="Holiday flat hourly OT rate in SAR. Falls back to ot_fixed_rate if null")
+    currency = models.CharField(max_length=10, default='SAR')
+    drift_threshold_minutes = models.IntegerField(default=5, help_text="Max acceptable difference in minutes between kiosk device time and server time")
+
+    ot_multiplier = models.DecimalField(max_digits=4, decimal_places=2, default=1.50, help_text="Overtime multiplier (used in MULTIPLIER mode)")
+    rest_day_multiplier = models.DecimalField(max_digits=4, decimal_places=2, default=1.50)
+    holiday_multiplier = models.DecimalField(max_digits=4, decimal_places=2, default=1.50)
+    hourly_divisor = models.IntegerField(default=240, help_text="Divisor to calculate hourly rate: monthly wage / divisor (e.g. 240 for 30x8)")
+    working_days_per_month = models.IntegerField(default=30)
+    scheduled_hours_per_day = models.DecimalField(max_digits=4, decimal_places=2, default=8.00)
+    wage_basis = models.CharField(max_length=20, choices=WAGE_BASIS_CHOICES, default='basic')
+    hours_per_day_source = models.CharField(max_length=20, choices=HOURS_SOURCE_CHOICES, default='shift')
+    late_deduction_enabled = models.BooleanField(default=False)
+    late_deduction_rate = models.DecimalField(max_digits=5, decimal_places=2, default=0.00)
+    late_count_mode = models.CharField(max_length=30, choices=LATE_COUNT_MODE_CHOICES, default='FULL_AFTER_GRACE')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Payroll Settings"
+        verbose_name_plural = "Payroll Settings"
+
+    @classmethod
+    def get_settings(cls):
+        obj, _ = cls.objects.get_or_create(id=1)
+        return obj
+
+
+class EmployeeOTRate(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='ot_rates')
+    hourly_rate = models.DecimalField(max_digits=10, decimal_places=2, help_text="Standard hourly OT rate in SAR")
+    rest_day_rate = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True, help_text="Rest day (Friday) hourly OT rate. Falls back to hourly_rate if null")
+    holiday_rate = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True, help_text="Holiday hourly OT rate. Falls back to hourly_rate if null")
+    effective_from = models.DateField()
+    effective_to = models.DateField(null=True, blank=True)
+    set_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    set_at = models.DateTimeField(auto_now_add=True)
+    note = models.CharField(max_length=255, blank=True, default='')
+
+    class Meta:
+        ordering = ['-effective_from', 'user']
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+        import datetime
+        if self.effective_to and self.effective_to < self.effective_from:
+            raise ValidationError("effective_to cannot be earlier than effective_from")
+        
+        # Check for overlapping ranges for the same user
+        qs = EmployeeOTRate.objects.filter(user=self.user)
+        if self.pk:
+            qs = qs.exclude(pk=self.pk)
+        
+        for other in qs:
+            other_start = other.effective_from
+            other_end = other.effective_to or datetime.date(9999, 12, 31)
+            my_start = self.effective_from
+            my_end = self.effective_to or datetime.date(9999, 12, 31)
+
+            if my_start <= other_end and my_end >= other_start:
+                raise ValidationError(f"Overlapping OT rate range with existing period ({other.effective_from} to {other.effective_to or 'ongoing'})")
+
+    def save(self, *args, **kwargs):
+        self.clean()
+        super().save(*args, **kwargs)
+
+    def get_effective_rate(self, day_type='REGULAR'):
+        if day_type == 'REST_DAY' and self.rest_day_rate is not None:
+            return self.rest_day_rate
+        elif day_type == 'HOLIDAY' and self.holiday_rate is not None:
+            return self.holiday_rate
+        return self.hourly_rate
+
+    def __str__(self):
+        return f"{self.user.username}: {self.hourly_rate} SAR/hr (from {self.effective_from})"
+
+
+class AuditLog(models.Model):
+    action = models.CharField(max_length=100) # e.g. RATE_CHANGE, OT_APPROVAL, MANUAL_EDIT, RECALCULATION
+    model_name = models.CharField(max_length=100)
+    record_id = models.CharField(max_length=100, blank=True, default='')
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)
+    old_value = models.JSONField(default=dict, blank=True)
+    new_value = models.JSONField(default=dict, blank=True)
+    note = models.TextField(blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"[{self.created_at}] {self.action} on {self.model_name} #{self.record_id} by {self.user}" 
+
+
+class StaffPunch(models.Model):
+    SOURCE_CHOICES = (
+        ('kiosk_mfs110', 'Kiosk Mantra MFS110 (L1 RD Service)'),
+        ('kiosk_mfs100', 'Kiosk Mantra MFS100 (L0 Direct Native)'),
+        ('manual', 'Manual Punch Entry'),
+    )
+    PUNCH_TYPE_CHOICES = (
+        ('IN', 'Punch IN'),
+        ('OUT', 'Punch OUT'),
+        ('AUTO', 'Auto Resolved'),
+    )
+
+    client_punch_id = models.CharField(max_length=100, unique=True, db_index=True)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='raw_punches')
+    staff_name = models.CharField(max_length=255)
+    employee_code = models.CharField(max_length=50, blank=True, default='')
+    device_time = models.DateTimeField(db_index=True)
+    server_received_at = models.DateTimeField(auto_now_add=True)
+    device_serial = models.CharField(max_length=100, blank=True, default='')
+    device_model = models.CharField(max_length=50, blank=True, default='MFS110')
+    match_score = models.IntegerField(default=0)
+    source = models.CharField(max_length=30, choices=SOURCE_CHOICES, default='kiosk_mfs110')
+    punch_type = models.CharField(max_length=10, choices=PUNCH_TYPE_CHOICES, default='AUTO')
+    is_recalculated = models.BooleanField(default=False)
+    has_clock_drift = models.BooleanField(default=False)
+    clock_drift_seconds = models.IntegerField(default=0)
+    raw_payload = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        ordering = ['-device_time', '-id']
+
+    def __str__(self):
+        return f"{self.staff_name} - {self.device_time.strftime('%Y-%m-%d %H:%M:%S')} ({self.punch_type})"
+
+
+class StaffTimesheet(models.Model):
+    STATUS_CHOICES = (
+        ('PRESENT', 'Present'),
+        ('HALF_DAY', 'Half Day'),
+        ('ABSENT', 'Absent'),
+        ('ON_LEAVE', 'On Leave'),
+        ('REST_DAY', 'Rest Day'),
+        ('HOLIDAY', 'Holiday'),
+    )
+    SOURCE_CHOICES = (
+        ('BIOMETRIC', 'Biometric Kiosk'),
+        ('MANUAL', 'Manual Entry'),
+        ('GENERATED', 'Bulk Generated'),
+    )
+    OT_STATUS_CHOICES = (
+        ('PENDING', 'Pending Approval'),
+        ('APPROVED', 'Approved'),
+        ('REJECTED', 'Rejected'),
+        ('RATE_MISSING', 'Rate Missing (Blocks Approval)'),
+    )
+    DAY_TYPE_CHOICES = (
+        ('REGULAR', 'Regular Shift'),
+        ('REST_DAY', 'Rest Day (Weekly Off)'),
+        ('HOLIDAY', 'Holiday'),
+    )
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='timesheets')
+    staff_name = models.CharField(max_length=255)
+    date = models.DateField(db_index=True)
+    in_time = models.CharField(max_length=50, blank=True, default='')
+    lunch_time = models.CharField(max_length=50, blank=True, default='')
+    out_time = models.CharField(max_length=50, blank=True, default='')
+    debit = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
+    credit = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
+    overtime_hours = models.DecimalField(max_digits=8, decimal_places=2, default=0.00)
+    overtime_text = models.CharField(max_length=50, blank=True, default='')
+    ot_details = models.TextField(blank=True, default='')
+    is_off_day = models.BooleanField(default=False)
+
+    # Extended Fields for Biometric & Rules Integration
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='PRESENT')
+    source = models.CharField(max_length=20, choices=SOURCE_CHOICES, default='MANUAL')
+    shift = models.ForeignKey(Shift, on_delete=models.SET_NULL, null=True, blank=True, related_name='timesheets')
+    shift_version = models.IntegerField(default=1)
+    total_worked_minutes = models.IntegerField(default=0)
+    total_late_minutes = models.IntegerField(default=0)
+    total_early_leave_minutes = models.IntegerField(default=0)
+    ot_status = models.CharField(max_length=20, choices=OT_STATUS_CHOICES, default='PENDING')
+    ot_day_type = models.CharField(max_length=20, choices=DAY_TYPE_CHOICES, default='REGULAR')
+    ot_approved_rate = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    ot_rate_row = models.ForeignKey('EmployeeOTRate', on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    ot_rate_source = models.CharField(max_length=255, blank=True, default='')
+    ot_approved_hours = models.DecimalField(max_digits=8, decimal_places=2, default=0.00)
+    ot_approved_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+    approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='approved_timesheets')
+    approved_at = models.DateTimeField(null=True, blank=True)
+    has_clock_drift = models.BooleanField(default=False)
+    shift_id_snapshot = models.IntegerField(null=True, blank=True)
+    shift_version_snapshot = models.IntegerField(default=1)
+    is_locked = models.BooleanField(default=False, help_text="Locked once monthly payroll voucher is generated")
+    audit_log = models.JSONField(default=list, blank=True)
+
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='created_timesheets')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['date', 'created_at', 'id']
+
+    def __str__(self):
         return f"{self.staff_name} - {self.date}"
 
 
+class TimesheetSegment(models.Model):
+    STATUS_CHOICES = (
+        ('OK', 'OK'),
+        ('INCOMPLETE', 'Incomplete (Missing IN or OUT)'),
+        ('MANUAL', 'Manual Override'),
+    )
 
+    timesheet = models.ForeignKey(StaffTimesheet, on_delete=models.CASCADE, related_name='segments')
+    order = models.IntegerField(default=1)
+    shift_segment = models.ForeignKey(ShiftSegment, on_delete=models.SET_NULL, null=True, blank=True)
+    in_time = models.CharField(max_length=50, blank=True, default='')
+    out_time = models.CharField(max_length=50, blank=True, default='')
+    in_punch = models.ForeignKey(StaffPunch, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    out_punch = models.ForeignKey(StaffPunch, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    worked_minutes = models.IntegerField(default=0)
+    late_minutes = models.IntegerField(default=0)
+    early_leave_minutes = models.IntegerField(default=0)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='OK')
+
+    class Meta:
+        ordering = ['timesheet', 'order']
+
+    def __str__(self):
+        return f"{self.timesheet} - Segment {self.order} [{self.in_time} - {self.out_time}] ({self.status})"
+
+
+class KioskHeartbeat(models.Model):
+    device_serial = models.CharField(max_length=100, unique=True)
+    device_model = models.CharField(max_length=100, default='Mantra MFS110')
+    app_version = models.CharField(max_length=50, default='1.0.0')
+    scanner_connected = models.BooleanField(default=True)
+    pending_sync_count = models.IntegerField(default=0)
+    last_punch_at = models.DateTimeField(null=True, blank=True)
+    last_seen_at = models.DateTimeField(auto_now=True)
+    ip_address = models.CharField(max_length=100, blank=True, default='')
+
+    class Meta:
+        ordering = ['-last_seen_at']
+
+    @property
+    def is_online(self):
+        from django.utils import timezone
+        import datetime
+        return self.last_seen_at >= timezone.now() - datetime.timedelta(seconds=180)
+
+
+class BiometricEnrollment(models.Model):
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='biometric_enrollment')
+    finger_count = models.IntegerField(default=0)
+    device_serial = models.CharField(max_length=100, blank=True, default='')
+    enrolled_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.user.username}: {self.finger_count} finger(s)"
 
 
 class BankAccount(models.Model):

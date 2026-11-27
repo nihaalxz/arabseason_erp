@@ -8,7 +8,9 @@ from .models import (
     MaterialCategory, Material, Estimation, EstimationItem,
     Quotation, QuotationItem, CreditNote, CreditNoteItem, DeliveryNote, DeliveryNoteItem,
     Notification, RecycleBinItem, Enquiry, EnquiryFollowUp, Salesperson,
-    LabourPriceQuote, VendorPriceQuote, CustomerWorkRecord
+    LabourPriceQuote, VendorPriceQuote, CustomerWorkRecord,
+    Shift, ShiftSegment, ShiftAssignment, ShiftOverride, Holiday, PayrollSettings,
+    EmployeeOTRate, StaffPunch, TimesheetSegment, KioskHeartbeat, BiometricEnrollment, AuditLog
 )
 from decimal import Decimal
 from django.db import models
@@ -212,7 +214,7 @@ class VendorSerializer(serializers.ModelSerializer):
             assigned_job_ids.add(j.id)
             j_amt = float(j.total_amount or 0)
             j_exps = sum(float(e.amount or 0) for e in j.expenses.all() if e.vendor_id == instance.id)
-            job_assigned_sum += max(j_amt, j_exps)
+            job_assigned_sum += j_amt + j_exps
 
         # Expenses not tied to any assigned job order
         other_exp_sum = sum(float(e.amount or 0) for e in instance.expenses.all() if e.job_order_id not in assigned_job_ids)
@@ -254,10 +256,40 @@ class JobOrderLookupSerializer(serializers.ModelSerializer):
 
 class SalespersonSerializer(serializers.ModelSerializer):
     enquiries_count = serializers.IntegerField(source='enquiries.count', read_only=True)
+    job_orders_count = serializers.SerializerMethodField()
+    total_sales = serializers.SerializerMethodField()
+    paid_amount = serializers.SerializerMethodField()
+    pending_balance = serializers.SerializerMethodField()
+    commission_earned = serializers.SerializerMethodField()
 
     class Meta:
         model = Salesperson
         fields = '__all__'
+
+    def get_job_orders_count(self, obj):
+        return obj.job_orders.exclude(status='Cancelled').count()
+
+    def get_total_sales(self, obj):
+        active_jobs = obj.job_orders.exclude(status='Cancelled')
+        total = sum(float(j.total_amount or 0) for j in active_jobs)
+        return round(total, 2)
+
+    def get_paid_amount(self, obj):
+        active_jobs = obj.job_orders.exclude(status='Cancelled')
+        paid = sum(sum(float(p.amount or 0) for p in j.customer_payments.all()) for j in active_jobs)
+        return round(paid, 2)
+
+    def get_pending_balance(self, obj):
+        total = self.get_total_sales(obj)
+        paid = self.get_paid_amount(obj)
+        return round(max(0.0, total - paid), 2)
+
+    def get_commission_earned(self, obj):
+        rate = float(obj.commission_rate or 0)
+        if rate <= 0:
+            return 0.0
+        total = self.get_total_sales(obj)
+        return round(total * (rate / 100.0), 2)
 
 class PendingJobOrderSerializer(serializers.ModelSerializer):
     customer_name = serializers.ReadOnlyField(source='customer.name')
@@ -286,6 +318,9 @@ class JobOrderSerializer(serializers.ModelSerializer):
     created_by_name = serializers.SerializerMethodField()
     assigned_to_name = serializers.SerializerMethodField()
     assigned_by_name = serializers.SerializerMethodField()
+    cancellation_requested_by_name = serializers.SerializerMethodField()
+    requires_cancellation_approval = serializers.SerializerMethodField()
+    can_respond_cancellation = serializers.SerializerMethodField()
     paid_amount = serializers.SerializerMethodField()
     balance = serializers.SerializerMethodField()
     due_amount = serializers.SerializerMethodField()
@@ -445,6 +480,26 @@ class JobOrderSerializer(serializers.ModelSerializer):
             full = f"{obj.assigned_by.first_name} {obj.assigned_by.last_name}".strip()
             return full or obj.assigned_by.username
         return None
+
+    def get_cancellation_requested_by_name(self, obj):
+        if obj.cancellation_requested_by:
+            full = f"{obj.cancellation_requested_by.first_name} {obj.cancellation_requested_by.last_name}".strip()
+            return full or obj.cancellation_requested_by.username
+        return None
+
+    def get_requires_cancellation_approval(self, obj):
+        request = self.context.get('request')
+        user = getattr(request, 'user', None) if request else None
+        if not obj.assigned_by_id or not user or not user.is_authenticated:
+            return False
+        return obj.assigned_by_id != user.id
+
+    def get_can_respond_cancellation(self, obj):
+        request = self.context.get('request')
+        user = getattr(request, 'user', None) if request else None
+        if obj.cancellation_status != 'pending' or not obj.assigned_by_id or not user or not user.is_authenticated:
+            return False
+        return obj.assigned_by_id == user.id
 
     def validate_order_id(self, value):
         if value and value.strip() and value.strip() != '#AS':
@@ -793,6 +848,13 @@ class ProjectPlanSerializer(serializers.ModelSerializer):
         fields = '__all__'
         read_only_fields = ['created_by']
 
+    def validate_images(self, value):
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            raise serializers.ValidationError('Images must be a list.')
+        return value
+
     def validate(self, data):
         start = data.get('start_date') or (self.instance.start_date if self.instance else None)
         end = data.get('end_date') or (self.instance.end_date if self.instance else None)
@@ -830,6 +892,9 @@ class ProjectPlanSerializer(serializers.ModelSerializer):
 class SalaryPaymentSerializer(serializers.ModelSerializer):
     created_by_name = serializers.ReadOnlyField(source='created_by.username')
     balance = serializers.SerializerMethodField()
+    staff_email = serializers.ReadOnlyField(source='staff.email')
+    staff_username = serializers.ReadOnlyField(source='staff.username')
+    staff_clean_name = serializers.SerializerMethodField()
 
     class Meta:
         model = SalaryPayment
@@ -841,6 +906,16 @@ class SalaryPaymentSerializer(serializers.ModelSerializer):
 
     def get_balance(self, obj):
         return float(obj.total_salary) - float(obj.amount)
+
+    def get_staff_clean_name(self, obj):
+        if obj.staff:
+            full = f"{obj.staff.first_name} {obj.staff.last_name}".strip()
+            if obj.staff.email and obj.staff.email in full:
+                full = full.replace(obj.staff.email, '').strip()
+            return full or obj.staff.username
+        raw = obj.staff_name or ''
+        clean_parts = [p for p in raw.split() if '@' not in p]
+        return ' '.join(clean_parts).strip() or raw
 
     def validate_overtime_hours(self, value):
         if value is not None:
@@ -866,11 +941,20 @@ class CashBookEntrySerializer(serializers.ModelSerializer):
     bank_account_detail = serializers.SerializerMethodField(read_only=True)
     petty_cash_account_detail = serializers.SerializerMethodField(read_only=True)
     running_balance = serializers.SerializerMethodField(read_only=True)
+    billed_amount = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, allow_null=True, default=Decimal('0.00'))
 
     class Meta:
         model = CashBookEntry
         fields = '__all__'
         read_only_fields = ['created_by']
+
+    def to_representation(self, instance):
+        ret = super().to_representation(instance)
+        if instance.expense and instance.expense.amount is not None:
+            ret['billed_amount'] = float(instance.expense.amount)
+        else:
+            ret['billed_amount'] = 0.00
+        return ret
 
     def get_running_balance(self, obj):
         if hasattr(obj, 'running_balance_val') and obj.running_balance_val is not None:
@@ -911,17 +995,37 @@ class CashBookEntrySerializer(serializers.ModelSerializer):
         if not party_name or not str(party_name).strip():
             raise serializers.ValidationError({"party_name": "Customer name is required for every cashbook entry."})
         
-        amount = data.get('amount', getattr(self.instance, 'amount', None))
-        if amount is None or float(amount) <= 0:
-            raise serializers.ValidationError({"amount": "A valid amount greater than 0 is required."})
-
         entry_type = data.get('entry_type', getattr(self.instance, 'entry_type', None))
         if not entry_type or entry_type not in ['in', 'out']:
             raise serializers.ValidationError({"entry_type": "Credit/Debit designation (Cash In/Cash Out) is required."})
 
+        debit_type = (data.get('debit_type') or getattr(self.instance, 'debit_type', '') or '').strip().upper()
+        amount = data.get('amount', getattr(self.instance, 'amount', None))
+        billed_amount = data.get('billed_amount')
+        if billed_amount is None and self.instance and self.instance.expense:
+            billed_amount = self.instance.expense.amount
+        if billed_amount is None:
+            billed_amount = Decimal('0.00')
+        else:
+            billed_amount = Decimal(str(billed_amount))
+
+        if entry_type == 'out' and debit_type == 'VENDOR':
+            if amount is None:
+                raise serializers.ValidationError({"amount": "Paid amount is required."})
+            flt_amt = float(amount)
+            flt_billed = float(billed_amount)
+            if flt_amt < 0 or flt_billed < 0:
+                raise serializers.ValidationError({"amount": "Negative amounts are not allowed."})
+            if flt_amt == 0 and flt_billed == 0:
+                raise serializers.ValidationError({"amount": "Either a billed amount or a paid amount greater than 0 is required for vendor transactions."})
+        else:
+            if amount is None or float(amount) <= 0:
+                raise serializers.ValidationError({"amount": "A valid amount greater than 0 is required."})
+
         return data
 
     def create(self, validated_data):
+        validated_data.pop('billed_amount', None)
         if validated_data.get('bank_account') and not validated_data.get('bank_account_name'):
             validated_data['bank_account_name'] = validated_data['bank_account'].bank_name
         if validated_data.get('petty_cash_account') and not validated_data.get('petty_cash_account_name'):
@@ -929,6 +1033,7 @@ class CashBookEntrySerializer(serializers.ModelSerializer):
         return super().create(validated_data)
 
     def update(self, instance, validated_data):
+        validated_data.pop('billed_amount', None)
         if validated_data.get('bank_account'):
             validated_data['bank_account_name'] = validated_data['bank_account'].bank_name
         if validated_data.get('petty_cash_account'):
@@ -984,14 +1089,144 @@ class CashBookSerializer(serializers.ModelSerializer):
         return obj.entries.count()
 
 
+class TimesheetSegmentSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = TimesheetSegment
+        fields = '__all__'
+
+
 class StaffTimesheetSerializer(serializers.ModelSerializer):
     created_by_name = serializers.ReadOnlyField(source='created_by.username')
     user_username = serializers.ReadOnlyField(source='user.username')
+    segments = TimesheetSegmentSerializer(many=True, read_only=True)
 
     class Meta:
         model = StaffTimesheet
         fields = '__all__'
         read_only_fields = ['created_by']
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        request = self.context.get('request')
+        is_owner_or_admin = False
+        if request and request.user and request.user.is_authenticated:
+            is_owner_or_admin = request.user.is_superuser or getattr(request.user, 'role', '') == 'Admin'
+
+        if not is_owner_or_admin:
+            # Strip rate and money fields for non-owners/managers
+            data.pop('ot_approved_rate', None)
+            data.pop('ot_approved_amount', None)
+            data.pop('ot_rate_row', None)
+            data.pop('ot_rate_source', None)
+
+        return data
+
+
+class EmployeeOTRateSerializer(serializers.ModelSerializer):
+    user_name = serializers.ReadOnlyField(source='user.get_full_name')
+    user_username = serializers.ReadOnlyField(source='user.username')
+    set_by_name = serializers.ReadOnlyField(source='set_by.username')
+
+    class Meta:
+        model = EmployeeOTRate
+        fields = '__all__'
+        read_only_fields = ['set_by', 'set_at']
+
+
+class StaffPunchSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = StaffPunch
+        fields = '__all__'
+
+
+class ShiftSegmentSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ShiftSegment
+        fields = '__all__'
+
+
+class ShiftSerializer(serializers.ModelSerializer):
+    segments = ShiftSegmentSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = Shift
+        fields = '__all__'
+
+
+class ShiftAssignmentSerializer(serializers.ModelSerializer):
+    user_username = serializers.ReadOnlyField(source='user.username')
+    user_full_name = serializers.ReadOnlyField(source='user.get_full_name')
+    shift_name = serializers.ReadOnlyField(source='shift.name')
+
+    class Meta:
+        model = ShiftAssignment
+        fields = '__all__'
+
+
+class ShiftOverrideSerializer(serializers.ModelSerializer):
+    shift_name = serializers.ReadOnlyField(source='shift.name')
+    user_username = serializers.ReadOnlyField(source='user.username')
+
+    class Meta:
+        model = ShiftOverride
+        fields = '__all__'
+
+
+class HolidaySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Holiday
+        fields = '__all__'
+
+
+class PayrollSettingsSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PayrollSettings
+        fields = '__all__'
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        request = self.context.get('request')
+        is_owner = False
+        if request and request.user and request.user.is_authenticated:
+            is_owner = request.user.is_superuser or getattr(request.user, 'role', '') == 'Admin'
+
+        if not is_owner:
+            # Strip pay-related fields from PayrollSettings for non-owners
+            data.pop('ot_fixed_rate', None)
+            data.pop('rest_day_fixed_rate', None)
+            data.pop('holiday_fixed_rate', None)
+            data.pop('ot_multiplier', None)
+            data.pop('rest_day_multiplier', None)
+            data.pop('holiday_multiplier', None)
+            data.pop('hourly_divisor', None)
+            data.pop('late_deduction_rate', None)
+
+        return data
+
+
+class KioskHeartbeatSerializer(serializers.ModelSerializer):
+    is_online = serializers.ReadOnlyField()
+
+    class Meta:
+        model = KioskHeartbeat
+        fields = '__all__'
+
+
+class BiometricEnrollmentSerializer(serializers.ModelSerializer):
+    user_username = serializers.ReadOnlyField(source='user.username')
+    user_full_name = serializers.ReadOnlyField(source='user.get_full_name')
+
+    class Meta:
+        model = BiometricEnrollment
+        fields = '__all__'
+
+
+class AuditLogSerializer(serializers.ModelSerializer):
+    user_username = serializers.ReadOnlyField(source='user.username')
+
+    class Meta:
+        model = AuditLog
+        fields = '__all__'
 
 
 class BankAccountSerializer(serializers.ModelSerializer):

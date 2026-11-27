@@ -27,11 +27,14 @@ class AdminUserSerializer(serializers.ModelSerializer):
         return None
 
     def validate(self, attrs):
-        access_list = attrs.get('access_list', [])
-        if 'cash_staff' in access_list or 'cashbook_staff' in access_list:
-            attrs['is_cash_staff'] = True
-        elif 'cashbook' in access_list and attrs.get('role') != 'Admin':
-            attrs['is_cash_staff'] = True
+        effective_access = attrs['access_list'] if 'access_list' in attrs else (
+            list(self.instance.access_list or []) if self.instance else []
+        )
+        effective_role = attrs.get('role', self.instance.role if self.instance else 'User')
+        normalized = [str(p).lower() for p in (effective_access or [])]
+        attrs['is_cash_staff'] = bool(
+            effective_role != 'Admin' and ('cash_staff' in normalized or 'cashbook_staff' in normalized)
+        )
         return attrs
 
     def create(self, validated_data):

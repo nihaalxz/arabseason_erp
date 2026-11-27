@@ -2,6 +2,7 @@ from django.shortcuts import render
 from django.http import HttpResponse
 from django.db import transaction
 from rest_framework import viewsets, permissions, status, views
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated, IsAdminUser
@@ -15,6 +16,22 @@ from django.contrib.auth import get_user_model
 
 logger = logging.getLogger(__name__)
 
+from .rules_engine import (
+    resolve_shift_for_user, match_punches_to_segments,
+    calculate_timesheet_day, apply_timesheet_day, resolve_rate,
+    get_riyadh_datetime, is_date_rest_day, RIYADH_TZ
+)
+from .models import (
+    Shift, ShiftSegment, ShiftAssignment, ShiftOverride, Holiday, PayrollSettings,
+    EmployeeOTRate, StaffPunch, TimesheetSegment, KioskHeartbeat, BiometricEnrollment, AuditLog
+)
+from .serializers import (
+    ShiftSerializer, ShiftAssignmentSerializer, ShiftOverrideSerializer,
+    HolidaySerializer, PayrollSettingsSerializer, EmployeeOTRateSerializer,
+    StaffPunchSerializer, TimesheetSegmentSerializer, KioskHeartbeatSerializer,
+    BiometricEnrollmentSerializer, AuditLogSerializer
+)
+from .device_auth import IsKioskDeviceOrAuthenticated
 from .models import (Customer, Vendor, JobOrder, PendingJobOrder, CustomerPayment, VendorPayment, 
                     Expense, SiteSettings, PaymentRequest, ExpenseCategory, ExpenseType, Labour, ExcludedJobTitle,
                     PlanningTool, PlanningWorker, ProjectPlan, SalaryPayment,
@@ -53,11 +70,8 @@ def is_cash_staff_user(user):
         return False
     if is_admin_user(user):
         return False
-    return bool(
-        getattr(user, 'is_cash_staff', False) or
-        'cash_staff' in (getattr(user, 'access_list', []) or []) or
-        'cashbook_staff' in (getattr(user, 'access_list', []) or [])
-    )
+    normalized = [str(p).lower() for p in (getattr(user, 'access_list', None) or [])]
+    return bool('cash_staff' in normalized or 'cashbook_staff' in normalized)
 
 def has_module_access(user, module):
     """
@@ -71,9 +85,9 @@ def has_module_access(user, module):
         return True
     if module == 'other':
         return False  # module 'other' is admin-only
-    access_list = getattr(user, 'access_list', None) or []
+    access_list = [str(p).lower() for p in (getattr(user, 'access_list', None) or [])]
     if module == 'cashbook':
-        return getattr(user, 'is_cash_staff', False) or 'cashbook' in access_list or 'cash_staff' in access_list or 'cashbook_staff' in access_list or any(p in access_list for p in ['expenses', 'labour', 'banks', 'recycle_bin'])
+        return 'cashbook' in access_list or 'cash_staff' in access_list or 'cashbook_staff' in access_list or any(p in access_list for p in ['expenses', 'labour', 'salesmen', 'banks', 'recycle_bin'])
     elif module == 'accounting':
         return 'accounting' in access_list or any(p in access_list for p in ['customers', 'vendors', 'estimations', 'quotations', 'invoices', 'credit_notes', 'reports', 'accounting_settings', 'recycle_bin'])
     elif module == 'erp':
@@ -89,16 +103,18 @@ class IsAdminRoleUser(permissions.BasePermission):
 
 class HasCashbookAccess(permissions.BasePermission):
     """
-    Permission check: Admin/Staff or users with 'cashbook' in their access_list.
+    Permission check: Admin/Staff or users with any Cashbook module permission in access_list.
     """
     def has_permission(self, request, view):
-        user = request.user
-        if not user or not user.is_authenticated:
-            return False
-        if is_admin_user(user) or is_cash_staff_user(user):
-            return True
-        access_list = getattr(user, 'access_list', None) or []
-        return 'cashbook' in access_list or 'cash_staff' in access_list or 'cashbook_staff' in access_list
+        return has_module_access(request.user, 'cashbook')
+
+class IsAdminOnly(permissions.BasePermission):
+    """
+    Strict permission class: grants access only to Administrators/Staff.
+    """
+    def has_permission(self, request, view):
+        return bool(request.user and request.user.is_authenticated and is_admin_user(request.user))
+
 
 class HasSalaryAccess(permissions.BasePermission):
     """
@@ -112,7 +128,7 @@ class HasSalaryAccess(permissions.BasePermission):
         if is_admin_user(user):
             return True
         access_list = getattr(user, 'access_list', None) or []
-        return any(k in access_list for k in ['salary', 'salaries', 'hr', 'payroll', 'accounting'])
+        return any(k in access_list for k in ['salary', 'salaries', 'hr', 'payroll', 'accounting', 'cashbook', 'banks'])
 
 
 class CustomerViewSet(viewsets.ModelViewSet):
@@ -274,7 +290,7 @@ class VendorViewSet(viewsets.ModelViewSet):
                 assigned_job_ids.add(j.id)
                 j_amt = float(j.total_amount or 0)
                 j_exps = sum(float(e.amount or 0) for e in j.expenses.all() if e.vendor_id == v.id)
-                job_assigned_sum += max(j_amt, j_exps)
+                job_assigned_sum += j_amt + j_exps
             other_exp_sum = sum(float(e.amount or 0) for e in v.expenses.all() if e.job_order_id not in assigned_job_ids)
             billed = round(job_assigned_sum + other_exp_sum + lab_sum + ob, 2)
             paid = round(sum(float(p.amount or 0) for p in v.payments.all()), 2)
@@ -305,6 +321,34 @@ class VendorViewSet(viewsets.ModelViewSet):
         search = request.query_params.get('search')
         payload = build_statement_payload('vendor', vendor, start_date=start_date, end_date=end_date, search=search)
         return Response(payload)
+
+    @action(detail=True, methods=['get'], url_path='job-finances')
+    def job_finances(self, request, pk=None):
+        """Return exact billed, paid, and due totals for this vendor (optionally scoped to a job_order)."""
+        vendor = self.get_object()
+        job_order_id = request.query_params.get('job_order')
+        overall_paid = round(sum(float(p.amount or 0) for p in vendor.payments.all()), 2)
+        unallocated_paid = round(sum(float(p.amount or 0) for p in vendor.payments.filter(job_order__isnull=True)), 2)
+
+        billed = 0.0
+        paid = 0.0
+        due = 0.0
+        if job_order_id:
+            job = JobOrder.objects.filter(pk=job_order_id).first()
+            is_assigned = bool(job and job.vendor_id == vendor.id and job.status != 'Cancelled')
+            job_contract = float(job.total_amount or 0) if is_assigned else 0.0
+            exp_billed = sum(float(e.amount or 0) for e in Expense.objects.filter(vendor=vendor, job_order_id=job_order_id))
+            billed = round(job_contract + exp_billed, 2)
+            paid = round(sum(float(p.amount or 0) for p in VendorPayment.objects.filter(vendor=vendor, job_order_id=job_order_id)), 2)
+            due = round(max(0.0, billed - paid), 2)
+
+        return Response({
+            'billed': billed,
+            'paid': paid,
+            'due': due,
+            'overall_paid': overall_paid,
+            'unallocated_paid': unallocated_paid,
+        })
 
     @action(detail=True, methods=['get'], url_path='transactions')
     def transactions(self, request, pk=None):
@@ -371,8 +415,11 @@ class JobOrderViewSet(viewsets.ModelViewSet):
             return queryset
 
         if not is_admin_user(user):
-            # Staff member: sees jobs they created that have NOT been accepted yet by an admin
-            queryset = queryset.filter(created_by=user).exclude(assignment_status='accepted')
+            # Staff member: sees unaccepted jobs they created, plus jobs they assigned that have a pending cancellation request
+            queryset = queryset.filter(
+                (Q(created_by=user) & ~Q(assignment_status='accepted')) |
+                Q(assigned_by=user, cancellation_status='pending')
+            )
         else:
             # Administrator: can view 'assigned' (delegated pending from staff), or common job orders
             view_scope = self.request.query_params.get('view_scope')
@@ -740,10 +787,15 @@ class JobOrderViewSet(viewsets.ModelViewSet):
                 job.salesperson_name = ''
                 job.save(update_fields=['salesperson', 'salesperson_name'])
 
-        # Check if marked as Cancelled
+        # Check if marked as Cancelled via PATCH/PUT: require assigner approval when applicable
         if job.status == 'Cancelled' and old_status != 'Cancelled':
+            if self._requires_assigner_cancellation_approval(prev_instance, user) and prev_instance.cancellation_status != 'approved':
+                raise ValidationError({
+                    'status': 'This job order can only be cancelled after the user who assigned it accepts a cancellation request.'
+                })
             job.assignment_status = 'cancelled'
-            job.save(update_fields=['assignment_status'])
+            job.cancellation_status = 'approved'
+            job.save(update_fields=['assignment_status', 'cancellation_status'])
             target_recipient = job.assigned_by or (job.created_by if job.created_by != user else None)
             if target_recipient and target_recipient != user:
                 actor_name = user.get_full_name() or user.username if user else 'Admin'
@@ -1254,15 +1306,14 @@ class JobOrderViewSet(viewsets.ModelViewSet):
 
         return Response(JobOrderSerializer(job, context={'request': request}).data)
 
-    @action(detail=True, methods=['post'], url_path='cancel-job')
-    def cancel_job_order(self, request, pk=None):
-        try:
-            job = JobOrder.objects.select_related('customer', 'vendor', 'created_by', 'assigned_to', 'assigned_by').get(pk=pk)
-        except JobOrder.DoesNotExist:
-            return Response({'error': 'Job Order not found'}, status=status.HTTP_404_NOT_FOUND)
-        user = request.user
+    @staticmethod
+    def _requires_assigner_cancellation_approval(job, user):
+        """Return True when someone other than the assigner attempts to cancel an assigned job order."""
+        return bool(job.assigned_by_id and user and getattr(user, 'id', None) and job.assigned_by_id != user.id)
 
-        # Ensure order_id is present
+    @staticmethod
+    def _finalize_job_cancellation(job, reason=None):
+        """Ensure contract ID exists and mark the job order as Cancelled."""
         if not job.order_id:
             import re
             prefix = "JOB"
@@ -1276,20 +1327,81 @@ class JobOrderViewSet(viewsets.ModelViewSet):
 
         job.status = 'Cancelled'
         job.assignment_status = 'cancelled'
+        job.cancellation_status = 'approved'
 
-        reason = request.data.get('reason') or request.data.get('cancellation_reason')
-        if reason:
+        if reason and str(reason).strip():
             prefix = f"\n[Cancelled]: {str(reason).strip()}"
             job.description = ((job.description or '') + prefix).strip()
-            job.save(update_fields=['order_id', 'status', 'assignment_status', 'description'])
+            job.save(update_fields=['order_id', 'status', 'assignment_status', 'cancellation_status', 'description'])
         else:
-            job.save(update_fields=['order_id', 'status', 'assignment_status'])
+            job.save(update_fields=['order_id', 'status', 'assignment_status', 'cancellation_status'])
 
-        # Notify the original creator / staff member
-        target_recipient = job.assigned_by or (job.created_by if job.created_by != user else None)
-        if target_recipient and target_recipient != user:
+    @action(detail=True, methods=['post'], url_path='cancel-job')
+    def cancel_job_order(self, request, pk=None):
+        try:
+            job = JobOrder.objects.select_related('customer', 'vendor', 'created_by', 'assigned_to', 'assigned_by', 'cancellation_requested_by').get(pk=pk)
+        except JobOrder.DoesNotExist:
+            return Response({'error': 'Job Order not found'}, status=status.HTTP_404_NOT_FOUND)
+        user = request.user
+        if job.status == 'Cancelled':
+            return Response({'error': 'This job order is already cancelled.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        reason = request.data.get('reason') or request.data.get('cancellation_reason') or ''
+        actor_name = user.get_full_name() or user.username
+
+        # If assigned by another user, require their approval before cancelling
+        if self._requires_assigner_cancellation_approval(job, user):
+            approver = job.assigned_by
+            approver_name = (approver.get_full_name() or approver.username) if approver else 'the assigner'
+
+            if job.cancellation_status == 'pending':
+                return Response(
+                    {'error': f'A cancellation request is already pending approval from {approver_name}.'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            job.cancellation_status = 'pending'
+            job.cancellation_requested_by = user
+            job.cancellation_requested_at = timezone.now()
+            job.cancellation_request_reason = str(reason).strip()
+            job.save(update_fields=[
+                'cancellation_status',
+                'cancellation_requested_by',
+                'cancellation_requested_at',
+                'cancellation_request_reason'
+            ])
+
+            order_ref = job.order_id or f"JOB{job.id:04d}"
             try:
-                actor_name = user.get_full_name() or user.username
+                Notification.objects.create(
+                    recipient=approver,
+                    actor=user,
+                    notification_type='job_order_cancel_request',
+                    title=f"Cancellation Request: {order_ref}",
+                    message=f"{actor_name} requested to cancel Job Order {order_ref} ({job.title}). Please accept or reject this request." + (f" Reason: {str(reason).strip()}" if str(reason).strip() else ""),
+                    action_type='approve_job_cancel',
+                    action_data={
+                        'job_order_id': job.id,
+                        'order_id': order_ref,
+                        'requested_by_id': user.id,
+                        'requested_by_name': actor_name,
+                        'reason': str(reason).strip()
+                    },
+                    action_taken='pending'
+                )
+            except Exception as notify_err:
+                logger.warning(f"Failed to create cancellation request notification: {notify_err}")
+
+            serialized = JobOrderSerializer(job, context={'request': request}).data
+            serialized['message'] = f'Cancellation request sent to {approver_name} for approval.'
+            return Response(serialized)
+
+        # Otherwise (cancelled directly by the user who assigned/created it), cancel immediately
+        self._finalize_job_cancellation(job, reason=reason)
+
+        target_recipient = job.assigned_to if (job.assigned_to and job.assigned_to != user) else None
+        if target_recipient:
+            try:
                 Notification.objects.create(
                     recipient=target_recipient,
                     actor=user,
@@ -1302,7 +1414,116 @@ class JobOrderViewSet(viewsets.ModelViewSet):
             except Exception as notify_err:
                 logger.warning(f"Failed to create cancellation notification: {notify_err}")
 
-        return Response(JobOrderSerializer(job, context={'request': request}).data)
+        serialized = JobOrderSerializer(job, context={'request': request}).data
+        serialized['message'] = f'Job Order {job.order_id} has been cancelled.'
+        return Response(serialized)
+
+    @action(detail=True, methods=['post'], url_path='approve-cancellation')
+    def approve_cancellation(self, request, pk=None):
+        try:
+            job = JobOrder.objects.select_related('customer', 'vendor', 'created_by', 'assigned_to', 'assigned_by', 'cancellation_requested_by').get(pk=pk)
+        except JobOrder.DoesNotExist:
+            return Response({'error': 'Job Order not found'}, status=status.HTTP_404_NOT_FOUND)
+        user = request.user
+
+        if job.assigned_by_id != user.id:
+            return Response(
+                {'error': 'Only the user who assigned this job order can accept its cancellation request.'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        if job.status == 'Cancelled':
+            return Response(JobOrderSerializer(job, context={'request': request}).data)
+
+        if job.cancellation_status != 'pending':
+            return Response({'error': 'No pending cancellation request found for this job order.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        reason = request.data.get('reason') or job.cancellation_request_reason or ''
+        requested_by = job.cancellation_requested_by
+        self._finalize_job_cancellation(job, reason=reason)
+
+        # Update pending cancel-request notifications
+        try:
+            Notification.objects.filter(
+                recipient=user,
+                notification_type='job_order_cancel_request',
+                action_data__job_order_id=job.id,
+                action_taken='pending'
+            ).update(is_read=True, action_taken='approved')
+        except Exception as notify_err:
+            logger.warning(f"Failed to update cancellation request notification: {notify_err}")
+
+        approver_name = user.get_full_name() or user.username
+        notify_targets = {u for u in [requested_by, job.assigned_to] if u and u != user}
+        for recipient in notify_targets:
+            try:
+                Notification.objects.create(
+                    recipient=recipient,
+                    actor=user,
+                    notification_type='job_order_cancelled',
+                    title=f"Cancellation Accepted: {job.order_id}",
+                    message=f"{approver_name} accepted the cancellation request for Job Order {job.order_id} ({job.title}). It is now Cancelled.",
+                    action_type='view_job_order',
+                    action_data={'job_order_id': job.id, 'order_id': job.order_id}
+                )
+            except Exception as notify_err:
+                logger.warning(f"Failed to create cancellation approval notification: {notify_err}")
+
+        serialized = JobOrderSerializer(job, context={'request': request}).data
+        serialized['message'] = f'Cancellation request accepted. Job Order {job.order_id} is now Cancelled.'
+        return Response(serialized)
+
+    @action(detail=True, methods=['post'], url_path='reject-cancellation')
+    def reject_cancellation(self, request, pk=None):
+        try:
+            job = JobOrder.objects.select_related('customer', 'vendor', 'created_by', 'assigned_to', 'assigned_by', 'cancellation_requested_by').get(pk=pk)
+        except JobOrder.DoesNotExist:
+            return Response({'error': 'Job Order not found'}, status=status.HTTP_404_NOT_FOUND)
+        user = request.user
+
+        if job.assigned_by_id != user.id:
+            return Response(
+                {'error': 'Only the user who assigned this job order can reject its cancellation request.'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        if job.cancellation_status != 'pending':
+            return Response({'error': 'No pending cancellation request found for this job order.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        requested_by = job.cancellation_requested_by
+        job.cancellation_status = 'rejected'
+        job.save(update_fields=['cancellation_status'])
+
+        try:
+            Notification.objects.filter(
+                recipient=user,
+                notification_type='job_order_cancel_request',
+                action_data__job_order_id=job.id,
+                action_taken='pending'
+            ).update(is_read=True, action_taken='rejected')
+        except Exception as notify_err:
+            logger.warning(f"Failed to update cancellation request notification: {notify_err}")
+
+        approver_name = user.get_full_name() or user.username
+        order_ref = job.order_id or f"JOB{job.id:04d}"
+        notify_targets = {u for u in [requested_by, job.assigned_to] if u and u != user}
+        for recipient in notify_targets:
+            try:
+                Notification.objects.create(
+                    recipient=recipient,
+                    actor=user,
+                    notification_type='job_order_cancel_rejected',
+                    title=f"Cancellation Rejected: {order_ref}",
+                    message=f"{approver_name} rejected the cancellation request for Job Order {order_ref} ({job.title}).",
+                    action_type='view_job_order',
+                    action_data={'job_order_id': job.id, 'order_id': order_ref}
+                )
+            except Exception as notify_err:
+                logger.warning(f"Failed to create cancellation rejection notification: {notify_err}")
+
+        serialized = JobOrderSerializer(job, context={'request': request}).data
+        serialized['message'] = f'Cancellation request rejected for Job Order {order_ref}.'
+        return Response(serialized)
 
     @action(detail=True, methods=['post'], url_path='restore-job')
     def restore_job_order(self, request, pk=None):
@@ -1316,7 +1537,18 @@ class JobOrderViewSet(viewsets.ModelViewSet):
 
         job.status = 'Pending'
         job.assignment_status = 'accepted' if job.assigned_to == user else ('pending' if job.assigned_to else 'accepted')
-        job.save(update_fields=['status', 'assignment_status'])
+        job.cancellation_status = 'none'
+        job.cancellation_requested_by = None
+        job.cancellation_requested_at = None
+        job.cancellation_request_reason = ''
+        job.save(update_fields=[
+            'status',
+            'assignment_status',
+            'cancellation_status',
+            'cancellation_requested_by',
+            'cancellation_requested_at',
+            'cancellation_request_reason'
+        ])
 
         target_recipient = job.assigned_by or (job.created_by if job.created_by != user else None)
         if target_recipient and target_recipient != user:
@@ -1814,6 +2046,11 @@ class DashboardAPIView(views.APIView):
             'Completed': jobs_in_range.filter(status='Completed').count(),
             'Cancelled': jobs_in_range.filter(status='Cancelled').count(),
         }
+        active_jobs_valuation = jobs_in_range.filter(
+            status__in=['Pending', 'In Progress']
+        ).aggregate(
+            tot=Coalesce(Sum('total_amount'), Decimal('0'), output_field=DecimalField())
+        )['tot']
         
         # Recent jobs
         recent_jobs = job_qs.select_related('customer').order_by('-created_at')[:5]
@@ -1873,6 +2110,7 @@ class DashboardAPIView(views.APIView):
         return Response({
             'total_customers': total_customers,
             'total_job_orders': total_job_orders,
+            'active_jobs_valuation': float(active_jobs_valuation),
             'total_income': float(total_income),
             'total_outgoing': total_outgoing,
             'total_receivables': total_receivables,
@@ -1997,7 +2235,7 @@ class ReportAPIView(views.APIView):
                 except (JobOrder.DoesNotExist, ValueError): pass
 
             # 6. Expense Report Data
-            expenses_qs = exp_base.order_by('-date')
+            expenses_qs = exp_base.select_related('vendor', 'job_order', 'created_by').order_by('-date', '-id')
             if start_date_str and end_date_str:
                 expenses_qs = expenses_qs.filter(date__range=(start_date, end_date))
                 
@@ -2015,16 +2253,188 @@ class ReportAPIView(views.APIView):
             
             bank_balance = float(opening_balance + all_income - direct_exp - vendor_outflow - all_labour)
             
-            expense_list = list(expenses_qs.filter(is_opening_balance=False).values(
-                'id', 'date', 'description', 'amount', 'category', 'type'
-            ))
+            expense_list = [
+                {
+                    'id': e.id,
+                    'date': str(e.date),
+                    'description': e.description or '',
+                    'amount': float(e.amount or 0),
+                    'category': e.category or 'General',
+                    'type': e.type or 'Company',
+                    'vendor_name': e.vendor.name if e.vendor else '',
+                    'job_order_number': (e.job_order.order_id or f"#JOB{e.job_order_id}") if e.job_order else '',
+                    'job_order_title': e.job_order.title if e.job_order else '',
+                    'payment_method': (e.custom_fields or {}).get('payment_method', '') if isinstance(e.custom_fields, dict) else '',
+                    'created_by_name': e.created_by.username if e.created_by else 'System',
+                }
+                for e in expenses_qs.filter(is_opening_balance=False)
+            ]
             
+            actual_bank_total = float(BankAccount.objects.filter(status='Active').aggregate(tot=Coalesce(Sum('balance'), Decimal('0'), output_field=DecimalField()))['tot'])
+            actual_pca_total = float(PettyCashAccount.objects.filter(status='Active').aggregate(tot=Coalesce(Sum('balance'), Decimal('0'), output_field=DecimalField()))['tot'])
+            direct_period_exp = float(expenses_qs.filter(is_opening_balance=False, vendor__isnull=True).aggregate(tot=Coalesce(Sum('amount'), Decimal('0'), output_field=DecimalField()))['tot'])
+            vendor_period_exp = float(expenses_qs.filter(is_opening_balance=False, vendor__isnull=False).aggregate(tot=Coalesce(Sum('amount'), Decimal('0'), output_field=DecimalField()))['tot'])
+
             expense_report = {
                 'opening_balance': float(opening_balance),
                 'bank_balance': bank_balance,
                 'closing_balance': bank_balance,
+                'actual_bank_balance': actual_bank_total,
+                'actual_petty_cash_balance': actual_pca_total,
+                'actual_total_liquidity': actual_bank_total + actual_pca_total,
+                'direct_expenses_total': direct_period_exp,
+                'vendor_expenses_total': vendor_period_exp,
                 'expenses': expense_list
             }
+
+            # 7. Cashbook Sections: Cash In, Cash Out, and Fund Transfers
+            if is_admin:
+                cb_base = CashBookEntry.objects.filter(cashbook__isnull=True)
+            else:
+                cb_base = CashBookEntry.objects.filter(
+                    Q(created_by=request.user) |
+                    Q(staff_user=request.user) |
+                    Q(petty_cash_account__owner=request.user) |
+                    Q(petty_cash_account__primary_user=request.user)
+                )
+            cb_base = cb_base.exclude(approval_status='rejected').select_related(
+                'bank_account', 'petty_cash_account', 'customer', 'vendor', 'labour', 'job_order', 'staff_user', 'expense', 'created_by'
+            )
+            if start_date_str and end_date_str:
+                cb_base = cb_base.filter(date__range=(start_date, end_date))
+            elif start_date_str:
+                cb_base = cb_base.filter(date__gte=start_date_str)
+            elif end_date_str:
+                cb_base = cb_base.filter(date__lte=end_date_str)
+
+            transfer_q = (
+                Q(debit_type__iexact='Transfer') |
+                Q(category__iexact='Transfer') |
+                Q(party_name__icontains='Internal Transfer') |
+                Q(remark__icontains='Internal Transfer') |
+                Q(party_name__icontains='➔') |
+                Q(party_name__icontains='->') |
+                (Q(petty_cash_account__isnull=False) & Q(bank_account__isnull=False)) |
+                (Q(transaction_type__iexact='Bank Withdrawal') & Q(customer__isnull=True))
+            ) & Q(customer__isnull=True, vendor__isnull=True, labour__isnull=True)
+
+            def _serialize_cb_entry(e):
+                acc_name = (
+                    e.bank_account_name or
+                    (e.bank_account.bank_name if e.bank_account else '') or
+                    e.petty_cash_account_name or
+                    (e.petty_cash_account.name if e.petty_cash_account else '')
+                )
+                entity_name = (
+                    e.party_name or
+                    (e.customer.name if e.customer else '') or
+                    (e.vendor.name if e.vendor else '') or
+                    (e.labour.name if e.labour else '') or
+                    e.staff_name or
+                    (e.staff_user.username if e.staff_user else '') or
+                    'General'
+                )
+                return {
+                    'id': e.id,
+                    'date': str(e.date),
+                    'time': str(e.time)[:5] if e.time else '',
+                    'entry_type': e.entry_type,
+                    'debit_type': e.debit_type or '',
+                    'party_name': entity_name,
+                    'category': e.category or 'General',
+                    'payment_mode': e.payment_mode or 'Petty Cash',
+                    'account_name': acc_name or (e.payment_mode or 'Cash'),
+                    'job_order_number': (e.job_order.order_id or f"#JOB{e.job_order_id}") if e.job_order else '',
+                    'job_order_title': e.job_order.title if e.job_order else '',
+                    'remark': e.remark or '',
+                    'reference_number': e.reference_number or '',
+                    'billed_amount': float(e.expense.amount) if (e.expense and e.expense.amount is not None) else 0.0,
+                    'amount': float(e.amount or 0),
+                    'created_by_name': e.created_by.username if e.created_by else 'System',
+                }
+
+            cash_in_entries = [_serialize_cb_entry(e) for e in cb_base.filter(entry_type='in').exclude(transfer_q).order_by('-date', '-time', '-id')]
+            cash_out_entries = [_serialize_cb_entry(e) for e in cb_base.filter(entry_type='out').exclude(transfer_q).order_by('-date', '-time', '-id')]
+
+            bank_name_set = {b.strip().lower() for b in BankAccount.objects.values_list('bank_name', flat=True) if b}
+            pca_name_set = {p.strip().lower() for p in PettyCashAccount.objects.values_list('name', flat=True) if p}
+
+            def _is_bank_label(lbl, fallback=False):
+                low = (lbl or '').strip().lower()
+                if not low:
+                    return fallback
+                if low in bank_name_set or 'bank' in low:
+                    return True
+                if low in pca_name_set or 'petty' in low or 'cash' in low:
+                    return False
+                return fallback
+
+            raw_transfers = cb_base.filter(transfer_q).order_by('-date', '-time', '-id')
+            fund_transfer_entries = []
+            seen_transfer_keys = set()
+            for e in raw_transfers:
+                p_name = e.party_name or ''
+                t_key = (str(e.date), str(e.time or ''), f"{float(e.amount or 0):.2f}", p_name.strip().lower())
+                if ('➔' in p_name or '->' in p_name) and t_key in seen_transfer_keys:
+                    continue
+                seen_transfer_keys.add(t_key)
+
+                from_acc = ''
+                to_acc = ''
+                arrow_match = None
+                if '(' in p_name and ')' in p_name:
+                    inner = p_name[p_name.find('(') + 1:p_name.rfind(')')]
+                    sep = '➔' if '➔' in inner else ('->' if '->' in inner else None)
+                    if sep:
+                        parts = [p.strip() for p in inner.split(sep, 1)]
+                        if len(parts) == 2:
+                            from_acc, to_acc = parts[0], parts[1]
+                            arrow_match = True
+                if not arrow_match:
+                    acc_label = (
+                        e.bank_account_name or
+                        (e.bank_account.bank_name if e.bank_account else '') or
+                        e.petty_cash_account_name or
+                        (e.petty_cash_account.name if e.petty_cash_account else '') or
+                        e.payment_mode or 'Account'
+                    )
+                    if e.entry_type == 'out':
+                        from_acc = acc_label
+                        to_acc = 'Destination Account'
+                    else:
+                        from_acc = 'Source Account'
+                        to_acc = acc_label
+
+                tx_low = (e.transaction_type or '').lower()
+                p_low = p_name.lower()
+                if 'internal petty cash transfer' in p_low:
+                    trf_cat = 'cash_to_cash'
+                elif 'internal bank transfer' in p_low:
+                    trf_cat = 'bank_to_bank'
+                elif 'bank withdrawal' in tx_low:
+                    trf_cat = 'bank_to_cash'
+                elif _is_bank_label(from_acc) and _is_bank_label(to_acc):
+                    trf_cat = 'bank_to_bank'
+                elif not _is_bank_label(from_acc, fallback=True) and not _is_bank_label(to_acc, fallback=True):
+                    trf_cat = 'cash_to_cash'
+                elif _is_bank_label(from_acc):
+                    trf_cat = 'bank_to_cash'
+                else:
+                    trf_cat = 'cash_to_bank'
+
+                fund_transfer_entries.append({
+                    'id': e.id,
+                    'date': str(e.date),
+                    'time': str(e.time)[:5] if e.time else '',
+                    'from_account': from_acc,
+                    'to_account': to_acc,
+                    'transfer_category': trf_cat,
+                    'transfer_type': e.transaction_type or e.payment_mode or 'Internal Transfer',
+                    'remark': e.remark or p_name or 'Fund Transfer',
+                    'reference_number': e.reference_number or f"TRF-{e.id}",
+                    'amount': float(e.amount or 0),
+                    'created_by_name': e.created_by.username if e.created_by else 'System',
+                })
 
             # Safe date formatting helper
             def fmt_month(dt):
@@ -2046,22 +2456,156 @@ class ReportAPIView(views.APIView):
                 'vendors': list(vendors),
                 'jobs': [{**j, 'order_id': j['order_id'] or f"#JOB{j['id']}"} for j in jobs],
                 'job_pl': job_pl,
-                'expense_report': expense_report
+                'expense_report': expense_report,
+                'cash_in_entries': cash_in_entries,
+                'cash_out_entries': cash_out_entries,
+                'fund_transfer_entries': fund_transfer_entries,
             }
-
 
             if request.query_params.get('export_format') == 'pdf' or request.query_params.get('format') == 'pdf' or request.query_params.get('pdf') == 'true':
                 from django.http import HttpResponse
                 from .pdf_generator import universal_pdf_generator, format_dynamic_filename
-                tab = request.query_params.get('tab', 'overview')
+                tab = request.query_params.get('tab', 'cash_in')
                 filters = {
-                    'start_date': str(start_date) if start_date else None,
-                    'end_date': str(end_date) if end_date else None,
+                    'start_date': start_date_str or (str(start_date) if start_date else None),
+                    'end_date': end_date_str or (str(end_date) if end_date else None),
                     'job_id': job_id
                 }
-                pdf_bytes = universal_pdf_generator.generate_financial_report_pdf(tab, report_payload, filters)
-                s_str = str(start_date) if start_date else None
-                e_str = str(end_date) if end_date else datetime.datetime.now().strftime('%Y%m%d')
+
+                pdf_data = {'kpis': [], 'records': []}
+                if tab == 'cash_in':
+                    tot_in = sum(r['amount'] for r in cash_in_entries)
+                    pdf_data = {
+                        'kpis': [
+                            {'label': 'Total Cash In', 'value': f"SAR {tot_in:,.2f}"},
+                            {'label': 'Total Entries', 'value': str(len(cash_in_entries))}
+                        ],
+                        'records': [
+                            {
+                                'Date': r['date'],
+                                'Party / Payer': r['party_name'],
+                                'Category': r['category'],
+                                'Channel': f"{r['payment_mode']} ({r['account_name']})",
+                                'Job Order': r['job_order_number'] or '-',
+                                'Remark': r['remark'] or '-',
+                                'Amount (SAR)': f"{r['amount']:,.2f}",
+                            }
+                            for r in cash_in_entries
+                        ]
+                    }
+                elif tab == 'cash_out':
+                    tot_out = sum(r['amount'] for r in cash_out_entries)
+                    pdf_data = {
+                        'kpis': [
+                            {'label': 'Total Cash Out', 'value': f"SAR {tot_out:,.2f}"},
+                            {'label': 'Total Entries', 'value': str(len(cash_out_entries))}
+                        ],
+                        'records': [
+                            {
+                                'Date': r['date'],
+                                'Payee / Entity': r['party_name'],
+                                'Type': r['debit_type'] or 'Expense',
+                                'Category': r['category'],
+                                'Channel': f"{r['payment_mode']} ({r['account_name']})",
+                                'Remark': r['remark'] or '-',
+                                'Amount (SAR)': f"{r['amount']:,.2f}",
+                            }
+                            for r in cash_out_entries
+                        ]
+                    }
+                elif tab == 'expenses':
+                    tot_exp = sum(r['amount'] for r in expense_list)
+                    pdf_data = {
+                        'kpis': [
+                            {'label': 'Opening Balance', 'value': f"SAR {expense_report['opening_balance']:,.2f}"},
+                            {'label': 'Total Expenses', 'value': f"SAR {tot_exp:,.2f}"},
+                            {'label': 'Closing Balance', 'value': f"SAR {expense_report['closing_balance']:,.2f}"}
+                        ],
+                        'records': [
+                            {
+                                'Date': r['date'],
+                                'Description': r['description'],
+                                'Category': r['category'],
+                                'Type': r['type'],
+                                'Vendor': r['vendor_name'] or '-',
+                                'Job Order': r['job_order_number'] or '-',
+                                'Amount (SAR)': f"{r['amount']:,.2f}",
+                            }
+                            for r in expense_list
+                        ]
+                    }
+                elif tab == 'fund_transfers':
+                    tot_trf = sum(r['amount'] for r in fund_transfer_entries)
+                    pdf_data = {
+                        'kpis': [
+                            {'label': 'Total Transfer Volume', 'value': f"SAR {tot_trf:,.2f}"},
+                            {'label': 'Transfers Count', 'value': str(len(fund_transfer_entries))}
+                        ],
+                        'records': [
+                            {
+                                'Date': r['date'],
+                                'From Account': r['from_account'],
+                                'To Account': r['to_account'],
+                                'Type': r['transfer_type'],
+                                'Ref #': r['reference_number'],
+                                'Remark': r['remark'],
+                                'Amount (SAR)': f"{r['amount']:,.2f}",
+                            }
+                            for r in fund_transfer_entries
+                        ]
+                    }
+                elif tab == 'customers':
+                    pdf_data = {
+                        'kpis': [{'label': 'Total Customers', 'value': str(len(report_payload['customers']))}],
+                        'records': [
+                            {
+                                'ID': f"#ID{c['id']}",
+                                'Name': c['name'],
+                                'Phone': c['phone'] or '-',
+                                'Jobs': c['total_jobs'] or 0,
+                                'Revenue (SAR)': f"{float(c['total_revenue'] or 0):,.2f}",
+                                'Balance (SAR)': f"{float(c['balance'] or 0):,.2f}",
+                            }
+                            for c in report_payload['customers']
+                        ]
+                    }
+                elif tab == 'vendors':
+                    pdf_data = {
+                        'kpis': [{'label': 'Total Vendors', 'value': str(len(report_payload['vendors']))}],
+                        'records': [
+                            {
+                                'ID': f"#VET{v['id']}",
+                                'Name': v['name'],
+                                'Group': v['business_group'] or 'Standard',
+                                'Phone': v['phone'] or '-',
+                                'Total Paid (SAR)': f"{float(v['total_paid'] or 0):,.2f}",
+                                'Balance (SAR)': f"{float(v['balance'] or 0):,.2f}",
+                            }
+                            for v in report_payload['vendors']
+                        ]
+                    }
+                elif tab == 'jobs':
+                    pdf_data = {
+                        'kpis': [{'label': 'Total Job Orders', 'value': str(len(report_payload['jobs']))}],
+                        'records': [
+                            {
+                                'Job ID': j['order_id'],
+                                'Title': j['title'],
+                                'Client': j['customer__name'] or '-',
+                                'Status': j['status'],
+                                'Contract (SAR)': f"{float(j['total_amount'] or 0):,.2f}",
+                                'Paid (SAR)': f"{float(j['paid'] or 0):,.2f}",
+                                'Balance (SAR)': f"{float(j['balance'] or 0):,.2f}",
+                            }
+                            for j in report_payload['jobs']
+                        ]
+                    }
+                else:
+                    pdf_data = report_payload
+
+                pdf_bytes = universal_pdf_generator.generate_financial_report_pdf(tab, pdf_data, filters)
+                s_str = start_date_str or None
+                e_str = end_date_str or datetime.datetime.now().strftime('%Y%m%d')
                 filename = format_dynamic_filename('financial_report', tab, s_str, 'to' if s_str else None, e_str)
                 response = HttpResponse(pdf_bytes, content_type='application/pdf')
                 response['Content-Disposition'] = f'inline; filename="{filename}"'
@@ -2203,7 +2747,7 @@ class ProjectPlanViewSet(viewsets.ModelViewSet):
 
 class SalaryPaymentViewSet(viewsets.ModelViewSet):
     serializer_class = SalaryPaymentSerializer
-    permission_classes = [HasSalaryAccess]
+    permission_classes = [IsAdminOnly]
     pagination_class = None
 
     def get_queryset(self):
@@ -2219,6 +2763,44 @@ class SalaryPaymentViewSet(viewsets.ModelViewSet):
                 Q(description__icontains=q)
             )
         return qs.order_by('-payment_date', '-created_at')
+
+    @action(detail=False, methods=['get'], url_path='lookup', permission_classes=[IsAdminOnly])
+    def lookup(self, request):
+        staff_id = request.query_params.get('staff') or request.query_params.get('staff_id') or request.query_params.get('user_id')
+        month = request.query_params.get('paid_month') or request.query_params.get('month')
+        if not staff_id or not month:
+            return Response({'error': 'staff and paid_month parameters are required.'}, status=status.HTTP_400_BAD_REQUEST)
+        matches = SalaryPayment.objects.filter(staff_id=staff_id, paid_month__iexact=month.strip())
+        if matches.count() > 1:
+            return Response({
+                'error': f'Multiple vouchers ({matches.count()}) found for this employee and month. Please resolve duplicates before adding payments.'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        voucher = matches.first()
+        if voucher:
+            rem = max(Decimal('0.00'), voucher.total_salary - voucher.amount)
+            return Response({
+                'exists': True,
+                'voucher_id': voucher.id,
+                'staff_id': voucher.staff_id,
+                'staff_name': voucher.staff_name,
+                'paid_month': voucher.paid_month,
+                'total_salary': float(voucher.total_salary),
+                'amount': float(voucher.amount),
+                'remaining_amount': float(rem),
+                'created_via': getattr(voucher, 'created_via', 'salary')
+            })
+        prior = SalaryPayment.objects.filter(staff_id=staff_id).order_by('-payment_date', '-id').first()
+        suggested_base = float(prior.base_salary) if (prior and prior.base_salary > 0) else (float(prior.total_salary) if prior else 0.0)
+        return Response({
+            'exists': False,
+            'voucher_id': None,
+            'suggested_total_salary': suggested_base,
+            'is_suggestion': bool(suggested_base > 0),
+            'note': 'Suggested from previous payroll record. Must be confirmed by administrator.',
+            'total_salary': 0.0,
+            'amount': 0.0,
+            'remaining_amount': 0.0
+        })
 
     def perform_create(self, serializer):
         data = serializer.validated_data
@@ -2236,7 +2818,35 @@ class SalaryPaymentViewSet(viewsets.ModelViewSet):
                 tot = Decimal('0.00')
         else:
             tot = max(Decimal('0.00'), tot)
-        serializer.save(created_by=self.request.user, total_salary=tot)
+
+        staff_obj = data.get('staff')
+        if not staff_obj:
+            user_id = self.request.data.get('staff') or self.request.data.get('staff_id') or self.request.data.get('user_id')
+            if user_id:
+                try:
+                    from django.contrib.auth import get_user_model
+                    User = get_user_model()
+                    staff_obj = User.objects.filter(id=user_id).first()
+                except Exception:
+                    pass
+
+        # Step 2 Validation: Reject duplicate voucher for same staff + paid_month
+        month_val = (data.get('paid_month') or '').strip()
+        if staff_obj and month_val:
+            existing_v = SalaryPayment.objects.filter(staff=staff_obj, paid_month__iexact=month_val).first()
+            if existing_v:
+                raise ValidationError({
+                    'paid_month': f"A salary voucher already exists for {staff_obj.get_full_name() or staff_obj.username} for {month_val} (Voucher #{existing_v.id}). Please edit the existing voucher instead of creating a duplicate."
+                })
+
+        # Step 2 Validation: Reject amount > total_salary
+        amt = data.get('amount') or Decimal('0.00')
+        if amt > tot:
+            raise ValidationError({
+                'amount': f"Paid amount ({amt} SAR) cannot exceed total salary entitlement ({tot} SAR)."
+            })
+
+        serializer.save(created_by=self.request.user, total_salary=tot, staff=staff_obj, created_via='salary')
 
     def perform_update(self, serializer):
         data = serializer.validated_data
@@ -2254,28 +2864,73 @@ class SalaryPaymentViewSet(viewsets.ModelViewSet):
                 tot = serializer.instance.amount or Decimal('0.00')
         else:
             tot = max(Decimal('0.00'), tot)
-        serializer.save(total_salary=tot)
+
+        # Step 2 Validation: Reject amount > total_salary
+        amt = data.get('amount') if data.get('amount') is not None else serializer.instance.amount
+        if amt and amt > tot:
+            raise ValidationError({
+                'amount': f"Paid amount ({amt} SAR) cannot exceed total salary entitlement ({tot} SAR)."
+            })
+
+        staff_obj = data.get('staff') or serializer.instance.staff
+        if not staff_obj:
+            user_id = self.request.data.get('staff') or self.request.data.get('staff_id') or self.request.data.get('user_id')
+            if user_id:
+                try:
+                    from django.contrib.auth import get_user_model
+                    User = get_user_model()
+                    staff_obj = User.objects.filter(id=user_id).first()
+                except Exception:
+                    pass
+
+        serializer.save(total_salary=tot, staff=staff_obj)
 
 
     @action(detail=False, methods=['get'], url_path='ledger')
     def ledger(self, request):
         """
         Calculates per-employee running ledger carrying forward pending balances month-to-month.
+        Groups by staff_id when available, falling back to trimmed staff_name when staff is null.
         """
-        records = SalaryPayment.objects.all().order_by('payment_date', 'created_at', 'id')
-        staff_filter = request.query_params.get('staff_name')
+        records = SalaryPayment.objects.select_related('staff', 'created_by').all().order_by('payment_date', 'created_at', 'id')
+        staff_filter = request.query_params.get('staff_name') or request.query_params.get('search')
         if staff_filter:
-            records = records.filter(staff_name__icontains=staff_filter)
+            records = records.filter(
+                Q(staff_name__icontains=staff_filter) |
+                Q(staff__first_name__icontains=staff_filter) |
+                Q(staff__last_name__icontains=staff_filter) |
+                Q(staff__username__icontains=staff_filter) |
+                Q(staff__email__icontains=staff_filter)
+            )
 
         grouped = {}
         for r in records:
-            name = r.staff_name.strip()
-            if name not in grouped:
-                grouped[name] = []
-            grouped[name].append(r)
+            if r.staff_id:
+                group_key = f"staff_{r.staff_id}"
+                c_name = f"{r.staff.first_name} {r.staff.last_name}".strip()
+                if r.staff.email and r.staff.email in c_name:
+                    c_name = c_name.replace(r.staff.email, '').strip()
+                display_name = c_name or r.staff.username
+                email = r.staff.email or ''
+            else:
+                group_key = f"name_{r.staff_name.strip().lower()}"
+                raw = r.staff_name.strip()
+                clean_parts = [p for p in raw.split() if '@' not in p]
+                display_name = ' '.join(clean_parts).strip() or raw
+                email = next((p for p in raw.split() if '@' in p), '')
+
+            if group_key not in grouped:
+                grouped[group_key] = {
+                    'staff_id': r.staff_id,
+                    'staff_name': display_name,
+                    'staff_email': email,
+                    'emp_records': []
+                }
+            grouped[group_key]['emp_records'].append(r)
 
         result = []
-        for name, emp_records in grouped.items():
+        for g_key, g_data in grouped.items():
+            emp_records = g_data['emp_records']
             running_balance = Decimal('0.00')
             total_salary_acc = Decimal('0.00')
             total_paid_acc = Decimal('0.00')
@@ -2283,6 +2938,7 @@ class SalaryPaymentViewSet(viewsets.ModelViewSet):
             total_ot_hours_acc = Decimal('0.00')
             total_ot_amt_acc = Decimal('0.00')
             entries = []
+            seen_months = set()
 
             for r in emp_records:
                 base = r.base_salary or Decimal('0.00')
@@ -2291,14 +2947,31 @@ class SalaryPaymentViewSet(viewsets.ModelViewSet):
                 tot = r.total_salary if (r.total_salary and r.total_salary > 0) else (base + ot_amt)
                 paid = r.amount or Decimal('0.00')
 
+                # Step 2 Defensive Rule: Count total_salary only once per (staff, month)
+                month_key = (r.paid_month or '').strip().lower()
+                if month_key and month_key in seen_months:
+                    effective_tot = Decimal('0.00')
+                    effective_base = Decimal('0.00')
+                    effective_ot_hrs = Decimal('0.00')
+                    effective_ot_amt = Decimal('0.00')
+                    is_duplicate_month = True
+                else:
+                    if month_key:
+                        seen_months.add(month_key)
+                    effective_tot = tot
+                    effective_base = base
+                    effective_ot_hrs = ot_hrs
+                    effective_ot_amt = ot_amt
+                    is_duplicate_month = False
+
                 starting_bal = running_balance
-                period_pending = tot - paid
+                period_pending = effective_tot - paid
                 running_balance += period_pending
 
-                total_base_acc += base
-                total_ot_hours_acc += ot_hrs
-                total_ot_amt_acc += ot_amt
-                total_salary_acc += tot
+                total_base_acc += effective_base
+                total_ot_hours_acc += effective_ot_hrs
+                total_ot_amt_acc += effective_ot_amt
+                total_salary_acc += effective_tot
                 total_paid_acc += paid
 
                 entries.append({
@@ -2310,6 +2983,8 @@ class SalaryPaymentViewSet(viewsets.ModelViewSet):
                     'overtime_hours': float(ot_hrs),
                     'overtime_amount': float(ot_amt),
                     'total_salary': float(tot),
+                    'effective_total_salary': float(effective_tot),
+                    'is_duplicate_month': is_duplicate_month,
                     'amount_paid': float(paid),
                     'period_pending': float(period_pending),
                     'starting_balance': float(starting_bal),
@@ -2318,7 +2993,9 @@ class SalaryPaymentViewSet(viewsets.ModelViewSet):
                 })
 
             result.append({
-                'staff_name': name,
+                'staff_id': g_data['staff_id'],
+                'staff_name': g_data['staff_name'],
+                'staff_email': g_data['staff_email'],
                 'total_base_salary': float(total_base_acc),
                 'total_overtime_hours': float(total_ot_hours_acc),
                 'total_overtime_amount': float(total_ot_amt_acc),
@@ -2587,7 +3264,9 @@ class CashBookEntryViewSet(viewsets.ModelViewSet):
                 Q(reference_number__icontains=search)
             )
 
-        return qs.order_by('date', 'time', 'created_at', 'id')
+        if qp.get('ordering') == 'asc':
+            return qs.order_by('date', 'time', 'created_at', 'id')
+        return qs.order_by('-date', '-time', '-created_at', '-id')
 
     def list(self, request, *args, **kwargs):
         queryset = self.filter_queryset(self.get_queryset())
@@ -2740,7 +3419,6 @@ class CashBookEntryViewSet(viewsets.ModelViewSet):
 
             # Case 1: VENDOR
             if d_type == 'VENDOR':
-                _cleanup(entry.expense); entry.expense = None
                 _cleanup(entry.salary_payment); entry.salary_payment = None
                 _cleanup(entry.customer_payment); entry.customer_payment = None
 
@@ -2749,27 +3427,80 @@ class CashBookEntryViewSet(viewsets.ModelViewSet):
                     vendor = Vendor.objects.filter(name__iexact=entry.party_name.strip()).first()
                 if vendor:
                     entry.vendor = vendor
+
+                    # 1. Billed Amount -> Manage linked Expense
+                    billed_amt = None
+                    if hasattr(self, 'request') and self.request and hasattr(self.request, 'data'):
+                        b_raw = self.request.data.get('billed_amount')
+                        if b_raw is not None and str(b_raw).strip() != '':
+                            try:
+                                billed_amt = Decimal(str(b_raw))
+                            except Exception:
+                                pass
+                    if billed_amt is None and entry.expense_id and entry.expense:
+                        billed_amt = entry.expense.amount
+
+                    if billed_amt is not None and billed_amt > Decimal('0.00'):
+                        if entry.expense:
+                            exp = entry.expense
+                            exp.vendor = vendor
+                            exp.job_order = entry.job_order
+                            exp.amount = billed_amt
+                            exp.date = entry.date
+                            exp.category = entry.category or 'General'
+                            exp.type = 'Vendor Bill'
+                            exp.description = entry.remark or f"Vendor Bill - {vendor.name}"
+                            exp.save()
+                        else:
+                            exp = Expense.objects.create(
+                                vendor=vendor,
+                                job_order=entry.job_order,
+                                amount=billed_amt,
+                                date=entry.date,
+                                category=entry.category or 'General',
+                                type='Vendor Bill',
+                                description=entry.remark or f"Vendor Bill - {vendor.name}",
+                                created_by=self.request.user if (hasattr(self, 'request') and self.request and self.request.user.is_authenticated) else None
+                            )
+                            entry.expense = exp
+                    elif billed_amt is not None and billed_amt == Decimal('0.00'):
+                        # Billed is 0: remove previously linked Expense
+                        if entry.expense:
+                            _cleanup(entry.expense)
+                            entry.expense = None
+
+                    # 2. Paid Amount -> Manage linked VendorPayment
+                    if entry.amount and entry.amount > Decimal('0.00'):
+                        if entry.vendor_payment:
+                            vp = entry.vendor_payment
+                            vp.vendor = vendor
+                            vp.job_order = entry.job_order
+                            vp.amount = entry.amount
+                            vp.payment_date = entry.date
+                            vp.notes = f"{cb_name}: {entry.remark or entry.party_name}".strip()
+                            vp.save()
+                        else:
+                            vp = VendorPayment.objects.create(
+                                vendor=vendor,
+                                job_order=entry.job_order,
+                                amount=entry.amount,
+                                payment_date=entry.date,
+                                notes=f"{cb_name}: {entry.remark or entry.party_name}".strip(),
+                                created_by=self.request.user if (hasattr(self, 'request') and self.request and self.request.user.is_authenticated) else None
+                            )
+                            entry.vendor_payment = vp
+                    elif entry.amount == Decimal('0.00'):
+                        # Paid is 0: remove previously linked VendorPayment
+                        if entry.vendor_payment:
+                            _cleanup(entry.vendor_payment)
+                            entry.vendor_payment = None
+                else:
                     if entry.vendor_payment:
-                        vp = entry.vendor_payment
-                        vp.vendor = vendor
-                        vp.job_order = entry.job_order
-                        vp.amount = entry.amount
-                        vp.payment_date = entry.date
-                        vp.notes = f"{cb_name}: {entry.remark or entry.party_name}".strip()
-                        vp.save()
-                    else:
-                        vp = VendorPayment.objects.create(
-                            vendor=vendor,
-                            job_order=entry.job_order,
-                            amount=entry.amount,
-                            payment_date=entry.date,
-                            notes=f"{cb_name}: {entry.remark or entry.party_name}".strip(),
-                            created_by=self.request.user if self.request.user.is_authenticated else None
-                        )
-                        entry.vendor_payment = vp
-                elif entry.vendor_payment:
-                    _cleanup(entry.vendor_payment)
-                    entry.vendor_payment = None
+                        _cleanup(entry.vendor_payment)
+                        entry.vendor_payment = None
+                    if entry.expense:
+                        _cleanup(entry.expense)
+                        entry.expense = None
 
                 entry.save(update_fields=['vendor', 'vendor_payment', 'expense', 'salary_payment', 'customer_payment'])
 
@@ -2779,38 +3510,109 @@ class CashBookEntryViewSet(viewsets.ModelViewSet):
                 _cleanup(entry.expense); entry.expense = None
                 _cleanup(entry.customer_payment); entry.customer_payment = None
 
-                s_name = (entry.staff_name or '').strip()
-                if not s_name and entry.staff_user:
-                    s_name = f"{entry.staff_user.first_name} {entry.staff_user.last_name}".strip() or entry.staff_user.username
-                if not s_name and entry.party_name:
-                    s_name = entry.party_name.strip()
-                if not s_name:
-                    s_name = 'Staff Member'
+                if not entry.staff_user:
+                    raise ValidationError({'staff_user': 'Staff user is required for salary cash-out.'})
+                staff_user = entry.staff_user
+                s_name = f"{staff_user.first_name} {staff_user.last_name}".strip() or staff_user.username
                 entry.staff_name = s_name
 
                 month_val = (entry.paid_month or '').strip() or entry.date.strftime('%B %Y')
                 entry.paid_month = month_val
 
-                if entry.salary_payment:
-                    sp = entry.salary_payment
-                    sp.staff_name = s_name
-                    sp.paid_month = month_val
-                    sp.amount = entry.amount
-                    sp.total_salary = entry.amount
-                    sp.payment_date = entry.date
-                    sp.description = f"{cb_name}: {entry.remark or 'Salary Payment'}".strip()
-                    sp.save()
+                # Match voucher by staff FK + paid_month with row lock
+                matched_qs = SalaryPayment.objects.select_for_update().filter(staff=staff_user, paid_month__iexact=month_val)
+                if matched_qs.count() > 1:
+                    raise ValidationError({
+                        'salary_payment': f"Multiple salary vouchers ({matched_qs.count()}) found for {s_name} in {month_val}. Ambiguous match rejected."
+                    })
+
+                old_entry = getattr(self, '_old_entry', None)
+                old_amount = Decimal(str(old_entry.amount)) if old_entry else Decimal('0.00')
+                old_voucher_id = old_entry.salary_payment_id if old_entry else None
+
+                voucher = matched_qs.first()
+
+                # If edit changed voucher, reverse contribution from old voucher
+                if old_voucher_id and voucher and old_voucher_id != voucher.id:
+                    old_v = SalaryPayment.objects.select_for_update().filter(pk=old_voucher_id).first()
+                    if old_v:
+                        updated = SalaryPayment.objects.filter(
+                            pk=old_v.pk,
+                            amount__gte=old_amount
+                        ).update(amount=F('amount') - old_amount)
+                        if updated != 1:
+                            old_v.refresh_from_db()
+                            raise ValidationError({'amount': f"Cannot reverse {old_amount} SAR from old voucher: current paid amount is {old_v.amount} SAR."})
+                        old_v.refresh_from_db()
+                        other_entries = CashBookEntry.objects.filter(salary_payment=old_v).exclude(pk=entry.pk).exists()
+                        if getattr(old_v, 'created_via', 'salary') == 'cashbook' and old_v.amount == Decimal('0.00') and not other_entries:
+                            old_v.delete()
+
+                if voucher:
+                    if old_voucher_id and old_voucher_id == voucher.id:
+                        delta = entry.amount - old_amount
+                    else:
+                        delta = entry.amount
+
+                    if delta > Decimal('0.00'):
+                        # Guarded atomic UPDATE: amount + delta <= total_salary
+                        updated = SalaryPayment.objects.filter(
+                            pk=voucher.pk,
+                            amount__lte=F('total_salary') - delta
+                        ).update(amount=F('amount') + delta)
+                        if updated != 1:
+                            voucher.refresh_from_db()
+                            rem = voucher.total_salary - voucher.amount
+                            raise ValidationError({
+                                'amount': f"Payment amount exceeds remaining voucher balance. Voucher Total: {voucher.total_salary} SAR, Already Paid: {voucher.amount} SAR, Remaining: {rem} SAR, Requested Increase: {delta} SAR."
+                            })
+                        voucher.refresh_from_db()
+                    elif delta < Decimal('0.00'):
+                        reduction = abs(delta)
+                        # Guarded atomic UPDATE: amount >= reduction (no clamps to 0)
+                        updated = SalaryPayment.objects.filter(
+                            pk=voucher.pk,
+                            amount__gte=reduction
+                        ).update(amount=F('amount') - reduction)
+                        if updated != 1:
+                            voucher.refresh_from_db()
+                            raise ValidationError({
+                                'amount': f"Cannot reduce payment by {reduction} SAR: voucher paid amount is only {voucher.amount} SAR."
+                            })
+                        voucher.refresh_from_db()
+
+                    # Note: voucher.payment_date and voucher.description are strictly preserved on existing voucher
+                    entry.salary_payment = voucher
                 else:
-                    sp = SalaryPayment.objects.create(
+                    # New voucher creation
+                    req_total = None
+                    if hasattr(self, 'request') and self.request and hasattr(self.request, 'data'):
+                        t_raw = self.request.data.get('total_salary')
+                        if t_raw is not None and str(t_raw).strip() != '':
+                            try: req_total = Decimal(str(t_raw))
+                            except Exception: pass
+                    if req_total is None or req_total <= Decimal('0.00'):
+                        prior = SalaryPayment.objects.filter(staff=staff_user).order_by('-payment_date', '-id').first()
+                        if prior and (prior.base_salary or prior.total_salary):
+                            req_total = prior.base_salary if (prior.base_salary and prior.base_salary > Decimal('0.00')) else prior.total_salary
+                    if req_total is None or req_total <= Decimal('0.00'):
+                        raise ValidationError({'total_salary': f"No existing salary voucher found for {s_name} in {month_val}. Total salary must be specified."})
+                    if entry.amount > req_total:
+                        raise ValidationError({'amount': f"Payment amount ({entry.amount} SAR) cannot exceed total salary entitlement ({req_total} SAR)."})
+
+                    voucher = SalaryPayment.objects.create(
+                        staff=staff_user,
                         staff_name=s_name,
                         paid_month=month_val,
+                        base_salary=req_total,
+                        total_salary=req_total,
                         amount=entry.amount,
-                        total_salary=entry.amount,
                         payment_date=entry.date,
                         description=f"{cb_name}: {entry.remark or 'Salary Payment'}".strip(),
-                        created_by=self.request.user if self.request.user.is_authenticated else None
+                        created_via='cashbook',
+                        created_by=self.request.user if (hasattr(self, 'request') and self.request and self.request.user.is_authenticated) else None
                     )
-                    entry.salary_payment = sp
+                    entry.salary_payment = voucher
 
                 entry.save(update_fields=['staff_name', 'paid_month', 'salary_payment', 'vendor_payment', 'expense', 'customer_payment'])
 
@@ -2987,11 +3789,97 @@ class CashBookEntryViewSet(viewsets.ModelViewSet):
 
             entry.save(update_fields=['customer', 'customer_payment', 'vendor_payment', 'expense', 'salary_payment'])
 
+    def create(self, request, *args, **kwargs):
+        data = request.data
+        entry_type = data.get('entry_type')
+        debit_type = (data.get('debit_type') or '').strip().upper()
+
+        try:
+            paid_amt = Decimal(str(data.get('amount') if data.get('amount') is not None else '0.00'))
+        except Exception:
+            paid_amt = Decimal('0.00')
+        try:
+            billed_amt = Decimal(str(data.get('billed_amount') if data.get('billed_amount') is not None else '0.00'))
+        except Exception:
+            billed_amt = Decimal('0.00')
+
+        if entry_type == 'out' and debit_type == 'VENDOR':
+            if paid_amt < Decimal('0.00') or billed_amt < Decimal('0.00'):
+                return Response(
+                    {"amount": ["Negative amounts are not allowed."]},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            if paid_amt == Decimal('0.00') and billed_amt == Decimal('0.00'):
+                return Response(
+                    {"amount": ["Either a billed amount or a paid amount greater than 0 is required for vendor transactions."]},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            # Option A toggle: when paid == 0 and billed > 0, create Expense only (no CashBookEntry)
+            USE_OPTION_A_BILL_ONLY = True  # Toggle to False if owner switches to Option B (zero-amount cash entry)
+            if USE_OPTION_A_BILL_ONLY and paid_amt == Decimal('0.00') and billed_amt > Decimal('0.00'):
+                from django.db import transaction
+                with transaction.atomic():
+                    vendor_id = data.get('vendor')
+                    party_name = (data.get('party_name') or '').strip()
+                    vendor = None
+                    if vendor_id:
+                        vendor = Vendor.objects.filter(id=vendor_id).first()
+                    if not vendor and party_name:
+                        vendor = Vendor.objects.filter(name__iexact=party_name).first()
+                    if not vendor and party_name:
+                        vendor = Vendor.objects.create(name=party_name, created_by=request.user)
+
+                    if not vendor:
+                        return Response(
+                            {"party_name": ["Vendor is required."]},
+                            status=status.HTTP_400_BAD_REQUEST
+                        )
+
+                    job_order_id = data.get('job_order')
+                    job_order = JobOrder.objects.filter(id=job_order_id).first() if job_order_id else None
+
+                    exp_date = data.get('date') or timezone.now().date()
+                    exp_category = data.get('category') or 'General'
+                    exp_desc = (data.get('remark') or '').strip() or f"Vendor Bill - {vendor.name}"
+
+                    expense = Expense.objects.create(
+                        vendor=vendor,
+                        job_order=job_order,
+                        amount=billed_amt,
+                        date=exp_date,
+                        category=exp_category,
+                        type='Vendor Bill',
+                        description=exp_desc,
+                        created_by=request.user
+                    )
+
+                    return Response({
+                        "id": None,
+                        "success": True,
+                        "detail": f"Vendor bill of SAR {billed_amt} recorded successfully. Due updated on vendor account.",
+                        "expense_id": expense.id,
+                        "billed_amount": float(billed_amt),
+                        "amount": 0.0,
+                        "vendor": vendor.id,
+                        "vendor_name": vendor.name,
+                        "is_bill_only": True
+                    }, status=status.HTTP_201_CREATED)
+
+        return super().create(request, *args, **kwargs)
+
     def perform_create(self, serializer):
         from django.db import transaction
-        from rest_framework.exceptions import ValidationError
+        from rest_framework.exceptions import ValidationError, PermissionDenied
         with transaction.atomic():
             user = self.request.user
+            # Security check: Non-admin check for SALARY debit_type using serializer.validated_data
+            entry_type = serializer.validated_data.get('entry_type')
+            debit_type = (serializer.validated_data.get('debit_type') or '').strip().upper()
+            if entry_type == 'out' and debit_type == 'SALARY':
+                if not is_admin_user(user):
+                    raise PermissionDenied("Only administrators can record salary cash-out payments.")
+
             if is_cash_staff_user(user):
                 # 1. Reject forbidden fields
                 forbidden_fields = [
@@ -3094,7 +3982,7 @@ class CashBookEntryViewSet(viewsets.ModelViewSet):
             pca = validated_data.get('petty_cash_account')
             bank = validated_data.get('bank_account')
 
-            if entry_type == 'out':
+            if entry_type == 'out' and amt > Decimal('0.00'):
                 if pca:
                     pca_obj = PettyCashAccount.objects.select_for_update().filter(id=pca.id).first()
                     curr_bal = Decimal(str(pca_obj.balance or '0.00')) if pca_obj else Decimal('0.00')
@@ -3247,20 +4135,41 @@ class CashBookEntryViewSet(viewsets.ModelViewSet):
                         balance=Coalesce(F('balance'), Decimal('0.00'), output_field=DecimalField()) - amt
                     )
 
+    @staticmethod
+    def _ensure_staff_can_mutate(user, entry, verb='modify'):
+        """Allow restricted cash staff to edit/delete their own regular entries; protect approved allowance deposits."""
+        from rest_framework.exceptions import PermissionDenied
+        if not is_cash_staff_user(user):
+            return
+        if entry.created_by_id != user.id and entry.staff_user_id != user.id:
+            raise PermissionDenied(f"You can only {verb} your own entries.")
+        is_allowance = (
+            (entry.transaction_type or '').strip().lower() == 'petty cash allowance'
+            or bool(isinstance(entry.custom_fields, dict) and entry.custom_fields.get('is_direct_admin_disbursement'))
+        )
+        if is_allowance and entry.approval_status == 'approved':
+            action_past = 'edited' if verb == 'edit' else 'deleted'
+            raise PermissionDenied(f"Approved allowance entries cannot be {action_past} by staff. Please contact an administrator.")
+
     def perform_update(self, serializer):
         from django.db import transaction
         from rest_framework.exceptions import PermissionDenied, ValidationError
 
         user = self.request.user
         old_instance = self.get_object()
-
-        if is_cash_staff_user(user):
-            if old_instance.created_by_id != user.id and old_instance.staff_user_id != user.id:
-                raise PermissionDenied("You can only edit your own entries.")
-            if old_instance.approval_status == 'approved':
-                raise PermissionDenied("Approved entries cannot be edited by staff. Please contact an administrator.")
+        self._ensure_staff_can_mutate(user, old_instance, verb='edit')
 
         with transaction.atomic():
+            # Step 1: Capture old DB snapshot with row lock before save
+            self._old_entry = CashBookEntry.objects.select_for_update().get(pk=serializer.instance.pk)
+
+            # Step 2: Security check on debit_type changes using serializer.validated_data
+            new_debit_type = (serializer.validated_data.get('debit_type') or '').strip().upper()
+            old_debit_type = (self._old_entry.debit_type or '').strip().upper()
+            if new_debit_type == 'SALARY' or old_debit_type == 'SALARY':
+                if not is_admin_user(self.request.user):
+                    raise PermissionDenied("Only administrators can modify salary cash-out payments.")
+
             old_bank = old_instance.bank_account
             old_pca = old_instance.petty_cash_account
             old_entry_type = old_instance.entry_type
@@ -3306,7 +4215,7 @@ class CashBookEntryViewSet(viewsets.ModelViewSet):
             new_pca = validated_data.get('petty_cash_account', old_instance.petty_cash_account)
             new_bank = validated_data.get('bank_account', old_instance.bank_account)
 
-            if new_entry_type == 'out':
+            if new_entry_type == 'out' and new_amount > Decimal('0.00'):
                 if new_pca:
                     pca_obj = PettyCashAccount.objects.select_for_update().filter(id=new_pca.id).first()
                     curr_bal = Decimal(str(pca_obj.balance or '0.00')) if pca_obj else Decimal('0.00')
@@ -3367,17 +4276,35 @@ class CashBookEntryViewSet(viewsets.ModelViewSet):
 
     def perform_destroy(self, instance):
         from django.db import transaction
-        from rest_framework.exceptions import PermissionDenied
+        from rest_framework.exceptions import PermissionDenied, ValidationError
         from .recycle_bin import archive_to_recycle_bin, set_bypass_recycle_bin
 
         user = self.request.user
-        if is_cash_staff_user(user):
-            if instance.created_by_id != user.id and instance.staff_user_id != user.id:
-                raise PermissionDenied("You can only delete your own entries.")
-            if instance.approval_status == 'approved':
-                raise PermissionDenied("Approved entries cannot be deleted by staff. Please contact an administrator.")
+        self._ensure_staff_can_mutate(user, instance, verb='delete')
 
         with transaction.atomic():
+            if (instance.debit_type or '').strip().upper() == 'SALARY':
+                if not is_admin_user(self.request.user):
+                    raise PermissionDenied("Only administrators can delete salary cash-out payments.")
+                if instance.salary_payment_id:
+                    voucher = SalaryPayment.objects.select_for_update().filter(pk=instance.salary_payment_id).first()
+                    if voucher:
+                        amount_to_subtract = instance.amount
+                        updated = SalaryPayment.objects.filter(
+                            pk=voucher.pk,
+                            amount__gte=amount_to_subtract
+                        ).update(amount=F('amount') - amount_to_subtract)
+                        if updated != 1:
+                            voucher.refresh_from_db()
+                            raise ValidationError({
+                                'amount': f"Cannot reverse {amount_to_subtract} SAR: voucher paid amount is only {voucher.amount} SAR."
+                            })
+                        voucher.refresh_from_db()
+
+                        other_entries = CashBookEntry.objects.filter(salary_payment=voucher).exclude(pk=instance.pk).exists()
+                        if getattr(voucher, 'created_via', 'salary') == 'cashbook' and voucher.amount == Decimal('0.00') and not other_entries:
+                            voucher.delete()
+
             archive_to_recycle_bin(instance, user=self.request.user)
             try:
                 set_bypass_recycle_bin(True)
@@ -3386,9 +4313,6 @@ class CashBookEntryViewSet(viewsets.ModelViewSet):
                     except Exception: pass
                 if instance.customer_payment:
                     try: instance.customer_payment.delete()
-                    except Exception: pass
-                if instance.salary_payment:
-                    try: instance.salary_payment.delete()
                     except Exception: pass
                 if instance.expense:
                     try: instance.expense.delete()
@@ -4157,24 +5081,531 @@ class StaffTimesheetViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         serializer.save(created_by=self.request.user)
 
-    @action(detail=False, methods=['get'], url_path='staff-users')
+    @action(detail=False, methods=['get'], url_path='staff-users', permission_classes=[IsKioskDeviceOrAuthenticated])
     def staff_users(self, request):
         """
-        Returns list of database users for staff selection.
+        Returns list of active and deactivated database users for staff selection,
+        with is_active status and biometric enrollment information.
         """
         from accounts.models import CustomUser
         users = CustomUser.objects.all().order_by('username')
+        enrollments = {
+            e.user_id: e.finger_count
+            for e in BiometricEnrollment.objects.all()
+        }
         data = []
         for u in users:
             full_name = f"{u.first_name} {u.last_name}".strip()
+            finger_count = enrollments.get(u.id, 0)
             data.append({
                 'id': u.id,
                 'username': u.username,
                 'full_name': full_name or u.username,
                 'email': u.email,
-                'role': u.role
+                'role': u.role,
+                'is_active': u.is_active,
+                'finger_count': finger_count,
+                'is_enrolled': finger_count > 0,
             })
         return Response(data)
+
+    @action(detail=False, methods=['post'], url_path='kiosk-heartbeat', permission_classes=[IsKioskDeviceOrAuthenticated])
+    def kiosk_heartbeat(self, request):
+        """
+        POST /api/staff-timesheets/kiosk-heartbeat/
+        Records device_serial, scanner status, pending queue count, last_seen.
+        """
+        device_serial = (request.data.get('device_serial') or '').strip()
+        if not device_serial:
+            return Response({'error': 'device_serial is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        device_model = request.data.get('device_model', 'MFS110')
+        app_version = request.data.get('app_version', '1.0.0')
+        scanner_connected = bool(request.data.get('scanner_connected', False))
+        pending_sync_count = int(request.data.get('pending_sync_count', 0))
+
+        last_punch_raw = request.data.get('last_punch_at')
+        last_punch_dt = None
+        if last_punch_raw:
+            try:
+                last_punch_dt = datetime.datetime.fromisoformat(str(last_punch_raw))
+            except Exception:
+                pass
+
+        x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
+        if x_forwarded_for:
+            ip_address = x_forwarded_for.split(',')[0].strip()
+        else:
+            ip_address = request.META.get('REMOTE_ADDR')
+
+        now = timezone.now()
+        defaults = {
+            'device_model': device_model,
+            'app_version': app_version,
+            'scanner_connected': scanner_connected,
+            'pending_sync_count': pending_sync_count,
+            'last_seen_at': now,
+            'ip_address': ip_address,
+        }
+        if last_punch_dt:
+            defaults['last_punch_at'] = last_punch_dt
+
+        heartbeat, created = KioskHeartbeat.objects.update_or_create(
+            device_serial=device_serial,
+            defaults=defaults
+        )
+
+        return Response({
+            'status': 'success',
+            'message': 'Heartbeat recorded',
+            'device_serial': heartbeat.device_serial,
+            'last_seen_at': heartbeat.last_seen_at.isoformat(),
+            'scanner_connected': heartbeat.scanner_connected,
+            'pending_sync_count': heartbeat.pending_sync_count
+        }, status=status.HTTP_200_OK)
+
+    @action(detail=False, methods=['get'], url_path='kiosk-status', permission_classes=[IsKioskDeviceOrAuthenticated])
+    def kiosk_status(self, request):
+        """
+        GET /api/staff-timesheets/kiosk-status/
+        DB-backed (KioskHeartbeat), NOT per-process cache.
+        Online if last_seen within 3 min.
+        The payload includes device_model, app_version, scanner_connected, pending_sync_count, and last_punch_at.
+        """
+        threshold = timezone.now() - datetime.timedelta(minutes=3)
+        heartbeats = KioskHeartbeat.objects.all().order_by('-last_seen_at')
+        latest = heartbeats.first()
+
+        is_online = bool(latest and latest.last_seen_at and latest.last_seen_at >= threshold)
+
+        devices_list = []
+        for h in heartbeats:
+            dev_online = bool(h.last_seen_at and h.last_seen_at >= threshold)
+            devices_list.append({
+                'device_serial': h.device_serial,
+                'device_model': h.device_model,
+                'app_version': h.app_version,
+                'scanner_connected': h.scanner_connected,
+                'pending_sync_count': h.pending_sync_count,
+                'last_punch_at': h.last_punch_at.isoformat() if h.last_punch_at else None,
+                'last_seen_at': h.last_seen_at.isoformat() if h.last_seen_at else None,
+                'is_online': dev_online,
+                'ip_address': h.ip_address,
+            })
+
+        data = {
+            'is_online': is_online,
+            'device_serial': latest.device_serial if latest else None,
+            'device_model': latest.device_model if latest else None,
+            'app_version': latest.app_version if latest else None,
+            'scanner_connected': latest.scanner_connected if latest else False,
+            'pending_sync_count': latest.pending_sync_count if latest else 0,
+            'last_punch_at': latest.last_punch_at.isoformat() if latest and latest.last_punch_at else None,
+            'last_seen_at': latest.last_seen_at.isoformat() if latest and latest.last_seen_at else None,
+            'seconds_since_last_seen': int((timezone.now() - latest.last_seen_at).total_seconds()) if latest and latest.last_seen_at else None,
+            'devices': devices_list
+        }
+        return Response(data, status=status.HTTP_200_OK)
+
+    @action(detail=False, methods=['post'], url_path='enrollment', permission_classes=[IsKioskDeviceOrAuthenticated])
+    def enrollment(self, request):
+        """
+        POST /api/staff-timesheets/enrollment/
+        Records finger_count per user, device_serial.
+        """
+        from accounts.models import CustomUser
+        user_id = request.data.get('user_id') or request.data.get('user')
+        username = request.data.get('username')
+
+        user = None
+        if user_id:
+            try:
+                user = CustomUser.objects.filter(id=int(user_id)).first()
+            except (ValueError, TypeError):
+                pass
+        if not user and username:
+            user = CustomUser.objects.filter(username__iexact=str(username).strip()).first()
+
+        if not user:
+            return Response({'error': 'Valid user_id or username is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            finger_count = int(request.data.get('finger_count', 1))
+        except (ValueError, TypeError):
+            finger_count = 1
+
+        device_serial = (request.data.get('device_serial') or '').strip()
+
+        enrollment_obj, created = BiometricEnrollment.objects.update_or_create(
+            user=user,
+            defaults={
+                'finger_count': finger_count,
+                'device_serial': device_serial,
+                'enrolled_at': timezone.now()
+            }
+        )
+
+        return Response({
+            'status': 'success',
+            'message': f'Enrollment recorded for {user.username}',
+            'user_id': user.id,
+            'username': user.username,
+            'finger_count': enrollment_obj.finger_count,
+            'device_serial': enrollment_obj.device_serial,
+            'enrolled_at': enrollment_obj.enrolled_at.isoformat()
+        }, status=status.HTTP_200_OK)
+
+    @action(detail=False, methods=['get'], url_path='kiosk-config', permission_classes=[IsKioskDeviceOrAuthenticated])
+    def kiosk_config(self, request):
+        """
+        GET /api/staff-timesheets/kiosk-config/ and /api/kiosk/config/
+        Returns shifts, segments, cooldown, and drift threshold, with NO pay data.
+        """
+        shifts = Shift.objects.filter(is_active=True).prefetch_related('segments')
+        payroll_settings = PayrollSettings.get_settings()
+
+        shift_list = []
+        for s in shifts:
+            segments_data = []
+            for seg in s.segments.all().order_by('order'):
+                segments_data.append({
+                    'id': seg.id,
+                    'order': seg.order,
+                    'name': seg.name,
+                    'start_time': seg.start_time.strftime('%H:%M:%S') if seg.start_time else None,
+                    'end_time': seg.end_time.strftime('%H:%M:%S') if seg.end_time else None,
+                    'crosses_midnight': seg.crosses_midnight,
+                    'tolerance_early_in': seg.tolerance_early_in,
+                    'tolerance_late_out': seg.tolerance_late_out,
+                })
+            shift_list.append({
+                'id': s.id,
+                'code': s.code,
+                'name': s.name,
+                'description': s.description,
+                'weekly_off': s.weekly_off,
+                'grace_in': s.grace_in,
+                'grace_out': s.grace_out,
+                'gap_paid': s.gap_paid,
+                'ot_mode': s.ot_mode,
+                'ot_threshold_mode': s.ot_threshold_mode,
+                'late_count_mode': s.late_count_mode,
+                'ot_after_minutes': s.ot_after_minutes,
+                'ot_rounding': s.ot_rounding,
+                'half_day_hours': s.half_day_hours,
+                'absent_hours': s.absent_hours,
+                'version': s.version,
+                'segments': segments_data
+            })
+
+        now_riyadh = timezone.now().astimezone(RIYADH_TZ)
+
+        return Response({
+            'shifts': shift_list,
+            'cooldown_seconds': 60,
+            'drift_threshold_minutes': payroll_settings.drift_threshold_minutes,
+            'timezone': 'Asia/Riyadh',
+            'server_time': now_riyadh.isoformat()
+        }, status=status.HTTP_200_OK)
+
+    @action(detail=False, methods=['post'], url_path='punch', permission_classes=[IsKioskDeviceOrAuthenticated])
+    def punch(self, request):
+        """
+        Idempotent punch ingestion from Biometric Kiosk.
+        Validates timezone offset, records StaffPunch, checks drift,
+        and recalculates the affected timesheet day.
+        """
+        client_punch_id = (request.data.get('client_punch_id') or '').strip()
+        if not client_punch_id:
+            return Response({'error': 'client_punch_id is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Idempotency check: if client_punch_id already processed, return original success
+        existing_punch = StaffPunch.objects.filter(client_punch_id=client_punch_id).first()
+        if existing_punch:
+            return Response({
+                'status': 'success',
+                'message': 'Duplicate punch acknowledged (idempotent)',
+                'client_punch_id': client_punch_id,
+                'punch_id': existing_punch.id,
+                'is_duplicate': True
+            }, status=status.HTTP_200_OK)
+
+        raw_time = request.data.get('timestamp') or request.data.get('punch_time')
+        if not raw_time:
+            return Response({'error': 'timestamp or punch_time is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Reject naive timestamps - must have explicit offset (e.g. +03:00 or Z)
+        import re
+        time_str = str(raw_time).strip()
+        if not re.search(r'(?:Z|[+-]\d{2}:?\d{2})$', time_str):
+            return Response({
+                'error': 'Timestamp must include explicit timezone offset (e.g. 2026-11-18T18:15:32+03:00).'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            device_dt = datetime.datetime.fromisoformat(time_str)
+        except Exception as e:
+            return Response({'error': f'Invalid ISO-8601 timestamp: {str(e)}'}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Check clock drift vs server_received_at
+        server_now = timezone.now()
+        drift_seconds = int(abs((server_now - device_dt).total_seconds()))
+        payroll_settings = PayrollSettings.get_settings()
+        drift_threshold_sec = payroll_settings.drift_threshold_minutes * 60
+        has_clock_drift = drift_seconds > drift_threshold_sec
+
+        # Resolve employee
+        from accounts.models import CustomUser
+        user = None
+        user_id = request.data.get('user_id')
+        staff_name = (request.data.get('staff_name') or '').strip()
+        employee_code = (request.data.get('employee_code') or '').strip()
+
+        if user_id:
+            try:
+                user = CustomUser.objects.filter(id=int(user_id)).first()
+            except (ValueError, TypeError):
+                pass
+
+        if not user and employee_code and employee_code.startswith('EMP'):
+            try:
+                uid = int(employee_code[3:])
+                user = CustomUser.objects.filter(id=uid).first()
+            except ValueError:
+                pass
+
+        if not user and staff_name:
+            user = CustomUser.objects.filter(
+                Q(username__iexact=staff_name) | Q(first_name__iexact=staff_name)
+            ).first()
+            if not user:
+                for u in CustomUser.objects.all():
+                    if u.get_full_name().strip().lower() == staff_name.lower():
+                        user = u
+                        break
+
+        # Save immutable raw punch
+        device_serial = request.data.get('device_serial', '')
+        punch_obj = StaffPunch.objects.create(
+            client_punch_id=client_punch_id,
+            user=user,
+            staff_name=staff_name or (user.get_full_name() if user else 'Staff Member'),
+            employee_code=employee_code or (f"EMP{user.id:03d}" if user else ''),
+            device_time=device_dt,
+            device_serial=device_serial,
+            device_model=request.data.get('device_model', 'MFS110'),
+            match_score=int(request.data.get('match_score', 0)),
+            source=request.data.get('source', 'kiosk_mfs110'),
+            punch_type=request.data.get('punch_type', 'AUTO'),
+            has_clock_drift=has_clock_drift,
+            clock_drift_seconds=drift_seconds,
+            raw_payload=request.data
+        )
+
+        # Update last_punch_at and last_seen_at in KioskHeartbeat if device_serial provided
+        if device_serial:
+            KioskHeartbeat.objects.filter(device_serial=device_serial).update(
+                last_punch_at=punch_obj.device_time,
+                last_seen_at=timezone.now()
+            )
+
+        # Determine shift date in Asia/Riyadh
+        riyadh_dt = get_riyadh_datetime(device_dt)
+        shift_date = riyadh_dt.date()
+
+        # Night shift attribution: if punch is between 00:00 and 07:00, check if shift started previous day
+        if riyadh_dt.hour < 7:
+            prev_date = shift_date - datetime.timedelta(days=1)
+            prev_shift_res = resolve_shift_for_user(user, prev_date)
+            if any(seg.crosses_midnight for seg in prev_shift_res['segments']):
+                shift_date = prev_date
+
+        # Recalculate & apply timesheet
+        timesheet = None
+        applied = False
+        if user:
+            timesheet, applied = apply_timesheet_day(
+                user, shift_date,
+                created_by=request.user if request.user and request.user.is_authenticated and not getattr(request.user, 'is_device', False) else None
+            )
+
+        matched_seg = timesheet.segments.filter(Q(in_punch=punch_obj) | Q(out_punch=punch_obj)).first() if timesheet else None
+        seg_order = matched_seg.order if matched_seg else 1
+        late_mins = matched_seg.late_minutes if matched_seg else 0
+
+        display_msg = "Punch recorded on time."
+        if matched_seg:
+            if matched_seg.in_punch_id == punch_obj.id:
+                if late_mins > 0:
+                    display_msg = f"Segment {seg_order} punch IN. You're {late_mins} min late."
+                else:
+                    display_msg = f"Segment {seg_order} punch IN. On time."
+            elif matched_seg.out_punch_id == punch_obj.id:
+                display_msg = f"Segment {seg_order} punch OUT recorded."
+
+        return Response({
+            'status': 'success',
+            'client_punch_id': client_punch_id,
+            'punch_id': punch_obj.id,
+            'shift_date': str(shift_date),
+            'matched_segment': seg_order,
+            'late_minutes': late_mins,
+            'display_message': display_msg,
+            'timesheet_status': timesheet.status if timesheet else 'PRESENT',
+            'has_clock_drift': has_clock_drift
+        }, status=status.HTTP_200_OK)
+
+    @action(detail=False, methods=['post'], url_path='recalculate')
+    def recalculate(self, request):
+        """
+        Recalculates timesheet days for a given date range.
+        Refuses if any timesheet in the range is locked.
+        """
+        user_id = request.data.get('user_id')
+        start_date_str = request.data.get('start_date')
+        end_date_str = request.data.get('end_date')
+
+        if not start_date_str or not end_date_str:
+            return Response({'error': 'start_date and end_date are required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            start_date = datetime.date.fromisoformat(start_date_str)
+            end_date = datetime.date.fromisoformat(end_date_str)
+        except ValueError:
+            return Response({'error': 'Invalid date format (use YYYY-MM-DD).'}, status=status.HTTP_400_BAD_REQUEST)
+
+        from accounts.models import CustomUser
+        users = CustomUser.objects.filter(id=user_id) if user_id else CustomUser.objects.all()
+
+        locked_count = StaffTimesheet.objects.filter(
+            user__in=users,
+            date__gte=start_date,
+            date__lte=end_date,
+            is_locked=True
+        ).count()
+
+        if locked_count > 0:
+            return Response({
+                'error': f'Cannot recalculate: date range contains {locked_count} locked timesheet(s).'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        recalculated_count = 0
+        curr = start_date
+        while curr <= end_date:
+            for u in users:
+                ts, applied = apply_timesheet_day(u, curr)
+                if applied:
+                    recalculated_count += 1
+            curr += datetime.timedelta(days=1)
+
+        AuditLog.objects.create(
+            action='RECALCULATION',
+            model_name='StaffTimesheet',
+            record_id=f"{start_date_str} to {end_date_str}",
+            user=request.user if request.user and request.user.is_authenticated else None,
+            new_value={'recalculated_count': recalculated_count, 'start_date': start_date_str, 'end_date': end_date_str},
+            note=f"Recalculated {recalculated_count} timesheet days"
+        )
+
+        return Response({
+            'status': 'success',
+            'recalculated_count': recalculated_count,
+            'start_date': start_date_str,
+            'end_date': end_date_str
+        }, status=status.HTTP_200_OK)
+
+    @action(detail=False, methods=['post'], url_path='ot/approve')
+    def approve_ot(self, request):
+        """
+        Approves or rejects overtime for timesheets.
+        Enforces rate snapshotting, rate_missing blocking, and serializer field stripping for non-owners.
+        """
+        is_owner = request.user and request.user.is_authenticated and (
+            request.user.is_superuser or getattr(request.user, 'role', '') == 'Admin'
+        )
+
+        raw_ids = request.data.get('timesheet_ids') or ([request.data.get('timesheet_id')] if request.data.get('timesheet_id') else [])
+        action_type = (request.data.get('action') or 'approve').lower().strip()
+        override_hours = request.data.get('approved_hours')
+
+        if not raw_ids:
+            return Response({'error': 'timesheet_id or timesheet_ids is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        timesheets = StaffTimesheet.objects.filter(id__in=raw_ids)
+        results = []
+
+        for ts in timesheets:
+            if ts.is_locked:
+                return Response({
+                    'error': f'Timesheet #{ts.id} for {ts.staff_name} on {ts.date} is locked by payroll and cannot be modified.'
+                }, status=status.HTTP_400_BAD_REQUEST)
+
+            if action_type == 'reject':
+                ts.ot_status = 'REJECTED'
+                ts.approved_by = request.user if request.user and request.user.is_authenticated else None
+                ts.approved_at = timezone.now()
+                ts.save()
+
+                AuditLog.objects.create(
+                    action='OT_REJECTION',
+                    model_name='StaffTimesheet',
+                    record_id=str(ts.id),
+                    user=request.user if request.user and request.user.is_authenticated else None,
+                    new_value={'ot_status': 'REJECTED', 'timesheet_id': ts.id}
+                )
+                results.append({'id': ts.id, 'ot_status': 'REJECTED', 'ot_hours': float(ts.overtime_hours)})
+            else:
+                hours = Decimal(str(override_hours)) if override_hours is not None else ts.overtime_hours
+                payroll_settings = PayrollSettings.get_settings()
+                resolved_rate, rate_row, rate_source = resolve_rate(ts.user, ts.date, ts.ot_day_type, payroll_settings)
+
+                if resolved_rate is None and payroll_settings.ot_rate_mode == 'PER_EMPLOYEE_HOURLY':
+                    ts.ot_status = 'RATE_MISSING'
+                    ts.save()
+                    return Response({
+                        'error': f'Cannot approve overtime for {ts.staff_name} on {ts.date}: No effective OT rate found. Please set an Employee OT Rate first.'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+
+                rate_decimal = Decimal(str(resolved_rate or 0))
+                amount_decimal = round(hours * rate_decimal, 2)
+
+                ts.ot_status = 'APPROVED'
+                ts.ot_approved_hours = hours
+                ts.ot_approved_rate = rate_decimal
+                ts.ot_rate_row = rate_row
+                ts.ot_rate_source = rate_source
+                ts.ot_approved_amount = amount_decimal
+                ts.approved_by = request.user if request.user and request.user.is_authenticated else None
+                ts.approved_at = timezone.now()
+                ts.save()
+
+                AuditLog.objects.create(
+                    action='OT_APPROVAL',
+                    model_name='StaffTimesheet',
+                    record_id=str(ts.id),
+                    user=request.user if request.user and request.user.is_authenticated else None,
+                    new_value={
+                        'ot_status': 'APPROVED',
+                        'approved_hours': str(hours),
+                        'rate': str(rate_decimal),
+                        'amount': str(amount_decimal)
+                    }
+                )
+
+                item = {
+                    'id': ts.id,
+                    'ot_status': 'APPROVED',
+                    'ot_approved_hours': float(hours)
+                }
+                # Strictly omit rate and amount for non-owners/managers!
+                if is_owner:
+                    item['ot_approved_rate'] = float(rate_decimal)
+                    item['ot_approved_amount'] = float(amount_decimal)
+                    item['ot_rate_source'] = rate_source
+
+                results.append(item)
+
+        return Response({'status': 'success', 'results': results}, status=status.HTTP_200_OK)
 
     @action(detail=False, methods=['post'], url_path='generate-month')
     def generate_month(self, request):
@@ -4361,12 +5792,41 @@ class StaffTimesheetViewSet(viewsets.ModelViewSet):
         response['Content-Disposition'] = f'inline; filename="{filename}"'
         return response
 
+    @action(detail=False, methods=['post'], url_path='lock-month', permission_classes=[permissions.IsAuthenticated])
+    def lock_month(self, request):
+        """
+        Locks timesheets for a given staff member and month upon salary payment recording.
+        """
+        staff_name = (request.data.get('staff_name') or '').strip()
+        user_id = request.data.get('user_id')
+        month_str = (request.data.get('month') or '').strip()
+
+        qs = StaffTimesheet.objects.all()
+        if user_id:
+            qs = qs.filter(user_id=user_id)
+        elif staff_name:
+            qs = qs.filter(staff_name__iexact=staff_name)
+
+        if month_str:
+            qs = qs.filter(date__startswith=month_str)
+
+        count = qs.update(is_locked=True)
+        return Response({
+            'status': 'success',
+            'locked_count': count,
+            'message': f'Locked {count} timesheet day(s) for {staff_name or user_id} ({month_str})'
+        }, status=status.HTTP_200_OK)
+
 
 class BankAccountViewSet(viewsets.ModelViewSet):
     serializer_class = BankAccountSerializer
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
+        user = getattr(self.request, 'user', None)
+        if not user or not user.is_authenticated or not is_admin_user(user):
+            return BankAccount.objects.none()
+
         qs = BankAccount.objects.all().select_related('created_by')
         # Seed default accounts if none exist
         if not qs.exists():
@@ -4432,6 +5892,8 @@ class BankAccountViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'], url_path='summary')
     def summary(self, request):
+        if not is_admin_user(request.user):
+            return Response({'detail': 'You do not have permission to view bank summary.'}, status=status.HTTP_403_FORBIDDEN)
         qs = BankAccount.objects.all()
         total_balance = qs.aggregate(tot=Coalesce(Sum('balance'), Decimal('0'), output_field=DecimalField()))['tot']
         active_count = qs.filter(status='Active').count()
@@ -4445,6 +5907,8 @@ class BankAccountViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['get'], url_path='statement')
     def statement(self, request, pk=None):
+        if not is_admin_user(request.user):
+            return Response({'detail': 'You do not have permission to view bank statements.'}, status=status.HTTP_403_FORBIDDEN)
         bank = self.get_object()
 
         # All historical transactions for this bank account
@@ -4633,9 +6097,9 @@ class PettyCashAccountViewSet(viewsets.ModelViewSet):
         if is_admin_user(user):
             qs = PettyCashAccount.objects.all().select_related('created_by', 'owner', 'primary_user')
         else:
-            # Non-admins get only their own account (owner or primary_user) AND active funding-source accounts
+            # Non-admins get only their own dedicated account (owner or primary_user)
             qs = PettyCashAccount.objects.filter(
-                Q(owner=user) | Q(primary_user=user) | Q(is_funding_source=True, status='Active')
+                Q(owner=user) | Q(primary_user=user)
             ).select_related('created_by', 'owner', 'primary_user')
 
         status_param = self.request.query_params.get('status')
@@ -4682,7 +6146,10 @@ class PettyCashAccountViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'], url_path='summary')
     def summary(self, request):
-        qs = PettyCashAccount.objects.all()
+        if is_admin_user(request.user):
+            qs = PettyCashAccount.objects.all()
+        else:
+            qs = self.get_queryset()
         total_balance = qs.aggregate(tot=Coalesce(Sum('balance'), Decimal('0'), output_field=DecimalField()))['tot']
         active_count = qs.filter(status='Active').count()
         total_count = qs.count()
@@ -5832,6 +7299,65 @@ class SalespersonViewSet(viewsets.ModelViewSet):
             qs = qs.filter(Q(name__icontains=search) | Q(phone__icontains=search) | Q(email__icontains=search))
         return qs
 
+    @action(detail=False, methods=['get'], url_path='summary')
+    def summary(self, request):
+        qs = self.filter_queryset(self.get_queryset())
+        ser_data = self.get_serializer(qs, many=True).data
+        total_salespersons = len(ser_data)
+        active_count = sum(1 for s in ser_data if s.get('is_active', True))
+        total_sales = sum(float(s.get('total_sales') or 0) for s in ser_data)
+        total_collected = sum(float(s.get('paid_amount') or 0) for s in ser_data)
+        total_pending = sum(float(s.get('pending_balance') or 0) for s in ser_data)
+        total_commission = sum(float(s.get('commission_earned') or 0) for s in ser_data)
+        total_deals = sum(int(s.get('job_orders_count') or 0) for s in ser_data)
+
+        return Response({
+            'total_salesmen': total_salespersons,
+            'active_salesmen': active_count,
+            'total_deals': total_deals,
+            'total_sales': round(total_sales, 2),
+            'total_collected': round(total_collected, 2),
+            'total_pending': round(total_pending, 2),
+            'total_commission': round(total_commission, 2),
+        })
+
+    @action(detail=True, methods=['get'], url_path='statement')
+    def statement(self, request, pk=None):
+        sp = self.get_object()
+        ser = self.get_serializer(sp).data
+        jobs = sp.job_orders.exclude(status='Cancelled').order_by('-created_at')
+        job_data = []
+        for j in jobs:
+            paid = sum(float(p.amount or 0) for p in j.customer_payments.all())
+            tot = float(j.total_amount or 0)
+            job_data.append({
+                'id': j.id,
+                'order_id': j.order_id,
+                'title': j.title,
+                'customer_name': getattr(j.customer, 'name', '') or '',
+                'customer_company': getattr(j.customer, 'company_name', '') or '',
+                'total_amount': tot,
+                'paid_amount': paid,
+                'balance_due': max(0.0, tot - paid),
+                'status': j.status,
+                'created_at': j.created_at,
+            })
+        enquiries = sp.enquiries.all().order_by('-created_at')[:30]
+        enq_data = [{
+            'id': e.id,
+            'title': e.title,
+            'customer_name': getattr(e.customer, 'name', '') or e.customer_name or '',
+            'status': e.status,
+            'estimated_value': float(e.estimated_value or 0),
+            'created_at': e.created_at,
+        } for e in enquiries]
+
+        return Response({
+            'salesperson': ser,
+            'job_orders': job_data,
+            'enquiries': enq_data,
+        })
+
 
 class EnquiryViewSet(viewsets.ModelViewSet):
     queryset = Enquiry.objects.all().select_related('customer', 'salesperson', 'created_by', 'assigned_to', 'converted_job_order', 'converted_quotation').prefetch_related('follow_ups')
@@ -6176,9 +7702,119 @@ class CashbookVoucherPdfView(views.APIView):
         voucher_data = request.data or {}
         v_type = voucher_data.get('voucherType') or 'Payment Voucher'
         v_no = voucher_data.get('voucherNo') or 'VCH'
+        payee_name = (
+            voucher_data.get('payeeName') or
+            voucher_data.get('partyName') or
+            voucher_data.get('customer_name') or
+            voucher_data.get('vendor_name') or
+            ''
+        )
 
         pdf_bytes = universal_pdf_generator.generate_payment_voucher_pdf(voucher_data)
-        filename = format_dynamic_filename('voucher', v_type, v_no, datetime.datetime.now().strftime('%Y%m%d'))
+        filename = format_dynamic_filename(v_type, payee_name or None, v_no, datetime.datetime.now().strftime('%Y%m%d'))
         response = HttpResponse(pdf_bytes, content_type='application/pdf')
         response['Content-Disposition'] = f'inline; filename="{filename}"'
         return response
+
+
+class EmployeeOTRateViewSet(viewsets.ModelViewSet):
+    """
+    CRUD ViewSet for employee overtime hourly rates.
+    Restricted to Owner/Admin roles only!
+    """
+    queryset = EmployeeOTRate.objects.all().select_related('user', 'set_by')
+    serializer_class = EmployeeOTRateSerializer
+    permission_classes = [permissions.IsAuthenticated, IsAdminRoleUser]
+    pagination_class = None
+
+    def perform_create(self, serializer):
+        rate = serializer.save(set_by=self.request.user)
+        AuditLog.objects.create(
+            action='RATE_CREATE',
+            model_name='EmployeeOTRate',
+            record_id=str(rate.id),
+            user=self.request.user,
+            new_value={
+                'user': rate.user.username,
+                'hourly_rate': str(rate.hourly_rate),
+                'effective_from': str(rate.effective_from),
+                'effective_to': str(rate.effective_to) if rate.effective_to else None
+            }
+        )
+
+    def perform_update(self, serializer):
+        old_inst = self.get_object()
+        old_val = {'hourly_rate': str(old_inst.hourly_rate), 'effective_from': str(old_inst.effective_from)}
+        rate = serializer.save(set_by=self.request.user)
+        AuditLog.objects.create(
+            action='RATE_UPDATE',
+            model_name='EmployeeOTRate',
+            record_id=str(rate.id),
+            user=self.request.user,
+            old_value=old_val,
+            new_value={'hourly_rate': str(rate.hourly_rate), 'effective_from': str(rate.effective_from)}
+        )
+
+
+class ShiftViewSet(viewsets.ModelViewSet):
+    queryset = Shift.objects.all().prefetch_related('segments')
+    serializer_class = ShiftSerializer
+    permission_classes = [permissions.IsAuthenticated, IsAdminRoleUser]
+    pagination_class = None
+
+
+class ShiftAssignmentViewSet(viewsets.ModelViewSet):
+    queryset = ShiftAssignment.objects.all().select_related('user', 'shift')
+    serializer_class = ShiftAssignmentSerializer
+    permission_classes = [permissions.IsAuthenticated, IsAdminRoleUser]
+    pagination_class = None
+
+
+class ShiftOverrideViewSet(viewsets.ModelViewSet):
+    queryset = ShiftOverride.objects.all().select_related('user', 'shift')
+    serializer_class = ShiftOverrideSerializer
+    permission_classes = [permissions.IsAuthenticated, IsAdminRoleUser]
+    pagination_class = None
+
+
+class HolidayViewSet(viewsets.ModelViewSet):
+    queryset = Holiday.objects.all()
+    serializer_class = HolidaySerializer
+    permission_classes = [permissions.IsAuthenticated, IsAdminRoleUser]
+    pagination_class = None
+
+
+class PayrollSettingsViewSet(viewsets.ViewSet):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def list(self, request):
+        settings_obj = PayrollSettings.get_settings()
+        serializer = PayrollSettingsSerializer(settings_obj, context={'request': request})
+        return Response(serializer.data)
+
+    def retrieve(self, request, pk=None):
+        return self.list(request)
+
+    @action(detail=False, methods=['get', 'patch', 'put'])
+    def current(self, request):
+        if request.method == 'GET':
+            return self.list(request)
+        return self.update(request)
+
+    def update(self, request, pk=None):
+        if not (request.user.is_superuser or getattr(request.user, 'role', '') == 'Admin'):
+            return Response({'error': 'Only owner/admin can modify payroll settings.'}, status=status.HTTP_403_FORBIDDEN)
+        settings_obj = PayrollSettings.get_settings()
+        serializer = PayrollSettingsSerializer(settings_obj, data=request.data, partial=True, context={'request': request})
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
+
+    def partial_update(self, request, pk=None):
+        return self.update(request, pk)
+
+
+class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = AuditLog.objects.all().select_related('user')
+    serializer_class = AuditLogSerializer
+    permission_classes = [permissions.IsAuthenticated, IsAdminRoleUser]

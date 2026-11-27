@@ -13,7 +13,9 @@ from .views import (
     QuotationViewSet, CreditNoteViewSet, DeliveryNoteViewSet,
     NotificationViewSet, RecycleBinViewSet, EnquiryViewSet, SalespersonViewSet,
     LabourPriceQuoteViewSet, VendorPriceQuoteViewSet, CustomerWorkRecordViewSet,
-    CashbookExportTablePdfView, CashbookVoucherPdfView
+    CashbookExportTablePdfView, CashbookVoucherPdfView,
+    EmployeeOTRateViewSet, ShiftViewSet, ShiftAssignmentViewSet, ShiftOverrideViewSet,
+    HolidayViewSet, PayrollSettingsViewSet, AuditLogViewSet
 )
 
 router = DefaultRouter()
@@ -45,6 +47,13 @@ router.register(r'cashbooks', CashBookViewSet, basename='cashbooks')
 router.register(r'cashbook-entries', CashBookEntryViewSet, basename='cashbook-entries')
 router.register(r'timesheets', StaffTimesheetViewSet, basename='timesheets')
 router.register(r'staff-timesheets', StaffTimesheetViewSet, basename='staff-timesheets')
+router.register(r'employee-ot-rates', EmployeeOTRateViewSet, basename='employee-ot-rates')
+router.register(r'shifts', ShiftViewSet, basename='shifts')
+router.register(r'shift-assignments', ShiftAssignmentViewSet, basename='shift-assignments')
+router.register(r'shift-overrides', ShiftOverrideViewSet, basename='shift-overrides')
+router.register(r'holidays', HolidayViewSet, basename='holidays')
+router.register(r'payroll-settings', PayrollSettingsViewSet, basename='payroll-settings')
+router.register(r'audit-logs', AuditLogViewSet, basename='audit-logs')
 router.register(r'banks', BankAccountViewSet, basename='banks')
 router.register(r'petty-cash-accounts', PettyCashAccountViewSet, basename='petty-cash-accounts')
 router.register(r'custom-fields', CustomFormFieldViewSet, basename='custom-fields')
@@ -61,5 +70,6 @@ urlpatterns = [
     path('change-password/', ChangePasswordView.as_view(), name='change_password'),
     path('cashbook/export-table-pdf/', CashbookExportTablePdfView.as_view(), name='cashbook-export-table-pdf'),
     path('cashbook/voucher-pdf/', CashbookVoucherPdfView.as_view(), name='cashbook-voucher-pdf'),
+    path('kiosk/config/', StaffTimesheetViewSet.as_view({'get': 'kiosk_config'}), name='kiosk-config'),
     path('', include(router.urls)),
 ]

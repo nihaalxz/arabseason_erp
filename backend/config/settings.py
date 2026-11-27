@@ -131,7 +131,7 @@ AUTH_PASSWORD_VALIDATORS = [
 
 LANGUAGE_CODE = 'en-us'
 
-TIME_ZONE = 'UTC'
+TIME_ZONE = 'Asia/Riyadh'
 
 USE_I18N = True
 
@@ -206,6 +206,7 @@ SIMPLE_JWT = {
 
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
+        'api.device_auth.KioskDeviceAuthentication',
         'rest_framework_simplejwt.authentication.JWTAuthentication',
     ),
     'DEFAULT_PERMISSION_CLASSES': (
@@ -227,5 +228,12 @@ REST_FRAMEWORK = {
         'user': '10000/hour'
     } if not DEBUG else {}
 }
+
+# Dedicated Biometric Kiosk Device API Key
+KIOSK_DEVICE_KEY = os.environ.get('KIOSK_DEVICE_KEY', 'kiosk-device-secret-key-arab-season-2026')
+
+# Allow multi-image/attachment base64 JSON payloads (default 2.5 MB is too small for multiple images)
+DATA_UPLOAD_MAX_MEMORY_SIZE = 52428800  # 50 MB
+FILE_UPLOAD_MAX_MEMORY_SIZE = 52428800  # 50 MB
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
