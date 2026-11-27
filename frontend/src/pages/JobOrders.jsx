@@ -32,6 +32,7 @@ import { canAccessPermission, isUserAdmin } from '../constants/permissions'
 import AccessDenied from '../components/common/AccessDenied'
 import DynamicCustomFields from '../components/common/DynamicCustomFields'
 import JobOrderDetailModal from '../components/jobs/JobOrderDetailModal'
+import InlineJobStatusSelect, { applyInlineJobOrderStatus } from '../components/jobs/InlineJobStatusSelect'
 import AdvancePaymentSource from '../components/jobs/AdvancePaymentSource'
 import { showConfirm, showAlert, showSuccess, showError, showWarning, showToast } from '../utils/swal'
 import {
@@ -60,6 +61,7 @@ const getLinkedProjectTitle = (job) => {
 const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) => {
   const [jobs, setJobs] = useState([])
   const [loading, setLoading] = useState(true)
+  const [updatingStatusId, setUpdatingStatusId] = useState(null)
   const [error, setError] = useState('')
   const [page, setPage] = useState(1)
   const [totalPages, setTotalPages] = useState(1)
@@ -761,6 +763,31 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
       setLoading(false)
     }
   }
+
+  const handleInlineStatusChange = (job, newStatus) => applyInlineJobOrderStatus({
+    job,
+    newStatus,
+    isAdmin,
+    onCancelJob: handleCancelJob,
+    setUpdatingStatusId,
+    onUpdated: (updated) => {
+      setJobs(prev => prev.map(j => j.id === updated.id ? { ...j, ...updated } : j))
+      if (selectedJobForDetail?.id === updated.id) {
+        setSelectedJobForDetail(prev => prev ? { ...prev, ...updated } : prev)
+      }
+    },
+    onAfterPatch: (updatedStatus) => {
+      fetchJobSummary()
+      if (filterStatus && filterStatus !== updatedStatus) {
+        fetchJobs()
+      }
+    },
+    onAfterRestore: () => {
+      fetchJobs()
+      fetchAssignedCount()
+      fetchJobSummary()
+    }
+  })
 
   // 4.3 — Fetch prior outstanding balance for a customer when selected on new job form
   const fetchCustomerPriorBalance = async (customerId) => {
@@ -1773,33 +1800,16 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
     )
   }
 
-  // Operational Status Dot + Label Helper
-  const renderOperationalStatus = (status) => {
-    const s = String(status || '').trim()
-    let dotColor = '#8C8C8C'
-    let label = s || 'Pending'
-
-    if (s.toLowerCase() === 'pending') {
-      dotColor = '#f59e0b'
-      label = 'Pending'
-    } else if (s.toLowerCase() === 'in progress') {
-      dotColor = '#3b82f6'
-      label = 'In Progress'
-    } else if (s.toLowerCase() === 'completed') {
-      dotColor = '#10b981'
-      label = 'Completed'
-    } else if (s.toLowerCase() === 'cancelled') {
-      dotColor = '#dc2626'
-      label = 'Cancelled'
-    }
-
-    return (
-      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', fontWeight: 400, color: 'var(--text, #111111)' }}>
-        <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: dotColor, flexShrink: 0 }} />
-        {label}
-      </span>
-    )
-  }
+  // Operational Status Inline Selector Helper
+  const renderInlineStatusSelect = (job) => (
+    <InlineJobStatusSelect
+      job={job}
+      currentUser={currentUser}
+      isAdmin={isAdmin}
+      isSaving={updatingStatusId === job.id}
+      onChange={handleInlineStatusChange}
+    />
+  )
 
   // Pending Entry Status Dot + Label Helper
   const renderPendingStatus = (status) => {
@@ -2596,10 +2606,13 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
                                 </div>
                               </td>
 
-                              {/* Operational Status (Plain text, small colored dot) */}
-                              <td style={{ padding: '10px 12px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+                              {/* Operational Status (Inline selector with colored dot) */}
+                              <td
+                                onClick={(e) => e.stopPropagation()}
+                                style={{ padding: '10px 12px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}
+                              >
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', alignItems: 'flex-start' }}>
-                                  {renderOperationalStatus(job.status)}
+                                  {renderInlineStatusSelect(job)}
                                   {isCancellationPending(job) && (
                                     <span style={{
                                       fontSize: '10.5px',
@@ -3082,8 +3095,8 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
                                   </div>
                                 </div>
                               </div>
-                              <div>
-                                {renderOperationalStatus(job.status)}
+                              <div onClick={(e) => e.stopPropagation()}>
+                                {renderInlineStatusSelect(job)}
                               </div>
                             </div>
 

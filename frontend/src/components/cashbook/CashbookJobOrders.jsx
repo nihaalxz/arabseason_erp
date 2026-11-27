@@ -12,6 +12,8 @@ import api from '../../api'
 import Modal from '../common/Modal'
 import JobOrderModal from '../jobs/JobOrderModal'
 import JobOrderDetailModal from '../jobs/JobOrderDetailModal'
+import InlineJobStatusSelect, { applyInlineJobOrderStatus } from '../jobs/InlineJobStatusSelect'
+import { isUserAdmin } from '../../constants/permissions'
 import CashbookSelect from '../common/CashbookSelect'
 import CredAnimatedTabs from './cred/CredAnimatedTabs'
 import GooeyMenu from './cred/GooeyMenu'
@@ -193,6 +195,9 @@ export default function CashbookJobOrders({
       setLoading(false)
     }
   }, [initialJobOrders])
+
+  const isAdmin = isUserAdmin(currentUser)
+  const [updatingStatusId, setUpdatingStatusId] = useState(null)
 
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false)
@@ -958,6 +963,28 @@ export default function CashbookJobOrders({
     }
   }
 
+  const handleInlineStatusChange = (job, newStatus) => applyInlineJobOrderStatus({
+    job,
+    newStatus,
+    isAdmin,
+    onCancelJob: handleCancelJob,
+    setUpdatingStatusId,
+    onUpdated: (updated) => {
+      setJobOrders(prev => prev.map(j => j.id === updated.id ? { ...j, ...updated } : j))
+      if (selectedJobForDetail?.id === updated.id) {
+        setSelectedJobForDetail(prev => (prev ? { ...prev, ...updated } : null))
+      }
+    },
+    onAfterPatch: async () => {
+      await Promise.all([fetchJobOrders(true), fetchJobSummary()])
+      if (onRefreshJobOrders) onRefreshJobOrders()
+    },
+    onAfterRestore: async () => {
+      await Promise.all([fetchJobOrders(true), fetchJobSummary()])
+      if (onRefreshJobOrders) onRefreshJobOrders()
+    }
+  })
+
   const getStatusBadgeStyle = (status) => {
     const s = (status || '').toLowerCase()
     if (s === 'completed') {
@@ -1560,22 +1587,31 @@ export default function CashbookJobOrders({
                     </div>
                   </div>
 
-                  {/* Status: small dot + plain text (no chip) */}
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
-                    <span style={{
-                      width: '6px',
-                      height: '6px',
-                      borderRadius: '50%',
-                      background: isProgress ? 'var(--accent, #3b82f6)' : (hasDue || s === 'pending' || s === 'payment due') ? 'var(--danger, #dc2626)' : 'var(--positive, #16a34a)'
-                    }} />
-                    <span style={{
-                      fontSize: '11px',
-                      fontWeight: 500,
-                      color: isProgress ? 'var(--accent, #3b82f6)' : (hasDue || s === 'pending' || s === 'payment due') ? 'var(--danger, #dc2626)' : 'var(--text-muted, #8C8C8C)',
-                      textTransform: 'lowercase'
-                    }}>
-                      {job.status}
-                    </span>
+                  {/* Status: small dot + plain text + inline minimal dropdown */}
+                  <div style={{ flexShrink: 0 }} onClick={(e) => e.stopPropagation()}>
+                    <InlineJobStatusSelect
+                      job={job}
+                      currentUser={currentUser}
+                      isAdmin={isAdmin}
+                      isSaving={updatingStatusId === job.id}
+                      onChange={handleInlineStatusChange}
+                      style={{ marginLeft: 0 }}
+                    >
+                      <span style={{
+                        width: '6px',
+                        height: '6px',
+                        borderRadius: '50%',
+                        background: isProgress ? 'var(--accent, #3b82f6)' : (hasDue || s === 'pending' || s === 'payment due') ? 'var(--danger, #dc2626)' : 'var(--positive, #16a34a)'
+                      }} />
+                      <span style={{
+                        fontSize: '11px',
+                        fontWeight: 500,
+                        color: isProgress ? 'var(--accent, #3b82f6)' : (hasDue || s === 'pending' || s === 'payment due') ? 'var(--danger, #dc2626)' : 'var(--text-muted, #8C8C8C)',
+                        textTransform: 'lowercase'
+                      }}>
+                        {job.status}
+                      </span>
+                    </InlineJobStatusSelect>
                   </div>
                 </div>
 
@@ -1864,9 +1900,20 @@ export default function CashbookJobOrders({
                         </div>
                       </td>
 
-                      {/* Status (CredStatus: "in progress" = ink, "pending" = warning, "completed" = success, others = muted) */}
-                      <td style={{ padding: '8px 8px', whiteSpace: 'nowrap', verticalAlign: 'middle' }}>
-                        <CredStatus tone={statusTone} label={job.status} />
+                      {/* Status (CredStatus: inline minimal dropdown) */}
+                      <td
+                        onClick={(e) => e.stopPropagation()}
+                        style={{ padding: '8px 8px', whiteSpace: 'nowrap', verticalAlign: 'middle' }}
+                      >
+                        <InlineJobStatusSelect
+                          job={job}
+                          currentUser={currentUser}
+                          isAdmin={isAdmin}
+                          isSaving={updatingStatusId === job.id}
+                          onChange={handleInlineStatusChange}
+                        >
+                          <CredStatus tone={statusTone} label={job.status} />
+                        </InlineJobStatusSelect>
                       </td>
 
                       {/* Estimated Total (Ink) */}
