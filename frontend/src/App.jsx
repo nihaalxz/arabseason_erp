@@ -15,6 +15,7 @@ const Expenses = lazy(() => import('./pages/Expenses'))
 const Estimations = lazy(() => import('./pages/Estimations'))
 const EstimateBuilder = lazy(() => import('./pages/EstimateBuilder'))
 const Reports = lazy(() => import('./pages/Reports'))
+const Salary = lazy(() => import('./pages/Salary'))
 const Settings = lazy(() => import('./pages/Settings'))
 const SearchResults = lazy(() => import('./pages/SearchResults'))
 const UserManagement = lazy(() => import('./pages/UserManagement'))
@@ -96,12 +97,27 @@ function App() {
 
   useEffect(() => {
     checkAuth()
-    const handleRefresh = () => checkAuth()
+    let lastChecked = Date.now()
+    const handleRefresh = () => {
+      lastChecked = Date.now()
+      checkAuth()
+    }
+    const handleFocusSync = () => {
+      if (document.visibilityState === 'hidden') return
+      if (Date.now() - lastChecked > 10000) {
+        lastChecked = Date.now()
+        checkAuth()
+      }
+    }
     window.addEventListener('app:refresh', handleRefresh)
     window.addEventListener('storage', handleRefresh)
+    window.addEventListener('focus', handleFocusSync)
+    document.addEventListener('visibilitychange', handleFocusSync)
     return () => {
       window.removeEventListener('app:refresh', handleRefresh)
       window.removeEventListener('storage', handleRefresh)
+      window.removeEventListener('focus', handleFocusSync)
+      document.removeEventListener('visibilitychange', handleFocusSync)
     }
   }, [])
 
@@ -397,6 +413,11 @@ function App() {
               <Route path="reports" element={
                 <RouteGuard permission="reports" currentUser={currentUser}>
                   <Reports />
+                </RouteGuard>
+              } />
+              <Route path="salary" element={
+                <RouteGuard permission="salary" currentUser={currentUser}>
+                  <Salary />
                 </RouteGuard>
               } />
 

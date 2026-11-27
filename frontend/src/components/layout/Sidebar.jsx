@@ -169,6 +169,7 @@ const Sidebar = ({ isOpen, isPinned, isMobile, onTogglePin, onClose, currentUser
       { name: 'Credit Notes', path: '/credit-notes', icon: RotateCcw, permission: 'credit_notes' },
       { type: 'divider', label: 'PURCHASES' },
       { name: 'Vendors', path: '/accounting/vendors', icon: Building2, permission: 'vendors' },
+      { name: 'Salary & Payroll', path: '/salary', icon: Banknote, permission: 'salary' },
       { type: 'divider', label: 'REPORTS' },
       { name: 'Financial Reports', path: '/reports', icon: FileBarChart, permission: 'reports' },
       { name: 'Settings', path: '/accounting/settings', icon: Settings, permission: 'accounting_settings' },

@@ -127,9 +127,9 @@ const Dashboard = () => {
   const totalTrackedJobs = pendingJobs + inProgressJobs + completedJobs + cancelledJobs
   const completionRate = totalTrackedJobs > 0 ? Math.round((completedJobs / totalTrackedJobs) * 100) : 0
 
-  // Active jobs valuation
+  // Active jobs valuation (Pending + In Progress in selected range)
   const recentJobsList = data?.recent_jobs || []
-  const activeJobsValuation = recentJobsList.reduce((sum, j) => sum + (parseFloat(j.total_amount) || 0), 0)
+  const activeJobsValuation = Number(data?.active_jobs_valuation ?? 0)
 
 
   return (

@@ -5,6 +5,7 @@ import {
   Bell, Sun, Moon, LogOut, Check, X, Banknote, User
 } from 'lucide-react';
 import api from '../../../api';
+import { resolveNotificationRoute } from '../../../utils/notificationRoute';
 
 const TopBar = ({
   currentUser = null,
@@ -28,6 +29,10 @@ const TopBar = ({
 
   const profileRef = useRef(null);
   const notifRef = useRef(null);
+  const profileDropdownRef = useRef(null);
+  const notifDropdownRef = useRef(null);
+  const [profilePos, setProfilePos] = useState({ top: 64, left: 16 });
+  const [notifPos, setNotifPos] = useState({ top: 64, right: 16 });
 
   const userInitials = (currentUser?.username || currentUser?.email || 'AS').slice(0, 2).toUpperCase();
   const displayName = currentUser?.first_name
@@ -59,10 +64,18 @@ const TopBar = ({
   // Close menus when clicking outside
   useEffect(() => {
     const handleClickOutside = (event) => {
-      if (profileRef.current && !profileRef.current.contains(event.target)) {
+      if (
+        profileRef.current &&
+        !profileRef.current.contains(event.target) &&
+        (!profileDropdownRef.current || !profileDropdownRef.current.contains(event.target))
+      ) {
         setShowProfile(false);
       }
-      if (notifRef.current && !notifRef.current.contains(event.target)) {
+      if (
+        notifRef.current &&
+        !notifRef.current.contains(event.target) &&
+        (!notifDropdownRef.current || !notifDropdownRef.current.contains(event.target))
+      ) {
         setShowNotifications(false);
       }
     };
@@ -123,6 +136,38 @@ const TopBar = ({
     }
   };
 
+  const handleJobCancelResponse = async (notification, action) => {
+    const jobId = notification.action_data?.job_order_id || notification.action_data?.job_id;
+    if (!jobId) return;
+    setApprovingId(notification.id);
+    try {
+      const endpoint = action === 'approve' ? 'approve-cancellation' : 'reject-cancellation';
+      await api.post(`job-orders/${jobId}/${endpoint}/`);
+      await api.post(`notifications/${notification.id}/mark_read/`).catch(() => {});
+      setNotifications(prev => prev.map(n =>
+        n.id === notification.id ? { ...n, is_read: true, action_taken: action === 'approve' ? 'approved' : 'rejected' } : n
+      ));
+      window.dispatchEvent(new CustomEvent('app:refresh'));
+      window.dispatchEvent(new CustomEvent('refresh-cash-ledger'));
+    } catch (err) {
+      console.error('Job cancellation response failed:', err);
+      alert(err.response?.data?.error || err.response?.data?.detail || 'Failed to respond to cancellation request.');
+    } finally {
+      setApprovingId(null);
+    }
+  };
+
+  const handleNotificationNavigate = (notif) => {
+    if (!notif) return;
+    if (!notif.is_read) {
+      setNotifications(prev => prev.map(n => n.id === notif.id ? { ...n, is_read: true } : n));
+      api.post(`notifications/${notif.id}/mark_read/`).catch(() => {});
+    }
+    setShowNotifications(false);
+    const targetRoute = resolveNotificationRoute(notif, true);
+    navigate(targetRoute);
+  };
+
   const formatNotifTime = (timestamp) => {
     if (!timestamp) return '';
     const diff = (Date.now() - new Date(timestamp)) / 1000;
@@ -136,6 +181,13 @@ const TopBar = ({
     if (typeof onProfileClick === 'function' && onProfileClick.length > 0) {
       onProfileClick(e);
     } else {
+      if (profileRef.current) {
+        const rect = profileRef.current.getBoundingClientRect();
+        setProfilePos({
+          top: rect.bottom + 8,
+          left: Math.max(12, rect.left)
+        });
+      }
       setShowProfile(prev => !prev);
       setShowNotifications(false);
     }
@@ -145,6 +197,13 @@ const TopBar = ({
     if (typeof onNotificationClick === 'function' && onNotificationClick.length > 0) {
       onNotificationClick(e);
     } else {
+      if (notifRef.current) {
+        const rect = notifRef.current.getBoundingClientRect();
+        setNotifPos({
+          top: rect.bottom + 8,
+          right: Math.max(12, window.innerWidth - rect.right)
+        });
+      }
       setShowNotifications(prev => {
         const next = !prev;
         if (next) fetchNotifications();
@@ -223,14 +282,17 @@ const TopBar = ({
           <span className="cred-avatar-dot" />
         </div>
 
-        {/* User Profile Dropdown / Card */}
-        {showProfile && (
+        {/* User Profile Dropdown / Card (Portaled above underlay so Sign Out is always clickable on mobile) */}
+        {showProfile && typeof document !== 'undefined' && createPortal(
           <div 
+            ref={profileDropdownRef}
             className="cred-profile-dropdown"
+            onMouseDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
             style={{
-              position: 'absolute',
-              top: 'calc(100% + 8px)',
-              left: 0,
+              position: 'fixed',
+              top: `${profilePos.top}px`,
+              left: `${profilePos.left}px`,
               width: '260px',
               maxWidth: '85vw',
               background: isDarkMode ? '#121417' : '#FFFFFF',
@@ -238,7 +300,7 @@ const TopBar = ({
               borderRadius: '16px',
               boxShadow: isDarkMode ? '0 16px 40px rgba(0,0,0,0.8)' : '0 12px 32px rgba(0,0,0,0.12)',
               padding: '12px',
-              zIndex: 9999,
+              zIndex: 10000,
               animation: 'credTopBarFadeDown 0.18s cubic-bezier(0.16, 1, 0.3, 1)'
             }}
           >
@@ -317,7 +379,8 @@ const TopBar = ({
                 <span>Sign Out</span>
               </button>
             </div>
-          </div>
+          </div>,
+          document.body
         )}
       </div>
 
@@ -353,13 +416,16 @@ const TopBar = ({
             )}
           </button>
 
-          {showNotifications && (
+          {showNotifications && typeof document !== 'undefined' && createPortal(
             <div 
+              ref={notifDropdownRef}
               className="cred-notifications-dropdown"
+              onMouseDown={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
               style={{
-                position: 'absolute',
-                top: 'calc(100% + 8px)',
-                right: 0,
+                position: 'fixed',
+                top: `${notifPos.top}px`,
+                right: `${notifPos.right}px`,
                 width: '320px',
                 maxWidth: '90vw',
                 maxHeight: '440px',
@@ -368,7 +434,7 @@ const TopBar = ({
                 border: isDarkMode ? '1px solid #232528' : '1px solid #E5E7EB',
                 borderRadius: '16px',
                 boxShadow: isDarkMode ? '0 16px 40px rgba(0,0,0,0.8)' : '0 12px 32px rgba(0,0,0,0.12)',
-                zIndex: 9999,
+                zIndex: 10000,
                 animation: 'credTopBarFadeDown 0.18s cubic-bezier(0.16, 1, 0.3, 1)',
                 display: 'flex',
                 flexDirection: 'column'
@@ -435,17 +501,23 @@ const TopBar = ({
                 ) : (
                   notifications.map(notif => {
                     const isPettyCash = notif.notification_type === 'petty_cash_approval';
+                    const isJobCancelRequest = notif.notification_type === 'job_order_cancel_request' || notif.action_type === 'approve_job_cancel';
                     const isPending = !notif.action_taken || notif.action_taken === 'pending';
                     const isApproving = approvingId === notif.id;
 
                     return (
                       <div 
                         key={notif.id}
+                        onClick={() => handleNotificationNavigate(notif)}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleNotificationNavigate(notif); } }}
                         style={{
                           padding: '10px 14px',
                           borderBottom: isDarkMode ? '1px solid #1A1C20' : '1px solid #F1F5F9',
                           background: notif.is_read ? 'transparent' : (isDarkMode ? 'rgba(59, 130, 246, 0.08)' : 'rgba(59, 130, 246, 0.05)'),
-                          transition: 'background-color 0.15s ease'
+                          transition: 'background-color 0.15s ease',
+                          cursor: 'pointer'
                         }}
                       >
                         <div style={{ display: 'flex', gap: '10px', alignItems: 'flex-start' }}>
@@ -485,11 +557,11 @@ const TopBar = ({
 
                             {/* Approval actions if petty cash request */}
                             {isPettyCash && isPending && (
-                              <div style={{ display: 'flex', gap: '6px', marginTop: '8px' }}>
+                              <div style={{ display: 'flex', gap: '6px', marginTop: '8px' }} onClick={(e) => e.stopPropagation()}>
                                 <button
                                   type="button"
                                   disabled={isApproving}
-                                  onClick={() => handleApproveEntry(notif)}
+                                  onClick={(e) => { e.stopPropagation(); handleApproveEntry(notif); }}
                                   style={{
                                     display: 'inline-flex',
                                     alignItems: 'center',
@@ -509,7 +581,7 @@ const TopBar = ({
                                 <button
                                   type="button"
                                   disabled={isApproving}
-                                  onClick={() => handleRejectEntry(notif)}
+                                  onClick={(e) => { e.stopPropagation(); handleRejectEntry(notif); }}
                                   style={{
                                     display: 'inline-flex',
                                     alignItems: 'center',
@@ -528,14 +600,58 @@ const TopBar = ({
                                 </button>
                               </div>
                             )}
-                            {isPettyCash && notif.action_taken === 'approved' && (
+                            {isJobCancelRequest && isPending && (
+                              <div style={{ display: 'flex', gap: '6px', marginTop: '8px' }} onClick={(e) => e.stopPropagation()}>
+                                <button
+                                  type="button"
+                                  disabled={isApproving}
+                                  onClick={(e) => { e.stopPropagation(); handleJobCancelResponse(notif, 'approve'); }}
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '4px',
+                                    padding: '4px 10px',
+                                    borderRadius: '6px',
+                                    border: 'none',
+                                    background: '#10B981',
+                                    color: '#FFFFFF',
+                                    fontSize: '11px',
+                                    fontWeight: 700,
+                                    cursor: isApproving ? 'wait' : 'pointer'
+                                  }}
+                                >
+                                  <Check size={11} /> Accept Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isApproving}
+                                  onClick={(e) => { e.stopPropagation(); handleJobCancelResponse(notif, 'reject'); }}
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '4px',
+                                    padding: '4px 10px',
+                                    borderRadius: '6px',
+                                    border: isDarkMode ? '1px solid rgba(239, 68, 68, 0.4)' : '1px solid #FECACA',
+                                    background: isDarkMode ? 'rgba(239, 68, 68, 0.15)' : '#FEF2F2',
+                                    color: '#EF4444',
+                                    fontSize: '11px',
+                                    fontWeight: 700,
+                                    cursor: isApproving ? 'wait' : 'pointer'
+                                  }}
+                                >
+                                  <X size={11} /> Reject
+                                </button>
+                              </div>
+                            )}
+                            {(isPettyCash || isJobCancelRequest) && notif.action_taken === 'approved' && (
                               <span style={{ fontSize: '11px', color: '#10B981', fontWeight: 600, marginTop: '4px', display: 'block' }}>
-                                ✓ Approved
+                                {isJobCancelRequest ? '✓ Cancellation Accepted' : '✓ Approved'}
                               </span>
                             )}
-                            {isPettyCash && notif.action_taken === 'rejected' && (
+                            {(isPettyCash || isJobCancelRequest) && notif.action_taken === 'rejected' && (
                               <span style={{ fontSize: '11px', color: '#EF4444', fontWeight: 600, marginTop: '4px', display: 'block' }}>
-                                ✗ Rejected
+                                {isJobCancelRequest ? '✗ Cancellation Rejected' : '✗ Rejected'}
                               </span>
                             )}
                           </div>
@@ -555,7 +671,8 @@ const TopBar = ({
                   })
                 )}
               </div>
-            </div>
+            </div>,
+            document.body
           )}
         </div>
       </div>

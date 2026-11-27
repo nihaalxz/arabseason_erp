@@ -26,6 +26,7 @@ import {
   CreditCard as LucideCreditCard,
   Building2 as LucideBuilding2,
   Users as LucideUsers,
+  UserCheck as LucideUserCheck,
   User as LucideUser,
   Receipt as LucideReceipt,
   Banknote as LucideBanknote,
@@ -46,12 +47,15 @@ import CustomerCombobox from '../components/common/CustomerCombobox'
 import VendorCombobox from '../components/common/VendorCombobox'
 import BankNameCombobox from '../components/common/BankNameCombobox'
 import { handlePdfResponse } from '../utils/pdfDownload'
+import { buildEntryVoucherPayload } from '../utils/cashbookPdfGenerator'
+import VoucherPreviewModal from '../components/cashbook/common/VoucherPreviewModal'
 import { showConfirm, showError, showWarning, showSuccess } from '../utils/swal'
 import RecycleBin from './RecycleBin'
-import { canAccessPermission, hasModuleAccess, isUserAdmin } from '../constants/permissions'
+import { canAccessPermission, hasModuleAccess, isUserAdmin, isUserCashStaff } from '../constants/permissions'
 import CashbookJobOrders from '../components/cashbook/CashbookJobOrders'
 import CashbookLabour from '../components/cashbook/CashbookLabour'
 import PersonalCashLedger from '../components/cashbook/PersonalCashLedger'
+import BookEntryModal from '../components/cashbook/BookEntryModal'
 import AppShell from '../components/cashbook/cred/AppShell'
 import TopBar from '../components/cashbook/cred/TopBar'
 import BottomNav from '../components/cashbook/cred/BottomNav'
@@ -65,6 +69,7 @@ import CredListPageView from '../components/cashbook/cred/pages/CredListPageView
 import CredExpensesView from '../components/cashbook/cred/pages/CredExpensesView'
 import CredCustomersView from '../components/cashbook/cred/pages/CredCustomersView'
 import CredVendorsView from '../components/cashbook/cred/pages/CredVendorsView'
+import CredSalesmenView from '../components/cashbook/cred/pages/CredSalesmenView'
 import CredAccountsView from '../components/cashbook/cred/pages/CredAccountsView'
 import CredCustomerChartView from '../components/cashbook/cred/pages/CredCustomerChartView'
 import CredVendorPriceChartView from '../components/cashbook/cred/pages/CredVendorPriceChartView'
@@ -517,8 +522,8 @@ const Cashbook = ({ currentUser = null }) => {
     }
   })()
   const isAdmin = isUserAdmin(user)
-  const isCashStaff = Boolean(user?.is_cash_staff || user?.access_list?.includes('cash_staff') || user?.access_list?.includes('cashbook_staff')) && !isAdmin
-  const hasAccess = isAdmin || hasModuleAccess(user, 'cashbook') || isCashStaff
+  const isCashStaff = isUserCashStaff(user)
+  const hasAccess = isAdmin || hasModuleAccess(user, 'cashbook')
 
   const [searchParams, setSearchParams] = useSearchParams()
   const navigate = useNavigate()
@@ -589,6 +594,7 @@ const Cashbook = ({ currentUser = null }) => {
       vendor_chart: 'vendors',
       customers: 'customers',
       customer_chart: 'customers',
+      salesmen: 'salesmen',
       job_orders: 'jobs',
       ledger: 'cashbook',
       home: 'cashbook',
@@ -613,11 +619,13 @@ const Cashbook = ({ currentUser = null }) => {
     if (canAccessPermission(user, 'cashbook') || isCashStaff) return 'ledger'
     if (canAccessPermission(user, 'expenses')) return 'expenses'
     if (canAccessPermission(user, 'labour')) return 'labour'
+    if (canAccessPermission(user, 'salesmen')) return 'salesmen'
     if (canAccessPermission(user, 'banks')) return 'bank_accounts'
+    if (canAccessPermission(user, 'recycle_bin')) return 'recycle_bin'
     if (canAccessPermission(user, 'vendors')) return 'vendors'
     if (canAccessPermission(user, 'jobs')) return 'job_orders'
     if (canAccessPermission(user, 'customers')) return 'customers'
-    return 'expenses'
+    return 'ledger'
   }, [isAdmin, isCashStaff, user])
 
   // View mode tab: 'bank_dashboard' | 'ledger' | 'books' | 'more' | 'cash_ledger' | list views
@@ -667,6 +675,14 @@ const Cashbook = ({ currentUser = null }) => {
   const [vendorFormData, setVendorFormData] = useState({ name: '', company: '', email: '', phone: '', address: '', opening_balance: '' })
   const [vendorFormError, setVendorFormError] = useState('')
   const [vendorSubmitting, setVendorSubmitting] = useState(false)
+  const [salesmen, setSalesmen] = useState([])
+  const [salesmenLoading, setSalesmenLoading] = useState(false)
+  const [salesmenSummary, setSalesmenSummary] = useState(null)
+  const [isSalesmanModalOpen, setIsSalesmanModalOpen] = useState(false)
+  const [editingSalesman, setEditingSalesman] = useState(null)
+  const [salesmanFormData, setSalesmanFormData] = useState({ name: '', phone: '', email: '', commission_rate: '', is_active: true })
+  const [salesmanFormError, setSalesmanFormError] = useState('')
+  const [salesmanSubmitting, setSalesmanSubmitting] = useState(false)
   const [jobOrders, setJobOrders] = useState([])
   const [customerSearch, setCustomerSearch] = useState('')
   const [customerTypeFilter, setCustomerTypeFilter] = useState(() => searchParams.get('due') === '1' ? 'Credit Due' : 'All') // 'All' | 'Credit Due' | 'Settled'
@@ -686,6 +702,87 @@ const Cashbook = ({ currentUser = null }) => {
   const [pettyCashAccountsLoading, setPettyCashAccountsLoading] = useState(false)
   const [customColumns, setCustomColumns] = useState([])
 
+  // Match petty cash account for a user (by owner id, linked_user id, or username/firstname)
+  const findUserPettyCashAccount = (accounts, userObj) => {
+    if (!accounts || accounts.length === 0) return null
+    if (!userObj) return null
+
+    const userId = userObj.id ? String(userObj.id) : null
+    const username = (userObj.username || '').toLowerCase().trim()
+    const firstName = (userObj.first_name || '').toLowerCase().trim()
+
+    // 1. By ID (owner / linked_user)
+    if (userId) {
+      const byId = accounts.find(a => String(a.owner || a.linked_user || '') === userId)
+      if (byId) return byId
+    }
+
+    // 2. By name match - ONLY for non-admin users with specific names
+    if (username && username !== 'admin') {
+      const byName = accounts.find(a => {
+        const accName = (a.name || '').toLowerCase()
+        const holder = (a.holder_name || '').toLowerCase()
+        return accName.includes(username) || holder.includes(username)
+      })
+      if (byName) return byName
+    }
+
+    if (firstName && firstName !== 'admin') {
+      const byFirstName = accounts.find(a => {
+        const accName = (a.name || '').toLowerCase()
+        const holder = (a.holder_name || '').toLowerCase()
+        return accName.includes(firstName) || holder.includes(firstName)
+      })
+      if (byFirstName) return byFirstName
+    }
+
+    // No account linked to this user - do NOT return another user's account
+    return null
+  }
+
+  // Petty Cash accounts relevant to the currently logged in user
+  const userPettyCashAccounts = useMemo(() => {
+    if (!pettyCashAccounts || pettyCashAccounts.length === 0) return []
+    if (!user || (!user.id && !user.username)) return []
+
+    const userId = user.id ? String(user.id) : null
+    const username = (user.username || '').toLowerCase().trim()
+    const firstName = (user.first_name || '').toLowerCase().trim()
+
+    // 1. By ID (owner / linked_user)
+    if (userId) {
+      const byId = pettyCashAccounts.filter(a => String(a.owner || a.linked_user || '') === userId)
+      if (byId.length > 0) return byId
+    }
+
+    // 2. By Name - ONLY for non-admin users
+    if (username && username !== 'admin') {
+      const byName = pettyCashAccounts.filter(a => {
+        const accName = (a.name || '').toLowerCase()
+        const holder = (a.holder_name || '').toLowerCase()
+        return accName.includes(username) || holder.includes(username)
+      })
+      if (byName.length > 0) return byName
+    }
+
+    if (firstName && firstName !== 'admin') {
+      const byFirstName = pettyCashAccounts.filter(a => {
+        const accName = (a.name || '').toLowerCase()
+        const holder = (a.holder_name || '').toLowerCase()
+        return accName.includes(firstName) || holder.includes(firstName)
+      })
+      if (byFirstName.length > 0) return byFirstName
+    }
+
+    // If user has no personal linked accounts, return empty list (do NOT return all accounts)
+    return []
+  }, [pettyCashAccounts, user])
+
+  // Primary Petty Cash Account assigned to the active user (if cash staff)
+  const staffPrimaryAccount = useMemo(() => {
+    return pettyCashAccounts.find(a => a.is_own_account || a.primary_user === user?.id || a.owner === user?.id) || userPettyCashAccounts[0] || pettyCashAccounts[0] || null
+  }, [pettyCashAccounts, userPettyCashAccounts, user])
+
   // Bank & Petty Cash Accounts Page & Statement States
   const [selectedAccountForStatement, setSelectedAccountForStatement] = useState(null) // { type: 'bank'|'petty_cash', account: ... }
   const [statementData, setStatementData] = useState(null)
@@ -695,7 +792,7 @@ const Cashbook = ({ currentUser = null }) => {
   const [statementEndDate, setStatementEndDate] = useState('')
   const [statementFlowFilter, setStatementFlowFilter] = useState('all') // 'all' | 'in' | 'out'
   const [statementSearchQuery, setStatementSearchQuery] = useState('')
-  const [accountsFilterTab, setAccountsFilterTab] = useState('banks') // 'banks' | 'petty_cash'
+  const [accountsFilterTab, setAccountsFilterTab] = useState(isCashStaff ? 'petty_cash' : 'banks') // 'banks' | 'petty_cash'
   const [accountsSearchQuery, setAccountsSearchQuery] = useState('')
   const [isAccountDropdownOpen, setIsAccountDropdownOpen] = useState(false)
   const accountDropdownRef = useRef(null)
@@ -749,15 +846,20 @@ const Cashbook = ({ currentUser = null }) => {
 
   useEffect(() => {
     if (activeTab === 'bank_accounts') {
+      const targetFilterTab = isCashStaff ? 'petty_cash' : accountsFilterTab
+      if (isCashStaff && accountsFilterTab !== 'petty_cash') {
+        setAccountsFilterTab('petty_cash')
+      }
       const isTypeMismatch = selectedAccountForStatement && (
-        (accountsFilterTab === 'banks' && selectedAccountForStatement.type !== 'bank') ||
-        (accountsFilterTab === 'petty_cash' && selectedAccountForStatement.type !== 'petty_cash')
+        (targetFilterTab === 'banks' && selectedAccountForStatement.type !== 'bank') ||
+        (targetFilterTab === 'petty_cash' && selectedAccountForStatement.type !== 'petty_cash')
       )
       if (!selectedAccountForStatement || isTypeMismatch) {
-        if (accountsFilterTab === 'banks' && banks.length > 0) {
+        if (!isCashStaff && targetFilterTab === 'banks' && banks.length > 0) {
           setSelectedAccountForStatement({ type: 'bank', account: banks[0] })
-        } else if (accountsFilterTab === 'petty_cash' && pettyCashAccounts.length > 0) {
-          setSelectedAccountForStatement({ type: 'petty_cash', account: pettyCashAccounts[0] })
+        } else if (targetFilterTab === 'petty_cash' && pettyCashAccounts.length > 0) {
+          const staffAcc = (isCashStaff ? (staffPrimaryAccount || findUserPettyCashAccount(pettyCashAccounts, user)) : null) || pettyCashAccounts[0]
+          setSelectedAccountForStatement({ type: 'petty_cash', account: staffAcc })
         }
       } else {
         fetchAccountStatement(selectedAccountForStatement)
@@ -765,7 +867,7 @@ const Cashbook = ({ currentUser = null }) => {
     } else {
       setStatementData(null)
     }
-  }, [selectedAccountForStatement, activeTab, accountsFilterTab, banks, pettyCashAccounts, fetchAccountStatement])
+  }, [selectedAccountForStatement, activeTab, accountsFilterTab, isCashStaff, staffPrimaryAccount, user, banks, pettyCashAccounts, fetchAccountStatement])
 
   const handleStatementPresetChange = (preset) => {
     setStatementDateRangePreset(preset)
@@ -1338,6 +1440,113 @@ const Cashbook = ({ currentUser = null }) => {
     }))
   }
 
+  const fetchSalesmenList = useCallback(async () => {
+    try {
+      setSalesmenLoading(true)
+      const res = await api.get('salespersons/?page_size=200')
+      const raw = Array.isArray(res.data) ? res.data : (res.data?.results || [])
+      setSalesmen(raw)
+    } catch (err) {
+      console.error('Failed to load salesmen list:', err)
+    } finally {
+      setSalesmenLoading(false)
+    }
+  }, [])
+
+  const fetchSalesmenSummary = useCallback(async () => {
+    try {
+      const res = await api.get('salespersons/summary/')
+      if (res.data) setSalesmenSummary(res.data)
+    } catch (err) {
+      console.warn('Failed to load salesmen summary:', err)
+    }
+  }, [])
+
+  const handleOpenSalesmanModal = (sp = null) => {
+    if (sp) {
+      setEditingSalesman(sp)
+      setSalesmanFormData({
+        name: sp.name || '',
+        phone: sp.phone || '',
+        email: sp.email || '',
+        commission_rate: sp.commission_rate != null ? String(sp.commission_rate) : '',
+        is_active: sp.is_active !== false
+      })
+    } else {
+      setEditingSalesman(null)
+      setSalesmanFormData({
+        name: '',
+        phone: '',
+        email: '',
+        commission_rate: '',
+        is_active: true
+      })
+    }
+    setSalesmanFormError('')
+    setIsSalesmanModalOpen(true)
+  }
+
+  const handleSubmitSalesman = async (e) => {
+    if (e && e.preventDefault) e.preventDefault()
+    if (!salesmanFormData.name.trim()) {
+      setSalesmanFormError('Salesman name is required.')
+      return
+    }
+    setSalesmanSubmitting(true)
+    setSalesmanFormError('')
+    try {
+      const payload = {
+        name: salesmanFormData.name.trim(),
+        phone: salesmanFormData.phone.trim(),
+        email: salesmanFormData.email.trim(),
+        commission_rate: salesmanFormData.commission_rate !== '' ? parseFloat(salesmanFormData.commission_rate) || 0 : 0,
+        is_active: Boolean(salesmanFormData.is_active)
+      }
+      if (editingSalesman) {
+        const res = await api.put(`salespersons/${editingSalesman.id}/`, payload)
+        setSalesmen(prev => prev.map(s => s.id === editingSalesman.id ? { ...s, ...res.data } : s))
+        fetchSalesmenList()
+        showSuccess(`Salesman "${payload.name}" updated successfully!`)
+      } else {
+        const res = await api.post('salespersons/', payload)
+        setSalesmen(prev => [res.data, ...prev.filter(s => s.id !== res.data.id)])
+        fetchSalesmenList()
+        showSuccess(`Salesman "${payload.name}" added successfully!`)
+      }
+      fetchSalesmenSummary()
+      setIsSalesmanModalOpen(false)
+      setSalesmanFormData({ name: '', phone: '', email: '', commission_rate: '', is_active: true })
+      setEditingSalesman(null)
+    } catch (err) {
+      console.error('Failed to save salesman:', err)
+      const errDetail = err.response?.data
+        ? Object.entries(err.response.data).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : v}`).join(' | ')
+        : (err.message || 'Failed to save salesman.')
+      setSalesmanFormError(errDetail)
+    } finally {
+      setSalesmanSubmitting(false)
+    }
+  }
+
+  const handleDeleteSalesman = async (id, name = 'Salesman') => {
+    const confirmed = await showConfirm(
+      `Delete Salesman "${name}"?`,
+      'Are you sure you want to remove this sales representative? Historical job orders will retain their data.',
+      'Yes, delete',
+      'Cancel'
+    )
+    if (!confirmed) return
+    try {
+      await api.delete(`salespersons/${id}/`)
+      setSalesmen(prev => prev.filter(s => s.id !== id))
+      showSuccess(`Salesman "${name}" deleted.`)
+      fetchSalesmenSummary()
+    } catch (err) {
+      console.error('Failed to delete salesman:', err)
+      showError('Failed to delete salesman.')
+    }
+  }
+
   useEffect(() => {
     if (activeTab === 'expenses' || isExpenseModalOpen) {
       if (expensesList.length === 0) fetchExpensesList()
@@ -1356,10 +1565,14 @@ const Cashbook = ({ currentUser = null }) => {
       if (vendors.length === 0) fetchVendorsList()
       fetchVendorsSummary()
     }
+    if (activeTab === 'salesmen' || isSalesmanModalOpen) {
+      if (salesmen.length === 0) fetchSalesmenList()
+      fetchSalesmenSummary()
+    }
     if (activeTab === 'job_orders') {
       if (jobOrdersList.length === 0) fetchJobOrdersList()
     }
-  }, [activeTab, isExpenseModalOpen, isCustomerModalOpen, isVendorModalOpen, fetchExpensesList, fetchExpensesSummary, fetchJobOrdersList, fetchVendorsList, fetchVendorsSummary, fetchInvoicesList, fetchCustomersList, fetchCustomersSummary])
+  }, [activeTab, isExpenseModalOpen, isCustomerModalOpen, isVendorModalOpen, isSalesmanModalOpen, fetchExpensesList, fetchExpensesSummary, fetchJobOrdersList, fetchVendorsList, fetchVendorsSummary, fetchInvoicesList, fetchCustomersList, fetchCustomersSummary, fetchSalesmenList, fetchSalesmenSummary])
 
   const handleSaveExpense = async (e) => {
     if (e && e.preventDefault) e.preventDefault()
@@ -1550,6 +1763,18 @@ const Cashbook = ({ currentUser = null }) => {
     setIsExpenseModalOpen(true)
   }
 
+  // Personal Book Entry Modal (Lightweight Cash In / Cash Out)
+  const [isBookEntryModalOpen, setIsBookEntryModalOpen] = useState(false)
+  const [bookEntryType, setBookEntryType] = useState('in')
+  const [editingBookEntry, setEditingBookEntry] = useState(null)
+
+  const handleOpenBookEntryModal = (type = 'in', entry = null) => {
+    const isEdit = Boolean(entry && entry.id)
+    setBookEntryType(entry ? (entry.entry_type || type) : type)
+    setEditingBookEntry(isEdit ? entry : null)
+    setIsBookEntryModalOpen(true)
+  }
+
   // Entry Modal
   const [isEntryModalOpen, setIsEntryModalOpen] = useState(false)
   const [entryType, setEntryType] = useState('in')
@@ -1557,6 +1782,7 @@ const Cashbook = ({ currentUser = null }) => {
   const [entryFormData, setEntryFormData] = useState({
     cashbook: '',
     amount: '',
+    billed_amount: '',
     date: new Date().toISOString().split('T')[0],
     time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     remark: '',
@@ -1585,96 +1811,19 @@ const Cashbook = ({ currentUser = null }) => {
     rough_job_attachment_type: '',
     is_creating_rough_job: false,
     reference_number: '',
+    total_salary: '',
     custom_fields: {}
   })
   const [submittingEntry, setSubmittingEntry] = useState(false)
   const [entryError, setEntryError] = useState('')
+  const [salaryVoucherLookup, setSalaryVoucherLookup] = useState(null)
+  const [salaryLookupLoading, setSalaryLookupLoading] = useState(false)
+  const [salaryTotalConfirmed, setSalaryTotalConfirmed] = useState(false)
   const [selectedPettyCashAccountId, setSelectedPettyCashAccountId] = useState('')
   const [isAddingPettyCashAccount, setIsAddingPettyCashAccount] = useState(false)
   const [newPettyCashAccountName, setNewPettyCashAccountName] = useState('')
   const [newPettyCashAccountHolder, setNewPettyCashAccountHolder] = useState('')
   const [savingPettyCashAccount, setSavingPettyCashAccount] = useState(false)
-
-  // Match petty cash account for a user (by owner id, linked_user id, or username/firstname)
-  const findUserPettyCashAccount = (accounts, userObj) => {
-    if (!accounts || accounts.length === 0) return null
-    if (!userObj) return null
-
-    const userId = userObj.id ? String(userObj.id) : null
-    const username = (userObj.username || '').toLowerCase().trim()
-    const firstName = (userObj.first_name || '').toLowerCase().trim()
-
-    // 1. By ID (owner / linked_user)
-    if (userId) {
-      const byId = accounts.find(a => String(a.owner || a.linked_user || '') === userId)
-      if (byId) return byId
-    }
-
-    // 2. By name match - ONLY for non-admin users with specific names
-    if (username && username !== 'admin') {
-      const byName = accounts.find(a => {
-        const accName = (a.name || '').toLowerCase()
-        const holder = (a.holder_name || '').toLowerCase()
-        return accName.includes(username) || holder.includes(username)
-      })
-      if (byName) return byName
-    }
-
-    if (firstName && firstName !== 'admin') {
-      const byFirstName = accounts.find(a => {
-        const accName = (a.name || '').toLowerCase()
-        const holder = (a.holder_name || '').toLowerCase()
-        return accName.includes(firstName) || holder.includes(firstName)
-      })
-      if (byFirstName) return byFirstName
-    }
-
-    // No account linked to this user - do NOT return another user's account
-    return null
-  }
-
-  // Petty Cash accounts relevant to the currently logged in user
-  const userPettyCashAccounts = useMemo(() => {
-    if (!pettyCashAccounts || pettyCashAccounts.length === 0) return []
-    if (!user || (!user.id && !user.username)) return []
-
-    const userId = user.id ? String(user.id) : null
-    const username = (user.username || '').toLowerCase().trim()
-    const firstName = (user.first_name || '').toLowerCase().trim()
-
-    // 1. By ID (owner / linked_user)
-    if (userId) {
-      const byId = pettyCashAccounts.filter(a => String(a.owner || a.linked_user || '') === userId)
-      if (byId.length > 0) return byId
-    }
-
-    // 2. By Name - ONLY for non-admin users
-    if (username && username !== 'admin') {
-      const byName = pettyCashAccounts.filter(a => {
-        const accName = (a.name || '').toLowerCase()
-        const holder = (a.holder_name || '').toLowerCase()
-        return accName.includes(username) || holder.includes(username)
-      })
-      if (byName.length > 0) return byName
-    }
-
-    if (firstName && firstName !== 'admin') {
-      const byFirstName = pettyCashAccounts.filter(a => {
-        const accName = (a.name || '').toLowerCase()
-        const holder = (a.holder_name || '').toLowerCase()
-        return accName.includes(firstName) || holder.includes(firstName)
-      })
-      if (byFirstName.length > 0) return byFirstName
-    }
-
-    // If user has no personal linked accounts, return empty list (do NOT return all accounts)
-    return []
-  }, [pettyCashAccounts, user])
-
-  // Primary Petty Cash Account assigned to the active user (if cash staff)
-  const staffPrimaryAccount = useMemo(() => {
-    return pettyCashAccounts.find(a => a.is_own_account || a.primary_user === user?.id || a.owner === user?.id) || userPettyCashAccounts[0] || pettyCashAccounts[0] || null
-  }, [pettyCashAccounts, userPettyCashAccounts, user])
 
   // Funding source accounts available for disbursing staff allowances (Nizam, Shuhaib)
   const fundingSources = useMemo(() => {
@@ -1728,6 +1877,28 @@ const Cashbook = ({ currentUser = null }) => {
     cashoutRequestedAmount > currentCashoutAvailableBalance
   )
 
+  useEffect(() => {
+    if (entryType === 'out' && entryFormData.debit_type === 'SALARY' && entryFormData.staff_user) {
+      const monthToFetch = entryFormData.paid_month || getCurrentMonthDisplay()
+      setSalaryLookupLoading(true)
+      api.get(`salaries/lookup/?staff=${entryFormData.staff_user}&paid_month=${encodeURIComponent(monthToFetch)}`)
+        .then(res => {
+          setSalaryVoucherLookup(res.data)
+          if (!res.data.exists && res.data.suggested_total_salary > 0 && !entryFormData.total_salary) {
+            setEntryFormData(prev => ({ ...prev, total_salary: String(res.data.suggested_total_salary) }))
+          }
+        })
+        .catch(err => {
+          const errData = err.response?.data
+          setSalaryVoucherLookup({ error: errData?.error || 'Failed to check salary records.' })
+        })
+        .finally(() => setSalaryLookupLoading(false))
+    } else {
+      setSalaryVoucherLookup(null)
+      setSalaryTotalConfirmed(false)
+    }
+  }, [entryType, entryFormData.debit_type, entryFormData.staff_user, entryFormData.paid_month])
+
   // Create/Edit Book Modal
   const [isBookModalOpen, setIsBookModalOpen] = useState(false)
   const [editingBook, setEditingBook] = useState(null)
@@ -1750,6 +1921,9 @@ const Cashbook = ({ currentUser = null }) => {
 
   // Members Modal
   const [isMembersModalOpen, setIsMembersModalOpen] = useState(false)
+
+  // Voucher PDF Preview Modal
+  const [previewVoucherData, setPreviewVoucherData] = useState(null)
 
   // Monochrome Black & White Dark Mode State (Synchronized across all modules)
   const [isDarkMode, setIsDarkMode] = useState(() => getIsDarkMode())
@@ -1906,6 +2080,19 @@ const Cashbook = ({ currentUser = null }) => {
   // Extra Data for Group 2 Summary Cards (UPDATE 2.3)
   const [vendorsReport, setVendorsReport] = useState([])
   const [salariesList, setSalariesList] = useState([])
+  const [salariesLoading, setSalariesLoading] = useState(false)
+
+  const fetchSalaries = async () => {
+    try {
+      setSalariesLoading(true)
+      const res = await api.get('salaries/')
+      setSalariesList(res.data?.results || res.data || [])
+    } catch (e) {
+      console.error('Error fetching salaries:', e)
+    } finally {
+      setSalariesLoading(false)
+    }
+  }
   const [staffUsers, setStaffUsers] = useState([])
   const [staffUsersLoading, setStaffUsersLoading] = useState(false)
 
@@ -2332,6 +2519,10 @@ const Cashbook = ({ currentUser = null }) => {
   }
 
   const fetchBanks = async () => {
+    if (isCashStaff) {
+      setBanks([])
+      return
+    }
     try {
       const res = await api.get('banks/')
       const data = res.data.results || res.data || []
@@ -2346,13 +2537,19 @@ const Cashbook = ({ currentUser = null }) => {
       setPettyCashAccountsLoading(true)
       const res = await api.get('petty-cash-accounts/')
       const data = res.data.results || res.data || []
-      const activeList = data.filter(a => a.status === 'Active')
+      let activeList = data.filter(a => a.status === 'Active')
+      if (isCashStaff) {
+        const staffOnly = activeList.filter(a => a.is_own_account || a.primary_user === user?.id || a.owner === user?.id)
+        if (staffOnly.length > 0) {
+          activeList = staffOnly
+        }
+      }
       setPettyCashAccounts(activeList)
       if (autoSelectId) {
         setSelectedPettyCashAccountId(String(autoSelectId))
       } else {
         const matched = findUserPettyCashAccount(activeList, user)
-        setSelectedPettyCashAccountId(matched ? String(matched.id) : '')
+        setSelectedPettyCashAccountId(matched ? String(matched.id) : (activeList[0] ? String(activeList[0].id) : ''))
       }
       return activeList
     } catch (err) {
@@ -2387,7 +2584,7 @@ const Cashbook = ({ currentUser = null }) => {
       await api.post(`cashbook-entries/${entry.id}/approve/`)
       showToast(`Allowance of ${entry.amount} SAR for ${entry.staff_name || 'Staff'} approved successfully!`, 'success')
       await fetchPendingAllowances()
-      await fetchAllCashEntries()
+      await fetchDashboardData()
       await fetchPettyCashAccounts()
     } catch (err) {
       showError(err.response?.data?.detail || 'Failed to approve allowance request.')
@@ -2402,7 +2599,7 @@ const Cashbook = ({ currentUser = null }) => {
       await api.post(`cashbook-entries/${entry.id}/reject/`)
       showToast(`Allowance request for ${entry.staff_name || 'Staff'} rejected.`, 'info')
       await fetchPendingAllowances()
-      await fetchAllCashEntries()
+      await fetchDashboardData()
     } catch (err) {
       showError(err.response?.data?.detail || 'Failed to reject allowance request.')
     } finally {
@@ -2465,14 +2662,14 @@ const Cashbook = ({ currentUser = null }) => {
       setCustomersLoading(true)
       setAllEntriesLoading(true)
       const [custRes, paysRes, entriesRes, repRes, salRes, expRes, jobsRes, venRes] = await Promise.all([
-        api.get('customers/', { params: { page_size: 50 } }).catch(() => ({ data: [] })),
-        api.get('customer-payments/', { params: { page_size: 50 } }).catch(() => ({ data: [] })),
-        api.get('cashbook-entries/', { params: { page_size: 50 } }).catch(() => ({ data: [] })),
+        api.get('customers/', { params: { page_size: 500 } }).catch(() => ({ data: [] })),
+        api.get('customer-payments/', { params: { page_size: 500 } }).catch(() => ({ data: [] })),
+        api.get('cashbook-entries/', { params: { page_size: 5000 } }).catch(() => ({ data: [] })),
         api.get('reports/').catch(() => ({ data: {} })),
-        api.get('salaries/', { params: { page_size: 50 } }).catch(() => ({ data: [] })),
-        api.get('expenses/', { params: { page_size: 50 } }).catch(() => ({ data: [] })),
-        api.get('job-orders/', { params: { page_size: 50 } }).catch(() => ({ data: [] })),
-        api.get('vendors/', { params: { page_size: 50 } }).catch(() => ({ data: [] }))
+        api.get('salaries/', { params: { page_size: 500 } }).catch(() => ({ data: [] })),
+        api.get('expenses/', { params: { page_size: 500 } }).catch(() => ({ data: [] })),
+        api.get('job-orders/', { params: { page_size: 500 } }).catch(() => ({ data: [] })),
+        api.get('vendors/', { params: { page_size: 500 } }).catch(() => ({ data: [] }))
       ])
       const fetchedCust = custRes.data?.results || custRes.data
       if (Array.isArray(fetchedCust) && fetchedCust.length > 0) setCustomers(fetchedCust)
@@ -3180,6 +3377,7 @@ const Cashbook = ({ currentUser = null }) => {
       setEntryFormData({
         cashbook: entry.cashbook ? String(entry.cashbook) : fallbackBookId,
         amount: entry.amount,
+        billed_amount: (entry.billed_amount != null && entry.billed_amount !== '') ? String(entry.billed_amount) : (entry.expense_amount ? String(entry.expense_amount) : ''),
         date: entry.date,
         time: entry.time || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         remark: entry.remark || '',
@@ -3232,6 +3430,7 @@ const Cashbook = ({ currentUser = null }) => {
       setEntryFormData({
         cashbook: entry?.cashbook ? String(entry.cashbook) : defaultBookId,
         amount: entry?.amount || '',
+        billed_amount: (entry?.billed_amount != null && entry?.billed_amount !== '') ? String(entry.billed_amount) : '',
         date: entry?.date || curDate,
         time: entry?.time || curTime,
         remark: entry?.remark || (isCashStaff ? 'Company Expense' : ''),
@@ -3414,6 +3613,17 @@ const Cashbook = ({ currentUser = null }) => {
           setEntryError('Customer Name is required for every Cash In (Credit) entry.')
           return
         }
+        if (entryFormData.is_creating_rough_job) {
+          if (!entryFormData.rough_job_title?.trim()) {
+            setEntryError('Job Order Title is required.')
+            return
+          }
+        } else {
+          if (!entryFormData.job_order) {
+            setEntryError('Job Order is required for customer credit transactions.')
+            return
+          }
+        }
       } else {
         // entryType === 'out'
         const dType = entryFormData.debit_type || 'Company Expense'
@@ -3425,9 +3635,33 @@ const Cashbook = ({ currentUser = null }) => {
           setEntryError('Labourer selection is required for Labour Debit entries.')
           return
         }
-        if (dType === 'SALARY' && (!entryFormData.staff_name && !entryFormData.staff_user && !resolvedParty)) {
-          setEntryError('Staff/User selection is required for Salary entries.')
-          return
+        if (dType === 'SALARY') {
+          if (!entryFormData.staff_user) {
+            setEntryError('Staff/User selection is required for Salary entries.')
+            return
+          }
+          if (salaryVoucherLookup?.error) {
+            setEntryError(salaryVoucherLookup.error)
+            return
+          }
+          const pAmt = parseFloat(entryFormData.amount || 0)
+          if (salaryVoucherLookup?.exists) {
+            const rem = parseFloat(salaryVoucherLookup.remaining_amount || 0)
+            if (pAmt > rem) {
+              setEntryError(`Payment amount (${pAmt} SAR) exceeds remaining voucher balance (${rem} SAR).`)
+              return
+            }
+          } else {
+            const totAmt = parseFloat(entryFormData.total_salary || 0)
+            if (totAmt <= 0) {
+              setEntryError('Total salary entitlement must be specified and confirmed for new salary vouchers.')
+              return
+            }
+            if (pAmt > totAmt) {
+              setEntryError(`Payment amount (${pAmt} SAR) cannot exceed total salary entitlement (${totAmt} SAR).`)
+              return
+            }
+          }
         }
         if (dType === 'CUSTOMER' && (!resolvedParty && !entryFormData.customer)) {
           setEntryError('Customer selection is required for Customer Refund entries.')
@@ -3436,18 +3670,43 @@ const Cashbook = ({ currentUser = null }) => {
       }
     }
 
-    if (!entryFormData.amount || parseFloat(entryFormData.amount) <= 0) {
-      setEntryError('Please enter a valid amount greater than 0.')
-      return
+    const isVendorDebit = entryType === 'out' && (entryFormData.debit_type || 'Company Expense') === 'VENDOR'
+
+    if (isVendorDebit) {
+      const pAmt = parseFloat(entryFormData.amount || 0)
+      const bAmt = parseFloat(entryFormData.billed_amount || 0)
+      if (pAmt < 0 || bAmt < 0) {
+        setEntryError('Amount cannot be negative.')
+        return
+      }
+      if (pAmt === 0 && bAmt === 0) {
+        setEntryError('Please enter either a Total Billed Amount, a Paid Amount, or both.')
+        return
+      }
+    } else {
+      if (!entryFormData.amount || parseFloat(entryFormData.amount) <= 0) {
+        setEntryError('Please enter a valid amount greater than 0.')
+        return
+      }
     }
+
     if (!entryType || (entryType !== 'in' && entryType !== 'out')) {
       setEntryError('Credit/Debit designation (Cash In / Cash Out) is required.')
       return
     }
+
     if (entryType === 'out' && selectedCashoutAccount) {
       const reqAmt = parseFloat(entryFormData.amount) || 0
-      if (reqAmt > selectedCashoutAccount.balance) {
+      if (reqAmt > 0 && reqAmt > selectedCashoutAccount.balance) {
         setEntryError(`Cannot cash out: Insufficient balance in ${selectedCashoutAccount.name}. Available: ${safeFormatAmount(selectedCashoutAccount.balance)} ${selectedCashoutAccount.currency || 'SAR'}, Requested: ${safeFormatAmount(reqAmt)} ${selectedCashoutAccount.currency || 'SAR'}.`)
+        return
+      }
+    }
+
+    if (activeDueLimit !== null) {
+      const reqAmt = parseFloat(entryFormData.amount) || 0
+      if (reqAmt > activeDueLimit.max + 0.001) {
+        setEntryError(`Amount (SAR ${safeFormatAmount(reqAmt)}) cannot exceed ${activeDueLimit.label} (SAR ${safeFormatAmount(activeDueLimit.max)}).`)
         return
       }
     }
@@ -3503,7 +3762,7 @@ const Cashbook = ({ currentUser = null }) => {
           finalBankAcc = entryFormData.bank_account
           const foundB = banks.find(b => String(b.id) === String(finalBankAcc))
           finalBankName = foundB?.bank_name || entryFormData.bank_account_name || ''
-          if (entryType === 'out' && foundB) {
+          if (entryType === 'out' && foundB && parseFloat(entryFormData.amount || 0) > 0) {
             let avail = parseFloat(foundB.balance || 0)
             if (editingEntry && editingEntry.entry_type === 'out' && String(editingEntry.bank_account) === String(foundB.id)) {
               avail += parseFloat(editingEntry.amount || 0)
@@ -3514,7 +3773,7 @@ const Cashbook = ({ currentUser = null }) => {
               return
             }
           }
-        } else {
+        } else if (!isVendorDebit || parseFloat(entryFormData.amount || 0) > 0) {
           setEntryError('Please configure at least one active bank account in the Banks module before recording a Bank Transfer.')
           setSubmittingEntry(false)
           return
@@ -3525,7 +3784,7 @@ const Cashbook = ({ currentUser = null }) => {
           finalPettyCashAcc = selectedPettyCashAccountId
           const foundA = pettyCashAccounts.find(a => String(a.id) === String(selectedPettyCashAccountId))
           finalPettyCashName = foundA?.name || ''
-          if (entryType === 'out' && foundA) {
+          if (entryType === 'out' && foundA && parseFloat(entryFormData.amount || 0) > 0) {
             let avail = parseFloat(foundA.balance || 0)
             if (editingEntry && editingEntry.entry_type === 'out' && String(editingEntry.petty_cash_account) === String(foundA.id)) {
               avail += parseFloat(editingEntry.amount || 0)
@@ -3536,7 +3795,7 @@ const Cashbook = ({ currentUser = null }) => {
               return
             }
           }
-        } else {
+        } else if (!isVendorDebit || parseFloat(entryFormData.amount || 0) > 0) {
           setEntryError('Please select a petty cash account before recording a Petty Cash entry.')
           setSubmittingEntry(false)
           return
@@ -3639,6 +3898,12 @@ const Cashbook = ({ currentUser = null }) => {
 
       const assignedJobOrderId = createdJobOrderId || (entryFormData.job_order && entryFormData.job_order !== '__rough__' ? parseInt(entryFormData.job_order) : null)
 
+      if (entryType === 'in' && !assignedJobOrderId) {
+        setEntryError('Job Order is required for customer credit transactions.')
+        setSubmittingEntry(false)
+        return
+      }
+
       let payload = null
 
       if (isCashStaff) {
@@ -3660,10 +3925,11 @@ const Cashbook = ({ currentUser = null }) => {
         payload = {
           cashbook: (activeTab === 'ledger' || !targetBookId) ? null : parseInt(targetBookId),
           entry_type: entryType,
-          amount: parseFloat(entryFormData.amount),
+          amount: parseFloat(entryFormData.amount || 0),
+          billed_amount: isVendorDebit ? parseFloat(entryFormData.billed_amount || 0) : 0,
           date: dateVal,
           time: timeVal,
-          remark: entryFormData.remark || (createdJobOrderId ? `Advance payment for Job Order ${entryFormData.rough_job_title.trim()}` : (entryType === 'in' ? 'Cash Inflow' : 'Cash Outflow')),
+          remark: entryFormData.remark || (createdJobOrderId ? `Advance payment for Job Order ${entryFormData.rough_job_title.trim()}` : (isVendorDebit && parseFloat(entryFormData.amount || 0) === 0 ? `Vendor Bill - ${finalParty}` : (entryType === 'in' ? 'Cash Inflow' : 'Cash Outflow'))),
           category: entryFormData.category,
           payment_mode: entryFormData.payment_mode,
           transaction_type: finalTxType,
@@ -3676,6 +3942,7 @@ const Cashbook = ({ currentUser = null }) => {
           staff_user: entryType === 'out' && entryFormData.debit_type === 'SALARY' ? (entryFormData.staff_user || null) : null,
           staff_name: entryType === 'out' && entryFormData.debit_type === 'SALARY' ? (entryFormData.staff_name || finalParty) : '',
           paid_month: entryType === 'out' && entryFormData.debit_type === 'SALARY' ? (entryFormData.paid_month || getCurrentMonthDisplay()) : '',
+          total_salary: entryType === 'out' && entryFormData.debit_type === 'SALARY' ? (entryFormData.total_salary || undefined) : undefined,
           customer: targetCustomerId,
           vendor: targetVendorId,
           labour: (entryType === 'out' && entryFormData.debit_type === 'LABOUR')
@@ -3688,18 +3955,23 @@ const Cashbook = ({ currentUser = null }) => {
         }
       }
 
+      let res = null
       if (editingEntry && editingEntry.id) {
         try {
-          await api.put(`cashbook-entries/${editingEntry.id}/`, payload)
+          res = await api.put(`cashbook-entries/${editingEntry.id}/`, payload)
         } catch (putErr) {
           if (putErr.response?.status === 404) {
-            await api.post('cashbook-entries/', payload)
+            res = await api.post('cashbook-entries/', payload)
           } else {
             throw putErr
           }
         }
       } else {
-        await api.post('cashbook-entries/', payload)
+        res = await api.post('cashbook-entries/', payload)
+      }
+
+      if (res?.data?.is_bill_only) {
+        showSuccess(res.data.detail || 'Vendor credit bill recorded successfully.')
       }
 
       setIsEntryModalOpen(false)
@@ -3757,11 +4029,12 @@ const Cashbook = ({ currentUser = null }) => {
         fetchLedger(books[0].id)
         fetchBooks(books[0].id)
       }
-      fetchBanks()
-      fetchBankFlow()
+      window.dispatchEvent(new CustomEvent('refresh-cash-ledger'))
+      await handleUniversalRefresh()
       showSuccess(isPermanent ? 'Transaction permanently deleted' : 'Transaction moved to Recycle Bin')
     } catch (err) {
-      showError('Action Failed', 'Failed to delete transaction')
+      const msg = err.response?.data?.detail || err.response?.data?.error || 'Failed to delete transaction'
+      showError('Action Failed', msg)
     }
   }
 
@@ -4683,14 +4956,61 @@ const Cashbook = ({ currentUser = null }) => {
     ) || null
   }, [entryFormData.debit_type, entryFormData.vendor, entryFormData.party_name, vendors])
 
+  const [vendorJobFinancesApi, setVendorJobFinancesApi] = useState(null)
+
+  useEffect(() => {
+    let cancelled = false
+    if (entryType !== 'out' || entryFormData.debit_type !== 'VENDOR' || !selectedVendor?.id || !selectedVendorJobOrder?.id) {
+      setVendorJobFinancesApi(null)
+      return
+    }
+    api.get(`vendors/${selectedVendor.id}/job-finances/`, { params: { job_order: selectedVendorJobOrder.id } })
+      .then(res => {
+        if (!cancelled && res.data) {
+          setVendorJobFinancesApi({
+            vendorId: String(selectedVendor.id),
+            jobId: String(selectedVendorJobOrder.id),
+            ...res.data
+          })
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setVendorJobFinancesApi(null)
+      })
+    return () => { cancelled = true }
+  }, [entryType, entryFormData.debit_type, selectedVendor?.id, selectedVendorJobOrder?.id, isEntryModalOpen])
+
   const selectedVendorJobFinances = useMemo(() => {
     if (!selectedVendorJobOrder || !selectedVendor) {
-      return { billed: 0, paid: 0, due: 0, overallDue: 0 }
+      return { billed: 0, paid: 0, due: 0, overallDue: 0, unallocatedPaid: 0 }
     }
     const venId = String(selectedVendor.id)
     const venName = (selectedVendor.name || '').trim().toLowerCase()
     const jobId = String(selectedVendorJobOrder.id)
     const jobOrderNum = String(selectedVendorJobOrder.order_id || '').replace(/^#+/, '').trim().toLowerCase()
+
+    const overallBilled = parseFloat(selectedVendor.total_billed) || 0
+    const overallPaid = parseFloat(selectedVendor.paid_amount) || 0
+    const overallDue = Math.max(0, overallBilled - overallPaid)
+
+    if (
+      vendorJobFinancesApi &&
+      vendorJobFinancesApi.vendorId === venId &&
+      vendorJobFinancesApi.jobId === jobId
+    ) {
+      let apiBilled = parseFloat(vendorJobFinancesApi.billed) || 0
+      let apiPaid = parseFloat(vendorJobFinancesApi.paid) || 0
+      if (editingEntry && String(editingEntry.job_order || '') === jobId) {
+        apiPaid = Math.max(0, apiPaid - (parseFloat(editingEntry.amount) || 0))
+      }
+      return {
+        billed: apiBilled,
+        paid: apiPaid,
+        due: Math.max(0, apiBilled - apiPaid),
+        overallDue,
+        unallocatedPaid: parseFloat(vendorJobFinancesApi.unallocated_paid) || 0
+      }
+    }
 
     // 1. Sum of all expenses/bills recorded for this vendor on this specific job order
     const expBilled = (expensesList || []).reduce((acc, exp) => {
@@ -4715,8 +5035,8 @@ const Cashbook = ({ currentUser = null }) => {
     )
     const jobContractAmount = isAssignedVendor ? (parseFloat(selectedVendorJobOrder.total_amount) || 0) : 0
 
-    // Total billed is the agreed contract amount on the assigned job order, or the sum of expenses if greater
-    const billed = Math.max(jobContractAmount, expBilled)
+    // Total billed is the agreed contract amount on the assigned job order plus any recorded bills/expenses
+    const billed = jobContractAmount + expBilled
 
     // 2. Sum of all disbursements / payments made to this vendor on this specific job order
     const paid = (allCashEntries || []).reduce((acc, ent) => {
@@ -4736,13 +5056,159 @@ const Cashbook = ({ currentUser = null }) => {
 
     const due = Math.max(0, billed - paid)
 
-    // Overall vendor due
-    const overallBilled = parseFloat(selectedVendor.total_billed) || 0
-    const overallPaid = parseFloat(selectedVendor.paid_amount) || 0
-    const overallDue = Math.max(0, overallBilled - overallPaid)
+    return { billed, paid, due, overallDue, unallocatedPaid: 0 }
+  }, [selectedVendorJobOrder, selectedVendor, expensesList, allCashEntries, editingEntry, vendorJobFinancesApi])
 
-    return { billed, paid, due, overallDue }
-  }, [selectedVendorJobOrder, selectedVendor, expensesList, allCashEntries, editingEntry])
+  // Due-amount cap for Cash In & Cash Out modals (prevents entering more than remaining due)
+  const [dueLimitNotice, setDueLimitNotice] = useState('')
+  const activeDueLimit = useMemo(() => {
+    if (activeTab === 'book' || entryFormData.cashbook || isCashStaff) return null
+
+    if (entryType === 'in') {
+      const editInOffset = (editingEntry && editingEntry.entry_type === 'in') ? (parseFloat(editingEntry.amount) || 0) : 0
+      const qName = (entryFormData.party_name || '').trim().toLowerCase()
+      const matchedCust = customers.find(c =>
+        (entryFormData.customer && String(c.id) === String(entryFormData.customer)) ||
+        (qName && (c.name || '').trim().toLowerCase() === qName)
+      )
+
+      if (entryFormData.is_creating_rough_job) {
+        const est = parseFloat(entryFormData.rough_job_estimated_amount || 0)
+        if (est > 0) {
+          return { max: Math.max(0, est), label: 'New Job Estimated Amount' }
+        }
+        return null
+      }
+      if (selectedCustomerJobOrder) {
+        const rawBal = selectedCustomerJobOrder.due_amount != null
+          ? parseFloat(selectedCustomerJobOrder.due_amount)
+          : (selectedCustomerJobOrder.balance != null
+              ? parseFloat(selectedCustomerJobOrder.balance)
+              : Math.max(0, (parseFloat(selectedCustomerJobOrder.total_amount) || 0) - (parseFloat(selectedCustomerJobOrder.paid_amount) || 0)))
+        const jobBal = Math.max(0, isNaN(rawBal) ? 0 : rawBal)
+        const sameJobEdit = editingEntry && editingEntry.entry_type === 'in' && String(editingEntry.job_order || '') === String(selectedCustomerJobOrder.id)
+        return { max: jobBal + (sameJobEdit ? editInOffset : 0), label: 'Job Order Due' }
+      }
+      if (matchedCust) {
+        const sameCustEdit = editingEntry && editingEntry.entry_type === 'in' && String(editingEntry.customer || '') === String(matchedCust.id)
+        return { max: Math.max(0, displayedCustomerDue) + (sameCustEdit ? editInOffset : 0), label: 'Customer Due' }
+      }
+      return null
+    }
+
+    // entryType === 'out'
+    const editOutOffset = (editingEntry && editingEntry.entry_type === 'out') ? (parseFloat(editingEntry.amount) || 0) : 0
+    const dType = entryFormData.debit_type || 'Company Expense'
+
+    if (dType === 'VENDOR') {
+      const bAmt = Math.max(0, parseFloat(entryFormData.billed_amount || 0) || 0)
+      if (selectedVendorJobOrder && selectedVendor) {
+        return { max: Math.max(0, selectedVendorJobFinances.due) + bAmt, label: 'Vendor Job Due' }
+      }
+      if (selectedVendor) {
+        const overallDue = Math.max(0, (parseFloat(selectedVendor.total_billed || 0)) - (parseFloat(selectedVendor.paid_amount || 0)))
+        const sameVenEdit = editingEntry && editingEntry.entry_type === 'out' && String(editingEntry.vendor || '') === String(selectedVendor.id)
+        return { max: overallDue + (sameVenEdit ? editOutOffset : 0) + bAmt, label: 'Vendor Total Due' }
+      }
+      if (bAmt > 0) {
+        return { max: bAmt, label: 'Total Billed Amount' }
+      }
+      return null
+    }
+
+    if (dType === 'LABOUR') {
+      if (selectedLabourWorkEntry) {
+        const workDue = Math.max(0, (parseFloat(selectedLabourWorkEntry.payment_amount) || 0) - (parseFloat(selectedLabourWorkEntry.paid_amount) || 0))
+        const sameLabEdit = editingEntry && editingEntry.entry_type === 'out' && String(editingEntry.labour || '') === String(selectedLabourWorkEntry.id)
+        return { max: workDue + (sameLabEdit ? editOutOffset : 0), label: 'Work Order Due' }
+      }
+      if (selectedLabourer) {
+        return { max: Math.max(0, parseFloat(selectedLabourer.totalDue) || 0) + editOutOffset, label: 'Labour Pending Due' }
+      }
+      return null
+    }
+
+    if (dType === 'SALARY') {
+      if (salaryVoucherLookup?.exists) {
+        return { max: Math.max(0, parseFloat(salaryVoucherLookup.remaining_amount) || 0) + editOutOffset, label: 'Salary Remaining Due' }
+      }
+      const totSal = parseFloat(entryFormData.total_salary || 0) || 0
+      if (totSal > 0) {
+        return { max: totSal, label: 'Total Salary' }
+      }
+      return null
+    }
+
+    if (dType === 'CUSTOMER') {
+      const qName = (entryFormData.party_name || '').trim().toLowerCase()
+      const matchedCust = customers.find(c =>
+        (entryFormData.customer && String(c.id) === String(entryFormData.customer)) ||
+        (qName && (c.name || '').trim().toLowerCase() === qName)
+      )
+      if (matchedCust) {
+        const payable = Math.max(0, parseFloat(matchedCust.remaining_payable ?? matchedCust.payable_amount) || 0)
+        const sameCustOut = editingEntry && editingEntry.entry_type === 'out' && String(editingEntry.customer || '') === String(matchedCust.id)
+        return { max: payable + (sameCustOut ? editOutOffset : 0), label: 'Customer Payable Due' }
+      }
+      return null
+    }
+
+    return null
+  }, [
+    activeTab, entryFormData.cashbook, entryFormData.party_name, entryFormData.customer,
+    entryFormData.is_creating_rough_job, entryFormData.rough_job_estimated_amount,
+    entryFormData.debit_type, entryFormData.billed_amount, entryFormData.total_salary,
+    isCashStaff, entryType, editingEntry, customers, selectedCustomerJobOrder,
+    displayedCustomerDue, selectedVendorJobOrder, selectedVendor, selectedVendorJobFinances,
+    selectedLabourWorkEntry, selectedLabourer, salaryVoucherLookup
+  ])
+
+  const isOverDueAmount = Boolean(
+    activeDueLimit !== null &&
+    (parseFloat(entryFormData.amount || 0) || 0) > activeDueLimit.max + 0.001
+  )
+
+  useEffect(() => {
+    setDueLimitNotice('')
+  }, [isEntryModalOpen, entryType, entryFormData.debit_type, entryFormData.customer, entryFormData.vendor, entryFormData.job_order, entryFormData.labour, entryFormData.billed_amount])
+
+  const handlePaidAmountChange = (rawVal) => {
+    if (rawVal === '' || rawVal === null || rawVal === undefined) {
+      setDueLimitNotice('')
+      setEntryFormData(prev => ({ ...prev, amount: '' }))
+      return
+    }
+    const parsed = parseFloat(rawVal)
+    if (!isNaN(parsed) && activeDueLimit !== null && parsed > activeDueLimit.max + 0.001) {
+      const capped = Math.max(0, activeDueLimit.max).toFixed(2)
+      setDueLimitNotice(`Cannot exceed ${activeDueLimit.label} (SAR ${safeFormatAmount(activeDueLimit.max)}).`)
+      setEntryFormData(prev => ({ ...prev, amount: capped }))
+      return
+    }
+    setDueLimitNotice('')
+    setEntryFormData(prev => ({ ...prev, amount: rawVal }))
+  }
+
+  // 7-day duplicate vendor bill check
+  const recentDuplicateBill = useMemo(() => {
+    if (entryType !== 'out' || entryFormData.debit_type !== 'VENDOR' || !entryFormData.billed_amount) return null
+    const bAmt = parseFloat(entryFormData.billed_amount)
+    if (isNaN(bAmt) || bAmt <= 0) return null
+    const targetVenId = entryFormData.vendor ? String(entryFormData.vendor) : null
+    const targetParty = (entryFormData.party_name || '').trim().toLowerCase()
+    const nowMs = Date.now()
+    const sevenDaysMs = 7 * 24 * 60 * 60 * 1000
+    return (expensesList || []).find(exp => {
+      if (editingEntry && exp.id === editingEntry.expense) return false
+      const expVenId = exp.vendor != null ? String(exp.vendor) : ''
+      const expPayee = (exp.payee || exp.vendor_name || '').trim().toLowerCase()
+      const matchesVen = (targetVenId && expVenId === targetVenId) || (targetParty && expPayee === targetParty)
+      if (!matchesVen) return false
+      if (Math.abs((parseFloat(exp.amount) || 0) - bAmt) > 0.009) return false
+      const expTime = new Date(exp.date).getTime()
+      return (nowMs - expTime) >= 0 && (nowMs - expTime) <= sevenDaysMs
+    })
+  }, [entryType, entryFormData.debit_type, entryFormData.vendor, entryFormData.party_name, entryFormData.billed_amount, expensesList, editingEntry])
 
   // Matching Job Orders for the currently typed/selected vendor in New Expense modal
   const expenseVendorJobOrders = useMemo(() => {
@@ -12449,11 +12915,241 @@ const Cashbook = ({ currentUser = null }) => {
     )
   }
 
+  // =========================================================
+  // SALESMAN MODAL FORM (ADD / EDIT)
+  // =========================================================
+  const renderSalesmanModal = () => {
+    if (!isSalesmanModalOpen || typeof document === 'undefined') return null
+
+    const cardBg = isDarkMode ? '#121417' : '#ffffff'
+    const borderColor = isDarkMode ? '#232528' : '#e2e8f0'
+    const textPrimary = isDarkMode ? '#ffffff' : '#0f172a'
+    const textMuted = isDarkMode ? '#8b9096' : '#64748b'
+    const inputBg = isDarkMode ? '#17191d' : '#f8fafc'
+    const inputBorder = isDarkMode ? '#282b32' : '#cbd5e1'
+
+    const fieldLabelStyle = {
+      display: 'flex',
+      alignItems: 'center',
+      fontSize: '12px',
+      fontWeight: '500',
+      color: 'var(--text-muted, #8C8C8C)',
+      marginBottom: '6px',
+      letterSpacing: '-0.01em'
+    }
+
+    const inputControlStyle = {
+      width: '100%',
+      height: '46px',
+      padding: '0 0.95rem',
+      borderRadius: '12px',
+      border: `1px solid ${inputBorder}`,
+      background: inputBg,
+      color: textPrimary,
+      fontSize: '0.92rem',
+      fontFamily: 'inherit',
+      outline: 'none',
+      boxSizing: 'border-box',
+      transition: 'border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease'
+    }
+
+    return createPortal(
+      <div
+        className="modal-overlay cb-modal-overlay"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) {
+            e.preventDefault()
+            e.stopPropagation()
+          }
+        }}
+        style={{
+          position: 'fixed',
+          inset: 0,
+          background: isDarkMode ? 'rgba(0, 0, 0, 0.75)' : 'rgba(11, 27, 68, 0.50)',
+          backdropFilter: 'blur(8px)',
+          WebkitBackdropFilter: 'blur(8px)',
+          zIndex: 99999,
+          display: 'flex',
+          alignItems: isMobileScreen ? 'flex-end' : 'center',
+          justifyContent: 'center',
+          padding: isMobileScreen ? 0 : '1.5rem',
+          boxSizing: 'border-box'
+        }}
+      >
+        <div
+          className="modal-container cb-expense-modal-sheet"
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            background: cardBg,
+            border: '1px solid var(--border, #E4E4E4)',
+            borderRadius: '24px',
+            padding: isMobileScreen ? '1rem 1.25rem 2rem' : '2rem',
+            boxShadow: '0 20px 48px rgba(0, 0, 0, 0.16)',
+            maxWidth: isMobileScreen ? '100%' : '500px',
+            width: '100%',
+            position: 'relative',
+            boxSizing: 'border-box'
+          }}
+        >
+          {/* Close Button Top Right */}
+          <button
+            type="button"
+            onClick={() => setIsSalesmanModalOpen(false)}
+            style={{
+              position: 'absolute',
+              top: '1.25rem',
+              right: '1.25rem',
+              background: isDarkMode ? '#1e2025' : '#f1f5f9',
+              border: 'none',
+              borderRadius: '50%',
+              width: '32px',
+              height: '32px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              color: textMuted,
+              cursor: 'pointer'
+            }}
+          >
+            <X size={16} />
+          </button>
+
+          <div style={{ marginBottom: '1.25rem' }}>
+            <h3 style={{ fontSize: '1.25rem', fontWeight: '800', color: textPrimary, margin: '0 0 0.25rem' }}>
+              {editingSalesman ? 'Edit Salesman' : 'Add New Salesman'}
+            </h3>
+            <p style={{ margin: 0, fontSize: '0.8rem', color: textMuted }}>
+              {editingSalesman ? 'Update sales representative contact details and commission' : 'Add a new sales representative to track deals and commissions'}
+            </p>
+          </div>
+
+          {salesmanFormError && (
+            <div style={{
+              background: isDarkMode ? 'rgba(239, 68, 68, 0.12)' : '#fef2f2',
+              border: '1px solid #fecaca',
+              color: '#dc2626',
+              borderRadius: '10px',
+              padding: '0.65rem 0.85rem',
+              fontSize: '0.825rem',
+              marginBottom: '1rem'
+            }}>
+              {salesmanFormError}
+            </div>
+          )}
+
+          <form onSubmit={handleSubmitSalesman}>
+            {/* Salesman Name */}
+            <div style={{ marginBottom: '1rem' }}>
+              <label style={fieldLabelStyle}>
+                Salesman Full Name <span style={{ color: '#ef4444', marginLeft: '3px' }}>*</span>
+              </label>
+              <input
+                type="text"
+                autoComplete="off"
+                placeholder="e.g. Rahul Dravid"
+                value={salesmanFormData.name}
+                onChange={(e) => setSalesmanFormData(prev => ({ ...prev, name: e.target.value }))}
+                style={inputControlStyle}
+                autoFocus
+              />
+            </div>
+
+            {/* Phone Number */}
+            <div style={{ marginBottom: '1rem' }}>
+              <label style={fieldLabelStyle}>Phone Number</label>
+              <input
+                type="tel"
+                autoComplete="off"
+                placeholder="e.g. +966 50 123 4567"
+                value={salesmanFormData.phone}
+                onChange={(e) => setSalesmanFormData(prev => ({ ...prev, phone: e.target.value }))}
+                style={inputControlStyle}
+              />
+            </div>
+
+            {/* Email Address */}
+            <div style={{ marginBottom: '1rem' }}>
+              <label style={fieldLabelStyle}>Email Address</label>
+              <input
+                type="email"
+                autoComplete="off"
+                placeholder="e.g. sales@arabseason.net"
+                value={salesmanFormData.email}
+                onChange={(e) => setSalesmanFormData(prev => ({ ...prev, email: e.target.value }))}
+                style={inputControlStyle}
+              />
+            </div>
+
+            {/* Commission Rate (%) */}
+            <div style={{ marginBottom: '1rem' }}>
+              <label style={fieldLabelStyle}>Commission Rate (%)</label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                max="100"
+                placeholder="e.g. 5.00"
+                value={salesmanFormData.commission_rate}
+                onChange={(e) => setSalesmanFormData(prev => ({ ...prev, commission_rate: e.target.value }))}
+                style={inputControlStyle}
+              />
+            </div>
+
+            {/* Active Status Checkbox */}
+            <div style={{ marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <input
+                type="checkbox"
+                id="salesman-is-active"
+                checked={salesmanFormData.is_active}
+                onChange={(e) => setSalesmanFormData(prev => ({ ...prev, is_active: e.target.checked }))}
+                style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: '#16a34a' }}
+              />
+              <label htmlFor="salesman-is-active" style={{ fontSize: '13px', fontWeight: 600, color: textPrimary, cursor: 'pointer' }}>
+                Active Sales Representative
+              </label>
+            </div>
+
+            {/* Submit Button */}
+            <button
+              type="submit"
+              disabled={salesmanSubmitting}
+              style={{
+                width: '100%',
+                height: '46px',
+                borderRadius: '12px',
+                border: 'none',
+                background: isDarkMode ? '#ffffff' : '#0f172a',
+                color: isDarkMode ? '#0f172a' : '#ffffff',
+                fontWeight: 700,
+                fontSize: '0.92rem',
+                cursor: salesmanSubmitting ? 'not-allowed' : 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '8px'
+              }}
+            >
+              {salesmanSubmitting ? (
+                <>
+                  <RefreshCw size={16} className="animate-spin" />
+                  <span>Saving salesman...</span>
+                </>
+              ) : (
+                <span>{editingSalesman ? 'Update Salesman' : 'Save Salesman'}</span>
+              )}
+            </button>
+          </form>
+        </div>
+      </div>,
+      document.body
+    )
+  }
+
   const getActiveDestination = () => {
     if (activeTab === 'ledger' || activeTab === 'home' || activeTab === 'cash_ledger') return 'HOME'
     if (activeTab === 'books' || activeTab === 'book') return 'BOOKS'
     if (activeTab === 'bank_dashboard') return 'OVERVIEW'
-    if (['more', 'customers', 'vendors', 'labour', 'job_orders', 'bank_accounts', 'expenses', 'recycle_bin', 'customer_chart', 'vendor_price_chart', 'vendor_chart', 'labour_chart'].includes(activeTab)) return 'MORE'
+    if (['more', 'customers', 'vendors', 'salesmen', 'labour', 'job_orders', 'bank_accounts', 'expenses', 'recycle_bin', 'customer_chart', 'vendor_price_chart', 'vendor_chart', 'labour_chart'].includes(activeTab)) return 'MORE'
     return 'HOME'
   }
 
@@ -12565,6 +13261,7 @@ const Cashbook = ({ currentUser = null }) => {
           customers: customers.length,
           vendors: vendors.length,
           labour: pendingLabourers.length,
+          salesmen: salesmen.length,
           jobOrders: jobOrdersList.length,
           accounts: banks.length + pettyCashAccounts.length,
           recycleBin: cashbookRecycleCount
@@ -12669,6 +13366,7 @@ const Cashbook = ({ currentUser = null }) => {
             onScopeChange={(id) => setSelectedPettyCashAccountId(id)}
             isLoading={allEntriesLoading}
             isCashStaff={isCashStaff}
+            onPrintVoucher={(entry) => setPreviewVoucherData(buildEntryVoucherPayload(entry))}
           />
         ) : activeTab === 'books' || activeTab === 'book' ? (
           <CredBooksView
@@ -12696,20 +13394,25 @@ const Cashbook = ({ currentUser = null }) => {
               if (b) setSelectedBook(b)
               handleExportCSV()
             }}
-            onNewEntry={(b) => {
+            onNewEntry={(b, type = 'in') => {
               if (b) setSelectedBook(b)
-              handleOpenEntryModal('in')
+              handleOpenBookEntryModal(type)
             }}
             onOpenEntry={(e) => {
-              setEditingEntry(e)
-              handleOpenEntryModal(e.entry_type || 'in', e)
+              handleOpenBookEntryModal(e.entry_type || 'in', e)
             }}
             onViewEntries={(b) => {
               setSelectedBook(b)
               navigateToTab('cash_ledger', { book: b?.id, bookId: null })
             }}
-            onOpenCashIn={() => handleOpenEntryModal('in')}
-            onOpenCashOut={() => handleOpenEntryModal('out')}
+            onOpenCashIn={(b) => {
+              if (b) setSelectedBook(b)
+              handleOpenBookEntryModal('in')
+            }}
+            onOpenCashOut={(b) => {
+              if (b) setSelectedBook(b)
+              handleOpenBookEntryModal('out')
+            }}
             onOpenTransfer={() => handleOpenTransferModal()}
             onRefresh={() => handleUniversalRefresh()}
             isRefreshing={isUniversalRefreshing || bankFlowLoading || customersLoading || statementLoading || expensesLoading || vendorsLoading || allEntriesLoading}
@@ -12741,6 +13444,9 @@ const Cashbook = ({ currentUser = null }) => {
             }}
             latestTransactions={(bankFlowData?.transactions && bankFlowData.transactions.length > 0) ? bankFlowData.transactions : ((allCashEntries || []).filter(e => !isTransferFundEntry(e) && !isBookEntry(e)))}
             customers={customers}
+            vendors={vendors}
+            salesmen={salesmen}
+            labourers={pendingLabourers}
             expensesList={expensesList}
             initialDrawer={searchParams.get('view')}
             onDrawerChange={(v) => {
@@ -12774,6 +13480,7 @@ const Cashbook = ({ currentUser = null }) => {
             pettyCashAccounts={pettyCashAccounts}
             selectedScope={selectedPettyCashAccountId || '__all__'}
             onScopeChange={(id) => setSelectedPettyCashAccountId(id)}
+            onPrintVoucher={(entry) => setPreviewVoucherData(buildEntryVoucherPayload(entry))}
           />
         ) : activeTab === 'more' ? (
           <CredMoreView
@@ -12783,6 +13490,7 @@ const Cashbook = ({ currentUser = null }) => {
               customers: customers.length,
               vendors: vendors.length,
               labour: pendingLabourers.length,
+              salesmen: salesmen.length,
               jobOrders: jobOrdersList.length,
               accounts: banks.length + pettyCashAccounts.length,
               recycleBin: cashbookRecycleCount
@@ -12841,6 +13549,18 @@ const Cashbook = ({ currentUser = null }) => {
             onDeleteVendor={handleDeleteVendor}
             onNavigate={(tab, params) => navigateToTab(tab, params)}
           />
+        ) : activeTab === 'salesmen' ? (
+          <CredSalesmenView
+            isMobile={isMobileScreen}
+            salesmen={salesmen}
+            salesmenSummary={salesmenSummary}
+            isLoading={salesmenLoading}
+            isDarkMode={isDarkMode}
+            onAddSalesman={() => handleOpenSalesmanModal()}
+            onEditSalesman={(s) => handleOpenSalesmanModal(s)}
+            onDeleteSalesman={handleDeleteSalesman}
+            onNavigate={(tab, params) => navigateToTab(tab, params)}
+          />
         ) : activeTab === 'expenses' ? (
           <CredExpensesView
             isMobile={isMobileScreen}
@@ -12855,13 +13575,20 @@ const Cashbook = ({ currentUser = null }) => {
           />
         ) : activeTab === 'bank_accounts' ? (
           <CredAccountsView
+            isCashStaff={isCashStaff}
             isMobile={isMobileScreen}
             isDarkMode={isDarkMode}
             onNavigate={(tab, params) => navigateToTab(tab, params)}
-            banks={banks}
+            banks={isCashStaff ? [] : banks}
             pettyCashAccounts={pettyCashAccounts}
-            accountsFilterTab={accountsFilterTab}
-            onAccountsFilterTabChange={(tab) => setAccountsFilterTab(tab)}
+            salariesList={salariesList}
+            salariesLoading={salariesLoading}
+            fetchSalaries={fetchSalaries}
+            staffUsers={staffUsers}
+            accountsFilterTab={isCashStaff ? 'petty_cash' : accountsFilterTab}
+            onAccountsFilterTabChange={(tab) => {
+              if (!isCashStaff) setAccountsFilterTab(tab)
+            }}
             selectedAccountForStatement={selectedAccountForStatement}
             onSelectAccount={(acc) => {
               setSelectedAccountForStatement(acc)
@@ -12983,6 +13710,7 @@ const Cashbook = ({ currentUser = null }) => {
             onScopeChange={(id) => setSelectedPettyCashAccountId(id)}
             isLoading={allEntriesLoading}
             isCashStaff={isCashStaff}
+            onPrintVoucher={(entry) => setPreviewVoucherData(buildEntryVoucherPayload(entry))}
           />
         )}
       </AppShell>
@@ -12992,6 +13720,8 @@ const Cashbook = ({ currentUser = null }) => {
       {renderCustomerModal()}
       {/* VENDOR MODAL */}
       {renderVendorModal()}
+      {/* SALESMAN MODAL */}
+      {renderSalesmanModal()}
 
       {/* QUICK ACTION SLIDE-UP SHEET (MOBILE & DESKTOP) */}
       {mobileActionMenuOpen && (
@@ -13630,6 +14360,69 @@ const Cashbook = ({ currentUser = null }) => {
                 </div>
               </button>
 
+              {/* Salesmen */}
+              <button
+                type="button"
+                id="sidebar-nav-salesmen"
+                onClick={() => {
+                  setSelectedBook(null)
+                  setActiveTab('salesmen')
+                  setSelectedAccountForStatement(null)
+                  setMobileSidebarOpen(false)
+                  fetchSalesmenList()
+                  fetchSalesmenSummary()
+                  setSearchParams(p => {
+                    const next = new URLSearchParams(p)
+                    next.delete('book')
+                    next.delete('bookId')
+                    next.set('tab', 'salesmen')
+                    return next
+                  })
+                }}
+                className={`sidebar-nav-item ${activeTab !== 'salesmen' ? 'cb-hover-invert' : ''}`}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '0.58rem 0.75rem',
+                  borderRadius: '10px',
+                  border: 'none',
+                  fontWeight: activeTab === 'salesmen' ? '700' : '600',
+                  fontSize: '0.825rem',
+                  cursor: 'pointer',
+                  textAlign: 'left',
+                  background: activeTab === 'salesmen'
+                    ? (isDarkMode ? '#1e2024' : '#0f172a')
+                    : 'transparent',
+                  color: activeTab === 'salesmen'
+                    ? '#ffffff'
+                    : (isDarkMode ? '#8b9096' : '#475569'),
+                  transition: 'all 0.15s ease'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                  <LucideUserCheck size={16} strokeWidth={2.2} />
+                  <span>Salesmen</span>
+                </div>
+                {salesmen.length > 0 && (
+                  <span className="cb-sidebar-badge" style={{
+                    fontSize: '0.68rem',
+                    padding: '2px 7px',
+                    borderRadius: '999px',
+                    background: activeTab === 'salesmen' 
+                      ? (isDarkMode ? '#282a2e' : 'rgba(255, 255, 255, 0.2)')
+                      : (isDarkMode ? '#1a1c20' : '#f1f5f9'),
+                    color: activeTab === 'salesmen' 
+                      ? '#ffffff'
+                      : (isDarkMode ? '#8b9096' : '#64748b'),
+                    fontWeight: '700',
+                    transition: 'all 0.15s ease'
+                  }}>
+                    {salesmen.length}
+                  </span>
+                )}
+              </button>
+
               {/* Job Orders */}
               <button
                 type="button"
@@ -13748,7 +14541,7 @@ const Cashbook = ({ currentUser = null }) => {
                     fontWeight: '700',
                     transition: 'all 0.15s ease'
                   }}>
-                    {banks.length + pettyCashAccounts.length}
+                    {isCashStaff ? pettyCashAccounts.length : (banks.length + pettyCashAccounts.length)}
                   </span>
                 )}
               </button>
@@ -14602,6 +15395,7 @@ const Cashbook = ({ currentUser = null }) => {
               currentUser={currentUser || user}
               pettyCashAccounts={pettyCashAccounts}
               onOpenEntryModal={handleOpenEntryModal}
+              onDeleteEntry={handleDeleteEntry}
               onRefreshAll={handleUniversalRefresh}
             />
           </div>
@@ -14828,18 +15622,19 @@ const Cashbook = ({ currentUser = null }) => {
                   <div style={{ width: '1px', height: '24px', background: isDarkMode ? '#27272a' : '#cbd5e1', margin: '0 2px' }} />
                   <button
                     type="button"
-                    onClick={() => handleOpenEntryModal('in')}
+                    onClick={() => handleOpenBookEntryModal('in')}
                     style={{
                       background: isDarkMode ? '#ffffff' : '#0f172a',
                       color: isDarkMode ? '#0f172a' : '#ffffff',
                       border: 'none',
-                      borderRadius: '8px',
-                      padding: '0.55rem 1.25rem',
+                      borderRadius: '10px',
+                      padding: '0 1.25rem',
+                      height: '38px',
                       fontSize: '0.85rem',
                       fontWeight: '700',
                       display: 'flex',
                       alignItems: 'center',
-                      gap: '0.45rem',
+                      gap: '0.4rem',
                       cursor: 'pointer',
                       boxShadow: isDarkMode ? 'none' : '0 2px 8px rgba(15, 23, 42, 0.15)',
                       transition: 'all 0.15s ease'
@@ -14847,23 +15642,24 @@ const Cashbook = ({ currentUser = null }) => {
                     onMouseEnter={(e) => e.currentTarget.style.opacity = '0.9'}
                     onMouseLeave={(e) => e.currentTarget.style.opacity = '1'}
                   >
-                    <Plus size={16} strokeWidth={2.8} /> Credit (Customer)
+                    <Plus size={15} strokeWidth={2.8} /> + Cash In
                   </button>
 
                   <button
                     type="button"
-                    onClick={() => handleOpenEntryModal('out')}
+                    onClick={() => handleOpenBookEntryModal('out')}
                     style={{
                       background: isDarkMode ? '#1e2024' : '#ffffff',
                       color: isDarkMode ? '#ffffff' : '#0f172a',
                       border: isDarkMode ? '1px solid #33363d' : '1px solid #0f172a',
-                      borderRadius: '8px',
-                      padding: '0.55rem 1.25rem',
+                      borderRadius: '10px',
+                      padding: '0 1.25rem',
+                      height: '38px',
                       fontSize: '0.85rem',
                       fontWeight: '700',
                       display: 'flex',
                       alignItems: 'center',
-                      gap: '0.45rem',
+                      gap: '0.4rem',
                       cursor: 'pointer',
                       boxShadow: isDarkMode ? 'none' : '0 2px 8px rgba(0, 0, 0, 0.05)',
                       transition: 'all 0.15s ease'
@@ -14871,7 +15667,7 @@ const Cashbook = ({ currentUser = null }) => {
                     onMouseEnter={(e) => e.currentTarget.style.opacity = '0.85'}
                     onMouseLeave={(e) => e.currentTarget.style.opacity = '1'}
                   >
-                    <Minus size={16} strokeWidth={2.8} /> {isCashStaff ? 'Add Expense' : 'Debit (Expense)'}
+                    <Minus size={15} strokeWidth={2.8} /> — Cash Out
                   </button>
                 </div>
               )}
@@ -15901,7 +16697,7 @@ const Cashbook = ({ currentUser = null }) => {
                               <div style={{ display: 'flex', gap: '2px' }}>
                                 <button
                                   type="button"
-                                  onClick={() => handleOpenEntryModal(entry.entry_type, entry)}
+                                  onClick={() => handleOpenBookEntryModal(entry.entry_type, entry)}
                                   style={{ background: 'transparent', border: 'none', color: isDarkMode ? '#a1a1aa' : '#64748b', cursor: 'pointer', padding: '3px' }}
                                   title="Edit Entry"
                                 >
@@ -16102,7 +16898,7 @@ const Cashbook = ({ currentUser = null }) => {
                                   <div className="row-hover-actions" style={{ display: 'flex', gap: '0.25rem' }}>
                                     <button
                                       type="button"
-                                      onClick={() => handleOpenEntryModal(entry.entry_type, entry)}
+                                      onClick={() => handleOpenBookEntryModal(entry.entry_type, entry)}
                                       style={{ background: 'transparent', border: 'none', color: isDarkMode ? '#a1a1aa' : '#64748b', cursor: 'pointer', padding: '2px' }}
                                       title="Edit Entry"
                                     >
@@ -16453,7 +17249,7 @@ const Cashbook = ({ currentUser = null }) => {
               type="button"
               onClick={() => {
                 setMobileActionMenuOpen(false)
-                handleOpenEntryModal('in')
+                handleOpenBookEntryModal('in')
               }}
               style={{
                 display: 'flex',
@@ -16473,9 +17269,9 @@ const Cashbook = ({ currentUser = null }) => {
                 width: '36px',
                 height: '36px',
                 borderRadius: '10px',
-                background: isDarkMode ? '#24272d' : '#f1f5f9',
-                border: isDarkMode ? '1px solid #333842' : '1px solid #e2e8f0',
-                color: isDarkMode ? '#ffffff' : '#0f172a',
+                background: isDarkMode ? '#133527' : '#ecfdf5',
+                border: isDarkMode ? '1px solid #059669' : '1px solid #a7f3d0',
+                color: '#10b981',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -16485,10 +17281,10 @@ const Cashbook = ({ currentUser = null }) => {
               </div>
               <div style={{ flex: 1 }}>
                 <div style={{ fontSize: '0.88rem', fontWeight: '700', color: isDarkMode ? '#ffffff' : '#0f172a' }}>
-                  Credit (Customer)
+                  + Cash In
                 </div>
                 <div style={{ fontSize: '0.72rem', color: isDarkMode ? '#8a9099' : '#64748b' }}>
-                  Record money received from customer
+                  Record money received / cash inflow
                 </div>
               </div>
               <LucideChevronRight size={16} color={isDarkMode ? '#60646c' : '#94a3b8'} />
@@ -16499,7 +17295,7 @@ const Cashbook = ({ currentUser = null }) => {
               type="button"
               onClick={() => {
                 setMobileActionMenuOpen(false)
-                handleOpenEntryModal('out')
+                handleOpenBookEntryModal('out')
               }}
               style={{
                 display: 'flex',
@@ -16519,9 +17315,9 @@ const Cashbook = ({ currentUser = null }) => {
                 width: '36px',
                 height: '36px',
                 borderRadius: '10px',
-                background: isDarkMode ? '#24272d' : '#f1f5f9',
-                border: isDarkMode ? '1px solid #333842' : '1px solid #e2e8f0',
-                color: isDarkMode ? '#ffffff' : '#0f172a',
+                background: isDarkMode ? '#3b1c1c' : '#fef2f2',
+                border: isDarkMode ? '1px solid #dc2626' : '1px solid #fecaca',
+                color: '#ef4444',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -16531,10 +17327,10 @@ const Cashbook = ({ currentUser = null }) => {
               </div>
               <div style={{ flex: 1 }}>
                 <div style={{ fontSize: '0.88rem', fontWeight: '700', color: isDarkMode ? '#ffffff' : '#0f172a' }}>
-                  Debit (Expense)
+                  — Cash Out
                 </div>
                 <div style={{ fontSize: '0.72rem', color: isDarkMode ? '#8a9099' : '#64748b' }}>
-                  Record money paid out for expense
+                  Record money paid out / expense
                 </div>
               </div>
               <LucideChevronRight size={16} color={isDarkMode ? '#60646c' : '#94a3b8'} />
@@ -17556,7 +18352,7 @@ const Cashbook = ({ currentUser = null }) => {
                               <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
                                 <button
                                   type="button"
-                                  onClick={() => handleOpenEntryModal(entry.entry_type, entry)}
+                                  onClick={() => handleOpenBookEntryModal(entry.entry_type, entry)}
                                   style={{
                                     background: '#f8fafc',
                                     border: '1px solid #e2e8f0',
@@ -17619,49 +18415,51 @@ const Cashbook = ({ currentUser = null }) => {
             }}>
               <button
                 type="button"
-                onClick={() => handleOpenEntryModal('in')}
+                onClick={() => handleOpenBookEntryModal('in')}
                 style={{
                   flex: 1,
                   background: isDarkMode ? '#ffffff' : '#0f172a',
                   color: isDarkMode ? '#0f172a' : '#ffffff',
                   border: 'none',
-                  borderRadius: '999px',
-                  padding: '0.8rem 1rem',
+                  borderRadius: '10px',
+                  padding: '0.75rem 1rem',
                   fontWeight: '700',
-                  fontSize: '0.95rem',
+                  fontSize: '0.9rem',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  gap: '0.45rem',
+                  gap: '0.4rem',
                   cursor: 'pointer',
-                  boxShadow: isDarkMode ? 'none' : '0 4px 14px rgba(15, 23, 42, 0.25)'
+                  boxShadow: isDarkMode ? 'none' : '0 2px 8px rgba(15, 23, 42, 0.15)',
+                  transition: 'all 0.15s ease'
                 }}
               >
-                <Plus size={18} strokeWidth={2.5} />
-                <span>Credit (Customer)</span>
+                <Plus size={16} strokeWidth={2.8} />
+                <span>+ Cash In</span>
               </button>
               <button
                 type="button"
-                onClick={() => handleOpenEntryModal('out')}
+                onClick={() => handleOpenBookEntryModal('out')}
                 style={{
                   flex: 1,
                   background: isDarkMode ? '#1e2024' : '#ffffff',
                   color: isDarkMode ? '#ffffff' : '#0f172a',
-                  border: isDarkMode ? '1.5px solid #333740' : '1.5px solid #0f172a',
-                  borderRadius: '999px',
-                  padding: '0.8rem 1rem',
+                  border: isDarkMode ? '1px solid #33363d' : '1px solid #0f172a',
+                  borderRadius: '10px',
+                  padding: '0.75rem 1rem',
                   fontWeight: '700',
-                  fontSize: '0.95rem',
+                  fontSize: '0.9rem',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  gap: '0.45rem',
+                  gap: '0.4rem',
                   cursor: 'pointer',
-                  boxShadow: '0 2px 8px rgba(0,0,0,0.06)'
+                  boxShadow: isDarkMode ? 'none' : '0 2px 8px rgba(0, 0, 0, 0.05)',
+                  transition: 'all 0.15s ease'
                 }}
               >
-                <Minus size={18} strokeWidth={2.5} />
-                <span>Debit (Expense)</span>
+                <Minus size={16} strokeWidth={2.8} />
+                <span>— Cash Out</span>
               </button>
             </div>
           </div>
@@ -17759,6 +18557,48 @@ const Cashbook = ({ currentUser = null }) => {
       </Modal>
 
       {/* ========================================================= */}
+      {/* MODAL: PERSONAL BOOK ENTRY (CASH IN / CASH OUT)          */}
+      {/* ========================================================= */}
+      <BookEntryModal
+        isOpen={isBookEntryModalOpen}
+        onClose={() => {
+          setIsBookEntryModalOpen(false)
+          setEditingBookEntry(null)
+        }}
+        onSuccess={() => {
+          setIsBookEntryModalOpen(false)
+          setEditingBookEntry(null)
+          const targetId = curBook?.id || selectedBook?.id
+          if (targetId) {
+            fetchLedger(targetId)
+            fetchBooks(targetId)
+          }
+          fetchPettyCashAccounts()
+          fetchBanks()
+        }}
+        onDelete={async (id) => {
+          setIsBookEntryModalOpen(false)
+          setEditingBookEntry(null)
+          await handleDeleteEntry(id)
+        }}
+        book={curBook || selectedBook}
+        initialType={bookEntryType}
+        editingEntry={editingBookEntry}
+        pettyCashAccounts={pettyCashAccounts}
+        banks={banks}
+        isDarkMode={isDarkMode}
+        isMobileScreen={isMobileScreen}
+      />
+
+      {/* VOUCHER / INDIVIDUAL STATEMENT PDF PREVIEW MODAL */}
+      <VoucherPreviewModal
+        isOpen={Boolean(previewVoucherData)}
+        onClose={() => setPreviewVoucherData(null)}
+        voucherData={previewVoucherData}
+        isDarkMode={isDarkMode}
+      />
+
+      {/* ========================================================= */}
       {/* MODAL 1: RECORD CASH IN / CASH OUT                         */}
       {/* ========================================================= */}
       <Modal 
@@ -17775,37 +18615,73 @@ const Cashbook = ({ currentUser = null }) => {
           boxShadow: isDarkMode ? '0 24px 64px rgba(0, 0, 0, 0.8)' : '0 20px 48px rgba(0, 0, 0, 0.16)'
         }}
         footer={(
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', width: '100%' }}>
-            <button
-              type="button"
-              className="cred-modal-cancel-btn"
-              onClick={() => {
-                setIsEntryModalOpen(false)
-                setIsAddingLabourer(false)
-              }}
-              disabled={submittingEntry}
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              form="cashbook-entry-form"
-              className="cred-modal-submit-btn"
-              disabled={submittingEntry || isInsufficientCashoutBalance}
-              title={isInsufficientCashoutBalance ? `Cannot cash out: Insufficient balance in ${selectedCashoutAccount?.name || 'account'}` : ''}
-              style={{
-                opacity: isInsufficientCashoutBalance ? 0.5 : 1,
-                cursor: isInsufficientCashoutBalance ? 'not-allowed' : 'pointer',
-                ...(isCashStaff || entryType === 'out' ? {
-                  background: '#dc2626',
-                  color: '#ffffff',
-                  border: 'none',
-                  boxShadow: '0 2px 8px rgba(220, 38, 38, 0.25)'
-                } : {})
-              }}
-            >
-              {submittingEntry ? 'Saving...' : (editingEntry ? (isCashStaff ? 'Update Expense' : 'Update Entry') : (entryType === 'in' ? '+ Save Credit (Customer)' : (isCashStaff ? '— Save Debit (Expenses)' : '— Save Debit (Expense)')))}
-            </button>
+          <div style={{ display: 'flex', justifyContent: editingEntry ? 'space-between' : 'flex-end', alignItems: 'center', gap: '10px', width: '100%' }}>
+            {editingEntry && (
+              <button
+                type="button"
+                className="cred-modal-delete-btn"
+                onClick={async () => {
+                  const toDeleteId = editingEntry.id
+                  setIsEntryModalOpen(false)
+                  await handleDeleteEntry(toDeleteId)
+                }}
+                disabled={submittingEntry}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  background: isDarkMode ? 'rgba(239, 68, 68, 0.15)' : '#fef2f2',
+                  border: isDarkMode ? '1px solid rgba(239, 68, 68, 0.35)' : '1px solid #fecaca',
+                  color: isDarkMode ? '#f87171' : '#dc2626',
+                  padding: '8px 16px',
+                  borderRadius: '999px',
+                  fontSize: '12.5px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  transition: 'all 0.15s ease'
+                }}
+                title="Move transaction to Recycle Bin"
+              >
+                <Trash2 size={14} />
+                <span>Delete Entry</span>
+              </button>
+            )}
+            <div style={{ display: 'flex', gap: '10px' }}>
+              <button
+                type="button"
+                className="cred-modal-cancel-btn"
+                onClick={() => {
+                  setIsEntryModalOpen(false)
+                  setIsAddingLabourer(false)
+                }}
+                disabled={submittingEntry}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                form="cashbook-entry-form"
+                className="cred-modal-submit-btn"
+                disabled={submittingEntry || isInsufficientCashoutBalance || isOverDueAmount}
+                title={isInsufficientCashoutBalance ? `Cannot cash out: Insufficient balance in ${selectedCashoutAccount?.name || 'account'}` : (isOverDueAmount && activeDueLimit ? `Amount cannot exceed ${activeDueLimit.label} (SAR ${safeFormatAmount(activeDueLimit.max)})` : '')}
+                style={{
+                  opacity: (isInsufficientCashoutBalance || isOverDueAmount) ? 0.5 : 1,
+                  cursor: (isInsufficientCashoutBalance || isOverDueAmount) ? 'not-allowed' : 'pointer',
+                  width: 'auto',
+                  flex: '0 0 auto',
+                  whiteSpace: 'nowrap',
+                  ...(isMobileScreen ? { padding: '8px 16px', fontSize: '12.5px' } : {}),
+                  ...(isCashStaff || entryType === 'out' ? {
+                    background: '#dc2626',
+                    color: '#ffffff',
+                    border: 'none',
+                    boxShadow: '0 2px 8px rgba(220, 38, 38, 0.25)'
+                  } : {})
+                }}
+              >
+                {submittingEntry ? 'Saving...' : (editingEntry ? (isCashStaff ? 'Update Expense' : ((entryType === 'out' && entryFormData.debit_type === 'VENDOR') ? 'Update Vendor Transaction' : 'Update Entry')) : (entryType === 'in' ? (isMobileScreen ? '+ Save Credit' : '+ Save Credit (Customer)') : (isCashStaff ? (isMobileScreen ? '— Save Expense' : '— Save Debit (Expenses)') : ((entryType === 'out' && entryFormData.debit_type === 'VENDOR') ? (parseFloat(entryFormData.amount || 0) > 0 ? (isMobileScreen ? `— Pay SAR ${safeFormatAmount(parseFloat(entryFormData.amount || 0))}` : `— Save Debit & Disburse SAR ${safeFormatAmount(parseFloat(entryFormData.amount || 0))}`) : (parseFloat(entryFormData.billed_amount || 0) > 0 ? (isMobileScreen ? `+ Bill SAR ${safeFormatAmount(parseFloat(entryFormData.billed_amount || 0))}` : `+ Record Vendor Bill (SAR ${safeFormatAmount(parseFloat(entryFormData.billed_amount || 0))} Due)`) : (isMobileScreen ? '— Save Debit' : '— Save Debit (Expense)'))) : (isMobileScreen ? '— Save Debit' : '— Save Debit (Expense)')))))}
+              </button>
+            </div>
           </div>
         )}
       >
@@ -17839,7 +18715,12 @@ const Cashbook = ({ currentUser = null }) => {
                 <button
                   type="button"
                   className={`cb-designation-btn ${entryType === 'in' ? 'active-credit' : ''}`}
-                  onClick={() => setEntryType('in')}
+                  onClick={() => {
+                    setEntryType('in')
+                    if (entryFormData.vendor) {
+                      setEntryFormData(prev => ({ ...prev, party_name: '', vendor: '', job_order: '', job_order_title: '', billed_amount: '' }))
+                    }
+                  }}
                   style={{
                     padding: '0 1rem',
                     height: '42px',
@@ -17869,7 +18750,12 @@ const Cashbook = ({ currentUser = null }) => {
                 <button
                   type="button"
                   className={`cb-designation-btn ${entryType === 'out' ? 'active-debit' : ''}`}
-                  onClick={() => setEntryType('out')}
+                  onClick={() => {
+                    setEntryType('out')
+                    if (entryFormData.customer) {
+                      setEntryFormData(prev => ({ ...prev, party_name: '', customer: '', job_order: '', job_order_title: '' }))
+                    }
+                  }}
                   style={{
                     padding: '0 1rem',
                     height: '42px',
@@ -17987,7 +18873,7 @@ const Cashbook = ({ currentUser = null }) => {
                   { id: 'Company Expense', label: 'Company Expense' },
                   { id: 'VENDOR', label: 'VENDOR' },
                   { id: 'LABOUR', label: 'Labourers' },
-                  { id: 'SALARY', label: 'SALARY' },
+                  ...(isAdmin ? [{ id: 'SALARY', label: 'SALARY' }] : []),
                   { id: 'CUSTOMER', label: 'CUSTOMER' }
                 ]}
                 variant="modal-field"
@@ -18027,7 +18913,7 @@ const Cashbook = ({ currentUser = null }) => {
             <div className="form-grid" style={{ width: '100%', maxWidth: '100%', minWidth: 0, boxSizing: 'border-box' }}>
               {/* Row 1: Payee / Recipient Name (Optional) (Full width) */}
               <div className="form-group col-span-2">
-                <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontWeight: '700', minHeight: '20px', marginBottom: '4px', fontSize: '0.74rem', color: isDarkMode ? '#cbd5e1' : '#475569' }}>
+                <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '4px 8px', fontWeight: '700', minHeight: '20px', marginBottom: '4px', fontSize: '0.74rem', color: isDarkMode ? '#cbd5e1' : '#475569' }}>
                   <span>Payee / Recipient Name (Optional)</span>
                   <span style={{ fontSize: '0.7rem', color: isDarkMode ? '#71767b' : '#64748b', fontWeight: '500' }}>Vendor or entity paid</span>
                 </label>
@@ -18260,7 +19146,7 @@ const Cashbook = ({ currentUser = null }) => {
                     <div className="form-group">
                       <div style={{ height: '20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
                         <label className="cred-form-label" style={{ margin: 0 }}>
-                          Job Order
+                          Job Order *
                         </label>
                         <button
                           type="button"
@@ -18311,7 +19197,7 @@ const Cashbook = ({ currentUser = null }) => {
                         }}
                         options={[
                           { id: '__rough__', label: '+ Create Job order' },
-                          { id: '', label: '-- General Customer Credit (No Job Order) --' },
+                          { id: '', label: customerJobOrders.length === 0 ? '-- No Existing Job Orders --' : '-- Select Existing Job Order * --' },
                           ...customerJobOrders.map(j => {
                             const orderIdStr = String(j.order_id || j.id || '').trim().replace(/^#+/, '')
                             const displayId = /^JOB/i.test(orderIdStr) ? orderIdStr.toUpperCase() : `#${orderIdStr}`
@@ -18709,17 +19595,19 @@ const Cashbook = ({ currentUser = null }) => {
                       <input 
                         type="number" 
                         step="0.01" 
+                        min="0"
+                        max={activeDueLimit !== null ? activeDueLimit.max.toFixed(2) : undefined}
                         className="cred-input" 
                         placeholder="e.g. 5000"
                         value={entryFormData.amount} 
-                        onChange={(e) => setEntryFormData({...entryFormData, amount: e.target.value})}
+                        onChange={(e) => handlePaidAmountChange(e.target.value)}
                         required
                         style={{ 
                           fontSize: '1rem', 
                           fontWeight: '800', 
                           color: isDarkMode ? '#ffffff' : '#0f172a',
                           background: isDarkMode ? '#1a1c20' : '#ffffff',
-                          border: isDarkMode ? '1px solid #2e323a' : '1px solid #cbd5e1',
+                          border: (isOverDueAmount || dueLimitNotice) ? '1.5px solid #ef4444' : (isDarkMode ? '1px solid #2e323a' : '1px solid #cbd5e1'),
                           borderRadius: '10px',
                           padding: '0 0.85rem',
                           height: '38px',
@@ -18728,6 +19616,11 @@ const Cashbook = ({ currentUser = null }) => {
                           width: '100%'
                         }}
                       />
+                      {(isOverDueAmount || dueLimitNotice) && activeDueLimit && (
+                        <div style={{ fontSize: '0.72rem', fontWeight: 600, color: isDarkMode ? '#f87171' : '#dc2626', marginTop: '4px' }}>
+                          {dueLimitNotice || `Amount cannot exceed ${activeDueLimit.label} (SAR ${safeFormatAmount(activeDueLimit.max)}).`}
+                        </div>
+                      )}
                     </div>
 
                     {/* Petty Cash Account Dropdown if Petty Cash is selected */}
@@ -18928,12 +19821,12 @@ const Cashbook = ({ currentUser = null }) => {
                     <div className="form-group">
                       <div style={{ height: '20px', display: 'flex', alignItems: 'center', marginBottom: '4px' }}>
                         <label className="cred-form-label" style={{ margin: 0 }}>
-                          Job Order
+                          Job Order *
                         </label>
                       </div>
                       <CashbookSelect
                         value={entryFormData.job_order ? String(entryFormData.job_order) : ''}
-                        disabled={!Boolean(entryFormData.customer)}
+                        disabled={!Boolean(entryFormData.customer || entryFormData.party_name?.trim())}
                         onChange={(val) => {
                           if (val === '__rough__') {
                             setEntryFormData(prev => ({
@@ -18960,10 +19853,10 @@ const Cashbook = ({ currentUser = null }) => {
                             }))
                           }
                         }}
-                        options={!Boolean(entryFormData.customer) ? [
+                        options={!Boolean(entryFormData.customer || entryFormData.party_name?.trim()) ? [
                           { id: '', label: '-- Select Customer First --' }
                         ] : [
-                          { id: '', label: '-- General Customer Credit (No Job Order) --' },
+                          { id: '', label: customerJobOrders.length === 0 ? '-- No Job Orders (Create New) * --' : '-- Select Job Order * --' },
                           ...customerJobOrders.map(j => {
                             const orderIdStr = String(j.order_id || j.id || '').trim().replace(/^#+/, '')
                             const displayId = /^JOB/i.test(orderIdStr) ? orderIdStr.toUpperCase() : `#${orderIdStr}`
@@ -19115,17 +20008,19 @@ const Cashbook = ({ currentUser = null }) => {
                       <input 
                         type="number" 
                         step="0.01" 
+                        min="0"
+                        max={activeDueLimit !== null ? activeDueLimit.max.toFixed(2) : undefined}
                         className="cred-input" 
                         placeholder="e.g. 5000"
                         value={entryFormData.amount} 
-                        onChange={(e) => setEntryFormData({...entryFormData, amount: e.target.value})}
+                        onChange={(e) => handlePaidAmountChange(e.target.value)}
                         required
                         style={{ 
                           fontSize: '1rem', 
                           fontWeight: '800', 
                           color: isDarkMode ? '#ffffff' : '#0f172a',
                           background: isDarkMode ? '#1a1c20' : '#ffffff',
-                          border: isDarkMode ? '1px solid #2e323a' : '1px solid #cbd5e1',
+                          border: (isOverDueAmount || dueLimitNotice) ? '1.5px solid #ef4444' : (isDarkMode ? '1px solid #2e323a' : '1px solid #cbd5e1'),
                           borderRadius: '10px',
                           padding: '0 0.85rem',
                           height: '38px',
@@ -19134,6 +20029,11 @@ const Cashbook = ({ currentUser = null }) => {
                           width: '100%'
                         }}
                       />
+                      {(isOverDueAmount || dueLimitNotice) && activeDueLimit && (
+                        <div style={{ fontSize: '0.72rem', fontWeight: 600, color: isDarkMode ? '#f87171' : '#dc2626', marginTop: '4px' }}>
+                          {dueLimitNotice || `Amount cannot exceed ${activeDueLimit.label} (SAR ${safeFormatAmount(activeDueLimit.max)}).`}
+                        </div>
+                      )}
                     </div>
 
                     <div className="form-group">
@@ -19431,7 +20331,7 @@ const Cashbook = ({ currentUser = null }) => {
               </>
             ) : entryFormData.debit_type === 'VENDOR' ? (
               <div className="form-group col-span-2">
-                <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontWeight: '700' }}>
+                <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '4px 8px', fontWeight: '700' }}>
                   <span>Vendor / Payee Name *</span>
                   <span style={{ fontSize: '0.72rem', color: isDarkMode ? '#71767b' : '#64748b', fontWeight: '500' }}>Select vendor to pay</span>
                 </label>
@@ -19554,7 +20454,7 @@ const Cashbook = ({ currentUser = null }) => {
                           )}
                         </div>
 
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '0.5rem' }}>
+                        <div style={{ display: 'grid', gridTemplateColumns: isMobileScreen ? 'repeat(2, minmax(0, 1fr))' : 'repeat(3, minmax(0, 1fr))', gap: '0.5rem' }}>
                           {/* 1. Total Billed */}
                           <div style={{ display: 'flex', flexDirection: 'column' }}>
                             <span style={{ fontSize: '0.67rem', fontWeight: '700', color: isDarkMode ? '#94a3b8' : '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
@@ -19580,8 +20480,11 @@ const Cashbook = ({ currentUser = null }) => {
                             style={{
                               display: 'flex',
                               flexDirection: 'column',
-                              borderLeft: isDarkMode ? '1px solid #282a2e' : '1px solid #e2e8f0',
-                              paddingLeft: '0.65rem'
+                              gridColumn: isMobileScreen ? '1 / -1' : 'auto',
+                              borderLeft: isMobileScreen ? 'none' : (isDarkMode ? '1px solid #282a2e' : '1px solid #e2e8f0'),
+                              borderTop: isMobileScreen ? (isDarkMode ? '1px solid #282a2e' : '1px solid #e2e8f0') : 'none',
+                              paddingLeft: isMobileScreen ? 0 : '0.65rem',
+                              paddingTop: isMobileScreen ? '0.45rem' : 0
                             }}
                           >
                             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -19594,6 +20497,11 @@ const Cashbook = ({ currentUser = null }) => {
                             </span>
                           </div>
                         </div>
+                        {selectedVendorJobFinances.unallocatedPaid > 0 && (
+                          <div style={{ marginTop: '0.5rem', paddingTop: '0.4rem', borderTop: isDarkMode ? '1px dashed #282a2e' : '1px dashed #e2e8f0', fontSize: '0.7rem', color: isDarkMode ? '#94a3b8' : '#64748b' }}>
+                            Vendor also has <strong style={{ color: isDarkMode ? '#4ade80' : '#16a34a' }}>SAR {selectedVendorJobFinances.unallocatedPaid.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong> in general payments not linked to any job order.
+                          </div>
+                        )}
                       </div>
                     ) : selectedVendor ? (
                       <div
@@ -19606,7 +20514,7 @@ const Cashbook = ({ currentUser = null }) => {
                           boxShadow: isDarkMode ? 'none' : '0 1px 3px rgba(0,0,0,0.03)'
                         }}
                       >
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.5rem', borderBottom: isDarkMode ? '1px solid #23262b' : '1px solid #edf2f7', paddingBottom: '0.4rem' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '4px 8px', marginBottom: '0.5rem', borderBottom: isDarkMode ? '1px solid #23262b' : '1px solid #edf2f7', paddingBottom: '0.4rem' }}>
                           <span style={{ fontSize: '0.72rem', fontWeight: '700', color: isDarkMode ? '#cbd5e1' : '#334155', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
                             <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: (Math.max(0, (parseFloat(selectedVendor.total_billed || 0)) - (parseFloat(selectedVendor.paid_amount || 0))) > 0) ? '#ef4444' : '#10b981' }} />
                             Overall Vendor Account Summary
@@ -19616,7 +20524,7 @@ const Cashbook = ({ currentUser = null }) => {
                           </span>
                         </div>
 
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '0.5rem' }}>
+                        <div style={{ display: 'grid', gridTemplateColumns: isMobileScreen ? 'repeat(2, minmax(0, 1fr))' : 'repeat(3, minmax(0, 1fr))', gap: '0.5rem' }}>
                           {/* 1. Total Billed */}
                           <div style={{ display: 'flex', flexDirection: 'column' }}>
                             <span style={{ fontSize: '0.67rem', fontWeight: '700', color: isDarkMode ? '#94a3b8' : '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
@@ -19645,8 +20553,11 @@ const Cashbook = ({ currentUser = null }) => {
                                 style={{
                                   display: 'flex',
                                   flexDirection: 'column',
-                                  borderLeft: isDarkMode ? '1px solid #282a2e' : '1px solid #e2e8f0',
-                                  paddingLeft: '0.65rem'
+                                  gridColumn: isMobileScreen ? '1 / -1' : 'auto',
+                                  borderLeft: isMobileScreen ? 'none' : (isDarkMode ? '1px solid #282a2e' : '1px solid #e2e8f0'),
+                                  borderTop: isMobileScreen ? (isDarkMode ? '1px solid #282a2e' : '1px solid #e2e8f0') : 'none',
+                                  paddingLeft: isMobileScreen ? 0 : '0.65rem',
+                                  paddingTop: isMobileScreen ? '0.45rem' : 0
                                 }}
                               >
                                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -20084,11 +20995,98 @@ const Cashbook = ({ currentUser = null }) => {
                     />
                   </div>
                 </div>
+
+                {/* Salary Voucher Lookup Status & Total Salary */}
+                {salaryLookupLoading && (
+                  <div style={{ marginTop: '10px', fontSize: '0.74rem', color: isDarkMode ? '#94a3b8' : '#64748b' }}>
+                    Checking salary voucher records...
+                  </div>
+                )}
+
+                {salaryVoucherLookup?.error && (
+                  <div style={{
+                    marginTop: '10px',
+                    padding: '8px 12px',
+                    borderRadius: '8px',
+                    background: 'rgba(239, 68, 68, 0.1)',
+                    border: '1px solid rgba(239, 68, 68, 0.25)',
+                    color: '#ef4444',
+                    fontSize: '0.75rem',
+                    fontWeight: 500
+                  }}>
+                    ⚠️ {salaryVoucherLookup.error}
+                  </div>
+                )}
+
+                {salaryVoucherLookup?.exists && (
+                  <div style={{
+                    marginTop: '12px',
+                    padding: '10px 14px',
+                    borderRadius: '10px',
+                    background: isDarkMode ? 'rgba(30, 41, 59, 0.6)' : 'rgba(241, 245, 249, 0.8)',
+                    border: `1px solid ${isDarkMode ? 'rgba(51, 65, 85, 0.7)' : '#e2e8f0'}`,
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(3, 1fr)',
+                    gap: '8px',
+                    textAlign: 'center'
+                  }}>
+                    <div>
+                      <div style={{ fontSize: '0.7rem', color: isDarkMode ? '#94a3b8' : '#64748b' }}>Voucher Total</div>
+                      <div style={{ fontSize: '0.9rem', fontWeight: 700, color: isDarkMode ? '#f8fafc' : '#0f172a' }}>
+                        {safeFormatAmount(salaryVoucherLookup.total_salary)} SAR
+                      </div>
+                    </div>
+                    <div>
+                      <div style={{ fontSize: '0.7rem', color: isDarkMode ? '#94a3b8' : '#64748b' }}>Already Paid</div>
+                      <div style={{ fontSize: '0.9rem', fontWeight: 700, color: '#10b981' }}>
+                        {safeFormatAmount(salaryVoucherLookup.amount)} SAR
+                      </div>
+                    </div>
+                    <div>
+                      <div style={{ fontSize: '0.7rem', color: isDarkMode ? '#94a3b8' : '#64748b' }}>Remaining</div>
+                      <div style={{ fontSize: '0.9rem', fontWeight: 700, color: salaryVoucherLookup.remaining_amount > 0 ? '#3b82f6' : '#64748b' }}>
+                        {safeFormatAmount(salaryVoucherLookup.remaining_amount)} SAR
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {!salaryLookupLoading && salaryVoucherLookup && !salaryVoucherLookup.exists && !salaryVoucherLookup.error && (
+                  <div style={{ marginTop: '12px' }}>
+                    <label style={{ display: 'block', fontWeight: '700', marginBottom: '4px', fontSize: '0.74rem', minHeight: '20px', lineHeight: '20px', color: isDarkMode ? '#cbd5e1' : '#475569' }}>
+                      Employee Total Salary Entitlement *
+                    </label>
+                    <input
+                      type="number"
+                      className="cred-input"
+                      placeholder="e.g. 5000"
+                      value={entryFormData.total_salary || ''}
+                      onChange={(e) => setEntryFormData(prev => ({ ...prev, total_salary: e.target.value, totalSalaryConfirmed: true }))}
+                    />
+                    {salaryVoucherLookup.suggested_total_salary > 0 && (
+                      <div style={{ fontSize: '0.72rem', color: isDarkMode ? '#94a3b8' : '#64748b', marginTop: '4px' }}>
+                        💡 Suggested: {salaryVoucherLookup.suggested_total_salary} SAR (from prior records).
+                        {!salaryTotalConfirmed && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEntryFormData(prev => ({ ...prev, total_salary: String(salaryVoucherLookup.suggested_total_salary) }))
+                              setSalaryTotalConfirmed(true)
+                            }}
+                            style={{ marginLeft: '6px', color: '#2563eb', textDecoration: 'underline', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
+                          >
+                            Confirm & Use Suggested
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             ) : (
               /* Company Expense */
               <div className="form-group col-span-2">
-                <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontWeight: '700', minHeight: '20px', marginBottom: '4px', fontSize: '0.74rem' }}>
+                <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '4px 8px', fontWeight: '700', minHeight: '20px', marginBottom: '4px', fontSize: '0.74rem' }}>
                   <span>Payee / Recipient Name (Optional)</span>
                   <span style={{ fontSize: '0.7rem', color: isDarkMode ? '#71767b' : '#64748b', fontWeight: '500' }}>Vendor or entity paid</span>
                 </label>
@@ -20253,216 +21251,633 @@ const Cashbook = ({ currentUser = null }) => {
                   </div>
                 )}
 
-                {/* Payment Section (Below Remark / Description): Paid Amount (Col 1) | Payment Mode (Col 2) */}
-                <div className="form-group">
-                  <div style={{ display: 'flex', alignItems: 'center', minHeight: '20px', marginBottom: '4px' }}>
-                    <label style={{ margin: 0, fontSize: '0.74rem', fontWeight: '700', color: isDarkMode ? '#cbd5e1' : '#475569' }}>
-                      Paid Amount *
-                    </label>
-                  </div>
-                  <input 
-                    type="number" 
-                    step="0.01" 
-                    className="cred-input" 
-                    placeholder="e.g. 500"
-                    value={entryFormData.amount} 
-                    onChange={(e) => setEntryFormData({...entryFormData, amount: e.target.value})}
-                    required
-                    style={{ 
-                      fontSize: '1.05rem', 
-                      fontWeight: '800', 
-                      color: isDarkMode ? '#ffffff' : '#0f172a',
-                      background: isDarkMode ? '#1a1c20' : '#ffffff',
-                      border: isInsufficientCashoutBalance ? '1.5px solid #ef4444' : (isDarkMode ? '1px solid #2e323a' : '1px solid #cbd5e1'),
-                      boxShadow: isInsufficientCashoutBalance ? '0 0 0 3px rgba(239, 68, 68, 0.2)' : 'none',
-                      borderRadius: '10px',
-                      padding: '0 0.85rem',
-                      height: '42px',
-                      minHeight: '42px',
-                      boxSizing: 'border-box',
-                      width: '100%',
-                      outline: 'none'
-                    }}
-                  />
-                  {isInsufficientCashoutBalance && (
-                    <div style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '5px',
-                      marginTop: '6px',
-                      padding: '6px 10px',
-                      borderRadius: '8px',
-                      background: isDarkMode ? 'rgba(239, 68, 68, 0.15)' : '#fef2f2',
-                      border: isDarkMode ? '1px solid rgba(239, 68, 68, 0.35)' : '1px solid #fecaca',
-                      color: isDarkMode ? '#f87171' : '#dc2626',
-                      fontSize: '0.74rem',
-                      fontWeight: '600'
-                    }}>
-                      <AlertTriangle size={14} strokeWidth={2.5} style={{ flexShrink: 0 }} />
-                      <span>
-                        Insufficient balance in {selectedCashoutAccount?.name || 'account'}! Available: {safeFormatAmount(currentCashoutAvailableBalance)} {selectedCashoutAccount?.currency || 'SAR'}
-                      </span>
-                    </div>
-                  )}
-                </div>
-
-                <div className="form-group">
-                  <div style={{ display: 'flex', alignItems: 'center', minHeight: '20px', marginBottom: '4px' }}>
-                    <label style={{ margin: 0, fontWeight: '700', fontSize: '0.74rem', color: isDarkMode ? '#cbd5e1' : '#475569' }}>
-                      Payment Mode *
-                    </label>
-                  </div>
-                  <CashbookSelect 
-                    value={(entryFormData.payment_mode && entryFormData.payment_mode !== 'Cash') ? entryFormData.payment_mode : 'Petty Cash'}
-                    onChange={(mode) => {
-                      setEntryFormData({
-                        ...entryFormData,
-                        payment_mode: mode,
-                        ...(mode === 'Bank Transfer' ? {
-                          bank_account: entryFormData.bank_account || (banks.length > 0 ? banks[0].id : ''),
-                          bank_account_name: entryFormData.bank_account_name || (banks.length > 0 ? banks[0].bank_name : '')
-                        } : {
-                          bank_account: '',
-                          bank_account_name: ''
-                        })
-                      })
-                      if (mode === 'Petty Cash' && !selectedPettyCashAccountId && pettyCashAccounts.length > 0) {
-                        const matched = findUserPettyCashAccount(pettyCashAccounts, user)
-                        setSelectedPettyCashAccountId(matched ? String(matched.id) : '')
-                      }
-                    }}
-                    options={PAYMENT_MODES.filter(m => m !== 'All').map(m => ({ id: m, label: m }))}
-                    variant="modal-field"
-                    ariaLabel="Payment Mode"
-                    isDark={isDarkMode}
-                  />
-                </div>
-
-                {/* Petty Cash Account Dropdown if Petty Cash is selected */}
-                {entryFormData.payment_mode === 'Petty Cash' && (
-                  <div className="form-group col-span-2">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', minHeight: '20px', marginBottom: '4px', flexWrap: 'wrap', gap: '6px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <label style={{ margin: 0, fontWeight: '700', fontSize: '0.74rem', color: isDarkMode ? '#cbd5e1' : '#475569' }}>
-                          Petty Cash *
+                {/* Payment Section (Below Remark / Description): Paid Amount & Modes */}
+                {entryFormData.debit_type === 'VENDOR' ? (
+                  <>
+                    {/* VENDOR DUAL INPUT ROW: Total Billed Amount (Col 1) | Paid Amount (Col 2) */}
+                    <div className={isMobileScreen ? 'form-group col-span-2' : 'form-group'}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '2px 6px', minHeight: '20px', marginBottom: '4px' }}>
+                        <label style={{ margin: 0, fontSize: '0.74rem', fontWeight: '700', color: isDarkMode ? '#cbd5e1' : '#475569' }}>
+                          Total Billed Amount (SAR)
                         </label>
-                        {(() => {
-                          const activePca = userPettyCashAccounts.find(a => String(a.id) === String(selectedPettyCashAccountId)) ||
-                            pettyCashAccounts.find(a => String(a.id) === String(selectedPettyCashAccountId))
-                          if (activePca) {
-                            const isPcaInsufficient = isInsufficientCashoutBalance && (entryFormData.payment_mode === 'Petty Cash' || !entryFormData.payment_mode)
-                            return (
-                              <span style={{
-                                fontSize: '0.72rem',
-                                fontWeight: '700',
-                                padding: '1px 7px',
-                                borderRadius: '999px',
-                                background: isPcaInsufficient
-                                  ? (isDarkMode ? 'rgba(239, 68, 68, 0.2)' : '#fef2f2')
-                                  : (isDarkMode ? 'rgba(59, 130, 246, 0.15)' : '#eff6ff'),
-                                color: isPcaInsufficient
-                                  ? (isDarkMode ? '#f87171' : '#dc2626')
-                                  : (isDarkMode ? '#93c5fd' : '#1d4ed8'),
-                                border: isPcaInsufficient
-                                  ? (isDarkMode ? '1px solid rgba(239, 68, 68, 0.4)' : '1px solid #fca5a5')
-                                  : (isDarkMode ? '1px solid rgba(59, 130, 246, 0.3)' : '1px solid #bfdbfe')
-                              }}>
-                                Bal: {safeFormatAmount(activePca.balance || 0)} SAR{isPcaInsufficient ? ' (Insufficient)' : ''}
-                              </span>
-                            )
-                          }
-                          return null
-                        })()}
-                      </div>
-                    </div>
-
-                    <CashbookSelect
-                      value={selectedPettyCashAccountId || ''}
-                      onChange={(val) => {
-                        setSelectedPettyCashAccountId(val)
-                      }}
-                      options={[
-                        { id: '', label: '-- Select Petty Cash Account / Person --' },
-                        ...userPettyCashAccounts.map(a => ({
-                          id: String(a.id),
-                          label: a.name
-                        }))
-                      ]}
-                      variant="modal-field"
-                      ariaLabel="Select Petty Cash Account"
-                      isDark={isDarkMode}
-                    />
-                  </div>
-                )}
-
-                {/* Simple Bank Dropdown if Bank Transfer is selected */}
-                {entryFormData.payment_mode === 'Bank Transfer' && (
-                  <div className="form-group col-span-2">
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', minHeight: '20px', lineHeight: '20px', marginBottom: '4px' }}>
-                      <label style={{ margin: 0, fontSize: '0.74rem', fontWeight: '700', color: isDarkMode ? '#cbd5e1' : '#475569' }}>
-                        Select Bank *
-                      </label>
-                      {(() => {
-                        const selectedBank = banks.find(b => String(b.id) === String(entryFormData.bank_account || (banks.length > 0 ? banks[0].id : '')))
-                        if (selectedBank) {
-                          const isBankInsufficient = isInsufficientCashoutBalance && entryFormData.payment_mode === 'Bank Transfer'
-                          return (
-                            <span style={{
-                              fontSize: '0.72rem',
-                              fontWeight: '700',
-                              padding: '1px 7px',
-                              borderRadius: '999px',
-                              background: isBankInsufficient
-                                ? (isDarkMode ? 'rgba(239, 68, 68, 0.2)' : '#fef2f2')
-                                : (isDarkMode ? 'rgba(59, 130, 246, 0.15)' : '#eff6ff'),
-                              color: isBankInsufficient
-                                ? (isDarkMode ? '#f87171' : '#dc2626')
-                                : (isDarkMode ? '#93c5fd' : '#1d4ed8'),
-                              border: isBankInsufficient
-                                ? (isDarkMode ? '1px solid rgba(239, 68, 68, 0.4)' : '1px solid #fca5a5')
-                                : (isDarkMode ? '1px solid rgba(59, 130, 246, 0.3)' : '1px solid #bfdbfe')
-                            }}>
-                              Bal: {safeFormatAmount(selectedBank.balance || 0)} SAR{isBankInsufficient ? ' (Insufficient)' : ''}
-                            </span>
-                          )
-                        }
-                        return null
-                      })()}
-                    </div>
-                    {banks.length === 0 ? (
-                      <div style={{ fontSize: '0.8rem', color: '#b91c1c', padding: '0.35rem 0', display: 'flex', alignItems: 'center', gap: '5px' }}>
-                        <AlertTriangle size={15} color="#b91c1c" />
-                        <span>
-                          No active bank accounts found. Please configure bank accounts in the{' '}
-                          <Link to="/banks" style={{ color: isDarkMode ? '#ffffff' : '#0f172a', textDecoration: 'underline', fontWeight: '700' }}>
-                            Banks module
-                          </Link>.
+                        <span style={{ fontSize: '0.67rem', color: isDarkMode ? '#94a3b8' : '#64748b' }}>
+                          New bill / invoice
                         </span>
                       </div>
-                    ) : (
-                      <CashbookSelect
-                        value={entryFormData.bank_account || ''}
-                        onChange={(selectedId) => {
-                          const bObj = banks.find(b => String(b.id) === String(selectedId))
+                      <input 
+                        type="number" 
+                        step="0.01" 
+                        min="0"
+                        className="cred-input" 
+                        placeholder="0.00 (e.g. 500)"
+                        value={entryFormData.billed_amount} 
+                        onChange={(e) => setEntryFormData({...entryFormData, billed_amount: e.target.value})}
+                        style={{ 
+                          fontSize: '1.05rem', 
+                          fontWeight: '800', 
+                          color: isDarkMode ? '#ffffff' : '#0f172a',
+                          background: isDarkMode ? '#1a1c20' : '#ffffff',
+                          border: isDarkMode ? '1px solid #2e323a' : '1px solid #cbd5e1',
+                          borderRadius: '10px',
+                          padding: '0 0.85rem',
+                          height: '42px',
+                          minHeight: '42px',
+                          boxSizing: 'border-box',
+                          width: '100%',
+                          outline: 'none'
+                        }}
+                      />
+                      <div style={{ display: 'flex', gap: '6px', marginTop: '5px', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          onClick={() => setEntryFormData(prev => ({ ...prev, billed_amount: '0.00' }))}
+                          style={{
+                            fontSize: '0.67rem',
+                            padding: '2px 7px',
+                            borderRadius: '6px',
+                            border: isDarkMode ? '1px solid #334155' : '1px solid #cbd5e1',
+                            background: isDarkMode ? '#1e293b' : '#f1f5f9',
+                            color: isDarkMode ? '#94a3b8' : '#475569',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          0.00 (Settlement Only)
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className={isMobileScreen ? 'form-group col-span-2' : 'form-group'}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '2px 6px', minHeight: '20px', marginBottom: '4px' }}>
+                        <label style={{ margin: 0, fontSize: '0.74rem', fontWeight: '700', color: isDarkMode ? '#cbd5e1' : '#475569' }}>
+                          Paid Amount (SAR)
+                        </label>
+                        <span style={{ fontSize: '0.67rem', color: isDarkMode ? '#94a3b8' : '#64748b' }}>
+                          Cash outflow now
+                        </span>
+                      </div>
+                      <input 
+                        type="number" 
+                        step="0.01" 
+                        min="0"
+                        max={activeDueLimit !== null ? activeDueLimit.max.toFixed(2) : undefined}
+                        className="cred-input" 
+                        placeholder="0.00 (e.g. 200)"
+                        value={entryFormData.amount} 
+                        onChange={(e) => handlePaidAmountChange(e.target.value)}
+                        style={{ 
+                          fontSize: '1.05rem', 
+                          fontWeight: '800', 
+                          color: isDarkMode ? '#ffffff' : '#0f172a',
+                          background: isDarkMode ? '#1a1c20' : '#ffffff',
+                          border: (isInsufficientCashoutBalance || isOverDueAmount || dueLimitNotice) ? '1.5px solid #ef4444' : (isDarkMode ? '1px solid #2e323a' : '1px solid #cbd5e1'),
+                          boxShadow: (isInsufficientCashoutBalance || isOverDueAmount) ? '0 0 0 3px rgba(239, 68, 68, 0.2)' : 'none',
+                          borderRadius: '10px',
+                          padding: '0 0.85rem',
+                          height: '42px',
+                          minHeight: '42px',
+                          boxSizing: 'border-box',
+                          width: '100%',
+                          outline: 'none'
+                        }}
+                      />
+                      {(isOverDueAmount || dueLimitNotice) && activeDueLimit && (
+                        <div style={{ fontSize: '0.72rem', fontWeight: 600, color: isDarkMode ? '#f87171' : '#dc2626', marginTop: '5px' }}>
+                          {dueLimitNotice || `Amount cannot exceed ${activeDueLimit.label} (SAR ${safeFormatAmount(activeDueLimit.max)}).`}
+                        </div>
+                      )}
+                      <div style={{ display: 'flex', gap: '6px', marginTop: '5px', flexWrap: 'wrap' }}>
+                        {parseFloat(entryFormData.billed_amount || 0) > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setEntryFormData(prev => ({ ...prev, amount: String(prev.billed_amount) }))}
+                            style={{
+                              fontSize: '0.67rem',
+                              padding: '2px 7px',
+                              borderRadius: '6px',
+                              border: '1px solid #10b981',
+                              background: isDarkMode ? 'rgba(16, 185, 129, 0.15)' : '#ecfdf5',
+                              color: isDarkMode ? '#6ee7b7' : '#059669',
+                              cursor: 'pointer',
+                              fontWeight: '600'
+                            }}
+                          >
+                            Pay Full (SAR {parseFloat(entryFormData.billed_amount).toFixed(2)})
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setEntryFormData(prev => ({ ...prev, amount: '0.00' }))}
+                          style={{
+                            fontSize: '0.67rem',
+                            padding: '2px 7px',
+                            borderRadius: '6px',
+                            border: isDarkMode ? '1px solid #334155' : '1px solid #cbd5e1',
+                            background: isDarkMode ? '#1e293b' : '#f1f5f9',
+                            color: isDarkMode ? '#94a3b8' : '#475569',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          Pay 0 (Unpaid / On Credit)
+                        </button>
+                        {selectedVendor && Math.max(0, (parseFloat(selectedVendor.total_billed || 0)) - (parseFloat(selectedVendor.paid_amount || 0))) > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const due = Math.max(0, (parseFloat(selectedVendor.total_billed || 0)) - (parseFloat(selectedVendor.paid_amount || 0)))
+                              setEntryFormData(prev => ({ ...prev, amount: due.toFixed(2) }))
+                            }}
+                            style={{
+                              fontSize: '0.67rem',
+                              padding: '2px 7px',
+                              borderRadius: '6px',
+                              border: isDarkMode ? '1px solid #f87171' : '1px solid #fca5a5',
+                              background: isDarkMode ? 'rgba(239, 68, 68, 0.15)' : '#fef2f2',
+                              color: isDarkMode ? '#f87171' : '#dc2626',
+                              cursor: 'pointer',
+                              fontWeight: '600'
+                            }}
+                          >
+                            Clear Due (SAR {Math.max(0, (parseFloat(selectedVendor.total_billed || 0)) - (parseFloat(selectedVendor.paid_amount || 0))).toFixed(2)})
+                          </button>
+                        )}
+                      </div>
+                      {isInsufficientCashoutBalance && (
+                        <div style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                          marginTop: '6px',
+                          padding: '6px 10px',
+                          borderRadius: '8px',
+                          background: isDarkMode ? 'rgba(239, 68, 68, 0.15)' : '#fef2f2',
+                          border: isDarkMode ? '1px solid rgba(239, 68, 68, 0.35)' : '1px solid #fecaca',
+                          color: isDarkMode ? '#f87171' : '#dc2626',
+                          fontSize: '0.74rem',
+                          fontWeight: '600'
+                        }}>
+                          <AlertTriangle size={14} strokeWidth={2.5} style={{ flexShrink: 0 }} />
+                          <span>
+                            Insufficient balance in {selectedCashoutAccount?.name || 'account'}! Available: {safeFormatAmount(currentCashoutAvailableBalance)} {selectedCashoutAccount?.currency || 'SAR'}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Duplicate Bill Warning */}
+                    {recentDuplicateBill && (
+                      <div className="col-span-2" style={{
+                        padding: '0.65rem 0.9rem',
+                        borderRadius: '10px',
+                        background: isDarkMode ? 'rgba(245, 158, 11, 0.12)' : '#fffbeb',
+                        border: isDarkMode ? '1px solid rgba(245, 158, 11, 0.35)' : '1px solid #fde68a',
+                        display: 'flex',
+                        alignItems: 'flex-start',
+                        gap: '8px',
+                        fontSize: '0.74rem',
+                        color: isDarkMode ? '#fde68a' : '#92400e'
+                      }}>
+                        <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: '2px', color: '#f59e0b' }} />
+                        <div>
+                          <strong>Notice: Duplicate Bill Detected</strong>
+                          <div>A bill of SAR {parseFloat(recentDuplicateBill.amount || 0).toFixed(2)} was already recorded for this vendor on {recentDuplicateBill.date} ({recentDuplicateBill.description || recentDuplicateBill.category || 'Expense'}). Please ensure this is not an unintentional duplicate.</div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Live Balance Impact Preview Card */}
+                    {(() => {
+                      const bAmt = parseFloat(entryFormData.billed_amount || 0)
+                      const pAmt = parseFloat(entryFormData.amount || 0)
+                      const prevBilled = parseFloat(selectedVendor?.total_billed || 0)
+                      const prevPaid = parseFloat(selectedVendor?.paid_amount || 0)
+                      const prevDue = Math.max(0, prevBilled - prevPaid)
+                      const newBilled = prevBilled + bAmt
+                      const newPaid = prevPaid + pAmt
+                      const newDue = Math.max(0, newBilled - newPaid)
+                      const billBalanceDue = Math.max(0, bAmt - pAmt)
+                      const isUnpaidBill = bAmt > 0 && pAmt === 0
+                      const isPartial = bAmt > 0 && pAmt > 0 && pAmt < bAmt
+                      const isFull = bAmt > 0 && pAmt === bAmt
+                      const isSettlement = bAmt === 0 && pAmt > 0
+                      const isOverpay = bAmt > 0 && pAmt > bAmt
+
+                      return (
+                        <div className="col-span-2" style={{
+                          padding: '0.75rem 1rem',
+                          borderRadius: '12px',
+                          background: isDarkMode ? '#16181b' : '#f8fafc',
+                          border: isDarkMode ? '1px solid #282a2e' : '1px solid #e2e8f0',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '0.5rem'
+                        }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: isDarkMode ? '1px solid #23262b' : '1px solid #edf2f7', paddingBottom: '0.35rem' }}>
+                            <span style={{ fontSize: '0.72rem', fontWeight: '700', color: isDarkMode ? '#cbd5e1' : '#334155' }}>
+                              Transaction Financial Impact
+                            </span>
+                            <span style={{
+                              fontSize: '0.68rem',
+                              fontWeight: '700',
+                              padding: '2px 8px',
+                              borderRadius: '999px',
+                              background: isUnpaidBill ? (isDarkMode ? 'rgba(239, 68, 68, 0.2)' : '#fee2e2') : (isSettlement || isFull ? (isDarkMode ? 'rgba(16, 185, 129, 0.2)' : '#dcfce7') : (isDarkMode ? 'rgba(59, 130, 246, 0.2)' : '#dbeafe')),
+                              color: isUnpaidBill ? (isDarkMode ? '#f87171' : '#dc2626') : (isSettlement || isFull ? (isDarkMode ? '#4ade80' : '#16a34a') : (isDarkMode ? '#60a5fa' : '#2563eb'))
+                            }}>
+                              {isUnpaidBill ? '🏷️ Unpaid Credit Bill' : isSettlement ? '💸 Settlement Only' : isFull ? '✅ Paid in Full' : isPartial ? '⚖️ Partial Payment' : isOverpay ? '⚡ Advance / Overpayment' : 'Ready'}
+                            </span>
+                          </div>
+
+                          <div style={{ display: 'grid', gridTemplateColumns: isMobileScreen ? 'repeat(2, minmax(0, 1fr))' : 'repeat(4, minmax(0, 1fr))', gap: '0.6rem 0.5rem' }}>
+                            <div>
+                              <span style={{ fontSize: '0.65rem', fontWeight: '700', color: isDarkMode ? '#94a3b8' : '#64748b', textTransform: 'uppercase' }}>Billed Now</span>
+                              <div style={{ fontSize: '0.92rem', fontWeight: '800', color: isDarkMode ? '#ffffff' : '#0f172a', marginTop: '2px' }}>
+                                SAR {bAmt.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                              </div>
+                            </div>
+                            <div style={{ borderLeft: isDarkMode ? '1px solid #282a2e' : '1px solid #e2e8f0', paddingLeft: '0.5rem' }}>
+                              <span style={{ fontSize: '0.65rem', fontWeight: '700', color: isDarkMode ? '#94a3b8' : '#64748b', textTransform: 'uppercase' }}>Paid Out</span>
+                              <div style={{ fontSize: '0.92rem', fontWeight: '800', color: pAmt > 0 ? (isDarkMode ? '#4ade80' : '#16a34a') : (isDarkMode ? '#94a3b8' : '#64748b'), marginTop: '2px' }}>
+                                SAR {pAmt.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                              </div>
+                            </div>
+                            <div style={{
+                              borderLeft: isMobileScreen ? 'none' : (isDarkMode ? '1px solid #282a2e' : '1px solid #e2e8f0'),
+                              borderTop: isMobileScreen ? (isDarkMode ? '1px solid #282a2e' : '1px solid #e2e8f0') : 'none',
+                              paddingLeft: isMobileScreen ? 0 : '0.5rem',
+                              paddingTop: isMobileScreen ? '0.4rem' : 0
+                            }}>
+                              <span style={{ fontSize: '0.65rem', fontWeight: '700', color: isDarkMode ? '#94a3b8' : '#64748b', textTransform: 'uppercase' }}>Net Added to Due</span>
+                              <div style={{ fontSize: '0.92rem', fontWeight: '800', color: billBalanceDue > 0 ? (isDarkMode ? '#f87171' : '#dc2626') : (isSettlement ? (isDarkMode ? '#4ade80' : '#16a34a') : (isDarkMode ? '#94a3b8' : '#64748b')), marginTop: '2px' }}>
+                                {isSettlement ? `- SAR ${pAmt.toFixed(2)}` : `+ SAR ${billBalanceDue.toFixed(2)}`}
+                              </div>
+                            </div>
+                            <div style={{
+                              borderLeft: isDarkMode ? '1px solid #282a2e' : '1px solid #e2e8f0',
+                              borderTop: isMobileScreen ? (isDarkMode ? '1px solid #282a2e' : '1px solid #e2e8f0') : 'none',
+                              paddingLeft: '0.5rem',
+                              paddingTop: isMobileScreen ? '0.4rem' : 0
+                            }}>
+                              <span style={{ fontSize: '0.65rem', fontWeight: '700', color: isDarkMode ? '#94a3b8' : '#64748b', textTransform: 'uppercase' }}>New Total Due</span>
+                              <div style={{ fontSize: '0.92rem', fontWeight: '800', color: newDue > 0 ? (isDarkMode ? '#f87171' : '#dc2626') : (isDarkMode ? '#4ade80' : '#16a34a'), marginTop: '2px' }}>
+                                SAR {newDue.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                              </div>
+                            </div>
+                          </div>
+
+                          {isUnpaidBill && (
+                            <div style={{ fontSize: '0.72rem', color: isDarkMode ? '#94a3b8' : '#64748b', marginTop: '2px' }}>
+                              ℹ️ Recorded as a vendor credit bill. Increases vendor due by SAR {bAmt.toFixed(2)} without deducting from petty cash/bank.
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })()}
+
+                    {/* Payment Mode (Col 1) and Payment Account (Col 2) */}
+                    <div className="form-group col-span-2">
+                      <div style={{ display: 'grid', gridTemplateColumns: isMobileScreen ? '1fr' : 'repeat(2, minmax(0, 1fr))', gap: '0.75rem' }}>
+                        <div>
+                          <div style={{ display: 'flex', alignItems: 'center', minHeight: '20px', marginBottom: '4px' }}>
+                            <label style={{ margin: 0, fontWeight: '700', fontSize: '0.74rem', color: isDarkMode ? '#cbd5e1' : '#475569' }}>
+                              Payment Mode {parseFloat(entryFormData.amount || 0) > 0 ? '*' : '(Optional)'}
+                            </label>
+                          </div>
+                          <CashbookSelect 
+                            value={(entryFormData.payment_mode && entryFormData.payment_mode !== 'Cash') ? entryFormData.payment_mode : 'Petty Cash'}
+                            onChange={(mode) => {
+                              setEntryFormData({
+                                ...entryFormData,
+                                payment_mode: mode,
+                                ...(mode === 'Bank Transfer' ? {
+                                  bank_account: entryFormData.bank_account || (banks.length > 0 ? banks[0].id : ''),
+                                  bank_account_name: entryFormData.bank_account_name || (banks.length > 0 ? banks[0].bank_name : '')
+                                } : {
+                                  bank_account: '',
+                                  bank_account_name: ''
+                                })
+                              })
+                              if (mode === 'Petty Cash' && !selectedPettyCashAccountId && pettyCashAccounts.length > 0) {
+                                const matched = findUserPettyCashAccount(pettyCashAccounts, user)
+                                setSelectedPettyCashAccountId(matched ? String(matched.id) : '')
+                              }
+                            }}
+                            options={PAYMENT_MODES.filter(m => m !== 'All').map(m => ({ id: m, label: m }))}
+                            variant="modal-field"
+                            ariaLabel="Payment Mode"
+                            isDark={isDarkMode}
+                          />
+                        </div>
+
+                        <div>
+                          {entryFormData.payment_mode === 'Bank Transfer' ? (
+                            <>
+                              <div style={{ display: 'flex', alignItems: 'center', minHeight: '20px', marginBottom: '4px' }}>
+                                <label style={{ margin: 0, fontWeight: '700', fontSize: '0.74rem', color: isDarkMode ? '#cbd5e1' : '#475569' }}>
+                                  Select Bank {parseFloat(entryFormData.amount || 0) > 0 ? '*' : ''}
+                                </label>
+                              </div>
+                              <CashbookSelect
+                                value={entryFormData.bank_account || ''}
+                                onChange={(selectedId) => {
+                                  const bObj = banks.find(b => String(b.id) === String(selectedId))
+                                  setEntryFormData({
+                                    ...entryFormData,
+                                    bank_account: selectedId,
+                                    bank_account_name: bObj?.bank_name || ''
+                                  })
+                                }}
+                                options={[
+                                  { id: '', label: '-- Select Bank Account --' },
+                                  ...banks.map(b => ({
+                                    id: String(b.id),
+                                    label: `${b.bank_name} (Bal: ${safeFormatAmount(b.balance)} SAR)`
+                                  }))
+                                ]}
+                                variant="modal-field"
+                                ariaLabel="Select Bank Account"
+                                isDark={isDarkMode}
+                              />
+                            </>
+                          ) : (
+                            <>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', minHeight: '20px', marginBottom: '4px' }}>
+                                <label style={{ margin: 0, fontWeight: '700', fontSize: '0.74rem', color: isDarkMode ? '#cbd5e1' : '#475569' }}>
+                                  Petty Cash {parseFloat(entryFormData.amount || 0) > 0 ? '*' : ''}
+                                </label>
+                                {!isAddingPettyCashAccount && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setIsAddingPettyCashAccount(true)
+                                      setNewPettyCashAccountName('')
+                                      setNewPettyCashAccountHolder('')
+                                    }}
+                                    style={{
+                                      background: 'none',
+                                      border: 'none',
+                                      color: isDarkMode ? '#60a5fa' : '#2563eb',
+                                      fontSize: '0.7rem',
+                                      fontWeight: '700',
+                                      cursor: 'pointer',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '2px',
+                                      padding: 0
+                                    }}
+                                  >
+                                    <Plus size={11} strokeWidth={2.5} /> Add New
+                                  </button>
+                                )}
+                              </div>
+                              <CashbookSelect
+                                value={selectedPettyCashAccountId || ''}
+                                onChange={(val) => {
+                                  if (val === '__add_new__') {
+                                    setIsAddingPettyCashAccount(true)
+                                    setNewPettyCashAccountName('')
+                                    setNewPettyCashAccountHolder('')
+                                  } else {
+                                    setSelectedPettyCashAccountId(val)
+                                  }
+                                }}
+                                options={[
+                                  { id: '', label: '-- Select Petty Cash Account --' },
+                                  ...userPettyCashAccounts.map(a => ({
+                                    id: String(a.id),
+                                    label: `${a.name} (Bal: ${safeFormatAmount(a.balance || 0)} SAR)`
+                                  }))
+                                ]}
+                                variant="modal-field"
+                                ariaLabel="Petty Cash Account"
+                                isDark={isDarkMode}
+                              />
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    {/* STANDARD NON-VENDOR PAYMENT SECTION: Paid Amount (Col 1) | Payment Mode (Col 2) */}
+                    <div className="form-group">
+                      <div style={{ display: 'flex', alignItems: 'center', minHeight: '20px', marginBottom: '4px' }}>
+                        <label style={{ margin: 0, fontSize: '0.74rem', fontWeight: '700', color: isDarkMode ? '#cbd5e1' : '#475569' }}>
+                          Paid Amount *
+                        </label>
+                      </div>
+                      <input 
+                        type="number" 
+                        step="0.01" 
+                        min="0"
+                        max={activeDueLimit !== null ? activeDueLimit.max.toFixed(2) : undefined}
+                        className="cred-input" 
+                        placeholder="e.g. 500"
+                        value={entryFormData.amount} 
+                        onChange={(e) => handlePaidAmountChange(e.target.value)}
+                        required
+                        style={{ 
+                          fontSize: '1.05rem', 
+                          fontWeight: '800', 
+                          color: isDarkMode ? '#ffffff' : '#0f172a',
+                          background: isDarkMode ? '#1a1c20' : '#ffffff',
+                          border: (isInsufficientCashoutBalance || isOverDueAmount || dueLimitNotice) ? '1.5px solid #ef4444' : (isDarkMode ? '1px solid #2e323a' : '1px solid #cbd5e1'),
+                          boxShadow: (isInsufficientCashoutBalance || isOverDueAmount) ? '0 0 0 3px rgba(239, 68, 68, 0.2)' : 'none',
+                          borderRadius: '10px',
+                          padding: '0 0.85rem',
+                          height: '42px',
+                          minHeight: '42px',
+                          boxSizing: 'border-box',
+                          width: '100%',
+                          outline: 'none'
+                        }}
+                      />
+                      {(isOverDueAmount || dueLimitNotice) && activeDueLimit && (
+                        <div style={{ fontSize: '0.72rem', fontWeight: 600, color: isDarkMode ? '#f87171' : '#dc2626', marginTop: '6px' }}>
+                          {dueLimitNotice || `Amount cannot exceed ${activeDueLimit.label} (SAR ${safeFormatAmount(activeDueLimit.max)}).`}
+                        </div>
+                      )}
+                      {isInsufficientCashoutBalance && (
+                        <div style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                          marginTop: '6px',
+                          padding: '6px 10px',
+                          borderRadius: '8px',
+                          background: isDarkMode ? 'rgba(239, 68, 68, 0.15)' : '#fef2f2',
+                          border: isDarkMode ? '1px solid rgba(239, 68, 68, 0.35)' : '1px solid #fecaca',
+                          color: isDarkMode ? '#f87171' : '#dc2626',
+                          fontSize: '0.74rem',
+                          fontWeight: '600'
+                        }}>
+                          <AlertTriangle size={14} strokeWidth={2.5} style={{ flexShrink: 0 }} />
+                          <span>
+                            Insufficient balance in {selectedCashoutAccount?.name || 'account'}! Available: {safeFormatAmount(currentCashoutAvailableBalance)} {selectedCashoutAccount?.currency || 'SAR'}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="form-group">
+                      <div style={{ display: 'flex', alignItems: 'center', minHeight: '20px', marginBottom: '4px' }}>
+                        <label style={{ margin: 0, fontWeight: '700', fontSize: '0.74rem', color: isDarkMode ? '#cbd5e1' : '#475569' }}>
+                          Payment Mode *
+                        </label>
+                      </div>
+                      <CashbookSelect 
+                        value={(entryFormData.payment_mode && entryFormData.payment_mode !== 'Cash') ? entryFormData.payment_mode : 'Petty Cash'}
+                        onChange={(mode) => {
                           setEntryFormData({
                             ...entryFormData,
-                            bank_account: selectedId,
-                            bank_account_name: bObj?.bank_name || ''
+                            payment_mode: mode,
+                            ...(mode === 'Bank Transfer' ? {
+                              bank_account: entryFormData.bank_account || (banks.length > 0 ? banks[0].id : ''),
+                              bank_account_name: entryFormData.bank_account_name || (banks.length > 0 ? banks[0].bank_name : '')
+                            } : {
+                              bank_account: '',
+                              bank_account_name: ''
+                            })
                           })
+                          if (mode === 'Petty Cash' && !selectedPettyCashAccountId && pettyCashAccounts.length > 0) {
+                            const matched = findUserPettyCashAccount(pettyCashAccounts, user)
+                            setSelectedPettyCashAccountId(matched ? String(matched.id) : '')
+                          }
                         }}
-                        options={[
-                          { id: '', label: '-- Select Bank Account --' },
-                          ...banks.map(b => ({
-                            id: String(b.id),
-                            label: b.bank_name
-                          }))
-                        ]}
+                        options={PAYMENT_MODES.filter(m => m !== 'All').map(m => ({ id: m, label: m }))}
                         variant="modal-field"
-                        ariaLabel="Select Bank Account"
+                        ariaLabel="Payment Mode"
                         isDark={isDarkMode}
                       />
+                    </div>
+
+                    {/* Petty Cash Account Dropdown if Petty Cash is selected */}
+                    {entryFormData.payment_mode === 'Petty Cash' && (
+                      <div className="form-group col-span-2">
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', minHeight: '20px', marginBottom: '4px', flexWrap: 'wrap', gap: '6px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            <label style={{ margin: 0, fontWeight: '700', fontSize: '0.74rem', color: isDarkMode ? '#cbd5e1' : '#475569' }}>
+                              Petty Cash *
+                            </label>
+                            {(() => {
+                              const activePca = userPettyCashAccounts.find(a => String(a.id) === String(selectedPettyCashAccountId)) ||
+                                pettyCashAccounts.find(a => String(a.id) === String(selectedPettyCashAccountId))
+                              if (activePca) {
+                                const isPcaInsufficient = isInsufficientCashoutBalance && (entryFormData.payment_mode === 'Petty Cash' || !entryFormData.payment_mode)
+                                return (
+                                  <span style={{
+                                    fontSize: '0.72rem',
+                                    fontWeight: '700',
+                                    padding: '1px 7px',
+                                    borderRadius: '999px',
+                                    background: isPcaInsufficient
+                                      ? (isDarkMode ? 'rgba(239, 68, 68, 0.2)' : '#fef2f2')
+                                      : (isDarkMode ? 'rgba(59, 130, 246, 0.15)' : '#eff6ff'),
+                                    color: isPcaInsufficient
+                                      ? (isDarkMode ? '#f87171' : '#dc2626')
+                                      : (isDarkMode ? '#93c5fd' : '#1d4ed8'),
+                                    border: isPcaInsufficient
+                                      ? (isDarkMode ? '1px solid rgba(239, 68, 68, 0.4)' : '1px solid #fca5a5')
+                                      : (isDarkMode ? '1px solid rgba(59, 130, 246, 0.3)' : '1px solid #bfdbfe')
+                                  }}>
+                                    Bal: {safeFormatAmount(activePca.balance || 0)} SAR{isPcaInsufficient ? ' (Insufficient)' : ''}
+                                  </span>
+                                )
+                              }
+                              return null
+                            })()}
+                          </div>
+                        </div>
+
+                        <CashbookSelect
+                          value={selectedPettyCashAccountId || ''}
+                          onChange={(val) => {
+                            setSelectedPettyCashAccountId(val)
+                          }}
+                          options={[
+                            { id: '', label: '-- Select Petty Cash Account / Person --' },
+                            ...userPettyCashAccounts.map(a => ({
+                              id: String(a.id),
+                              label: a.name
+                            }))
+                          ]}
+                          variant="modal-field"
+                          ariaLabel="Select Petty Cash Account"
+                          isDark={isDarkMode}
+                        />
+                      </div>
                     )}
-                  </div>
+
+                    {/* Simple Bank Dropdown if Bank Transfer is selected */}
+                    {entryFormData.payment_mode === 'Bank Transfer' && (
+                      <div className="form-group col-span-2">
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', minHeight: '20px', lineHeight: '20px', marginBottom: '4px' }}>
+                          <label style={{ margin: 0, fontSize: '0.74rem', fontWeight: '700', color: isDarkMode ? '#cbd5e1' : '#475569' }}>
+                            Select Bank *
+                          </label>
+                          {(() => {
+                            const selectedBank = banks.find(b => String(b.id) === String(entryFormData.bank_account || (banks.length > 0 ? banks[0].id : '')))
+                            if (selectedBank) {
+                              const isBankInsufficient = isInsufficientCashoutBalance && entryFormData.payment_mode === 'Bank Transfer'
+                              return (
+                                <span style={{
+                                  fontSize: '0.72rem',
+                                  fontWeight: '700',
+                                  padding: '1px 7px',
+                                  borderRadius: '999px',
+                                  background: isBankInsufficient
+                                    ? (isDarkMode ? 'rgba(239, 68, 68, 0.2)' : '#fef2f2')
+                                    : (isDarkMode ? 'rgba(59, 130, 246, 0.15)' : '#eff6ff'),
+                                  color: isBankInsufficient
+                                    ? (isDarkMode ? '#f87171' : '#dc2626')
+                                    : (isDarkMode ? '#93c5fd' : '#1d4ed8'),
+                                  border: isBankInsufficient
+                                    ? (isDarkMode ? '1px solid rgba(239, 68, 68, 0.4)' : '1px solid #fca5a5')
+                                    : (isDarkMode ? '1px solid rgba(59, 130, 246, 0.3)' : '1px solid #bfdbfe')
+                                }}>
+                                  Bal: {safeFormatAmount(selectedBank.balance || 0)} SAR{isBankInsufficient ? ' (Insufficient)' : ''}
+                                </span>
+                              )
+                            }
+                            return null
+                          })()}
+                        </div>
+                        {banks.length === 0 ? (
+                          <div style={{ fontSize: '0.8rem', color: '#b91c1c', padding: '0.35rem 0', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                            <AlertTriangle size={15} color="#b91c1c" />
+                            <span>
+                              No active bank accounts found. Please configure bank accounts in the{' '}
+                              <Link to="/banks" style={{ color: isDarkMode ? '#ffffff' : '#0f172a', textDecoration: 'underline', fontWeight: '700' }}>
+                                Banks module
+                              </Link>.
+                            </span>
+                          </div>
+                        ) : (
+                          <CashbookSelect
+                            value={entryFormData.bank_account || ''}
+                            onChange={(selectedId) => {
+                              const bObj = banks.find(b => String(b.id) === String(selectedId))
+                              setEntryFormData({
+                                ...entryFormData,
+                                bank_account: selectedId,
+                                bank_account_name: bObj?.bank_name || ''
+                              })
+                            }}
+                            options={[
+                              { id: '', label: '-- Select Bank Account --' },
+                              ...banks.map(b => ({
+                                id: String(b.id),
+                                label: b.bank_name
+                              }))
+                            ]}
+                            variant="modal-field"
+                            ariaLabel="Select Bank Account"
+                            isDark={isDarkMode}
+                          />
+                        )}
+                      </div>
+                    )}
+                  </>
                 )}
 
                 {/* Balance still due card (Full width) for Debit / Expense - shown whenever there is remaining balance due */}
@@ -20479,17 +21894,7 @@ const Cashbook = ({ currentUser = null }) => {
                     cardLabel = 'Customer Balance Still Due'
                     subtext = "Payment will update the customer's project balance."
                   } else if (entryFormData.debit_type === 'VENDOR') {
-                    if (selectedVendorJobOrder) {
-                      const vDue = parseFloat(selectedVendorJobFinances?.due || 0)
-                      calculatedDue = Math.max(0, vDue - paid)
-                      cardLabel = 'Job Balance Still Due'
-                      subtext = "Payment will update the vendor's job order balance."
-                    } else if (selectedVendor) {
-                      const vPayable = Math.max(0, parseFloat(selectedVendor.remaining_payable ?? selectedVendor.payable_amount ?? selectedVendor.opening_balance) || 0)
-                      calculatedDue = Math.max(0, vPayable - paid)
-                      cardLabel = 'Vendor Balance Still Due'
-                      subtext = "Payment will update the vendor's account balance."
-                    }
+                    return null
                   } else if (entryFormData.debit_type === 'LABOUR') {
                     const lDue = selectedLabourWorkEntry 
                       ? Math.max(0, (parseFloat(selectedLabourWorkEntry.payment_amount) || 0) - (parseFloat(selectedLabourWorkEntry.paid_amount) || 0))

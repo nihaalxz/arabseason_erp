@@ -1,9 +1,17 @@
 import { useState, useEffect, useMemo } from 'react'
-import { useSearchParams, Navigate } from 'react-router-dom'
+import { useSearchParams } from 'react-router-dom'
 import { useSettings } from '../contexts/SettingsContext'
 import { isCurrentUserAdmin } from '../constants/permissions'
-import { FileBarChart, TrendingUp, Users, Download, FileSpreadsheet, Briefcase, AlertCircle, CreditCard } from '../components/icons'
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, LineChart, Line } from 'recharts'
+import {
+  Users,
+  Download,
+  FileSpreadsheet,
+  Briefcase,
+  AlertCircle,
+  CreditCard,
+  Search
+} from '../components/icons'
+import { ArrowDownLeft, ArrowUpRight, ArrowLeftRight } from 'lucide-react'
 import * as XLSX from 'xlsx'
 import api from '../api'
 import SkeletonLoader from '../components/common/SkeletonLoader'
@@ -13,22 +21,61 @@ import { showError } from '../utils/swal'
 // Assets
 import logo from '../assets/logo.png'
 
+const CASHBOOK_TAB_IDS = ['cash_in', 'cash_out', 'expenses', 'fund_transfers']
+const VALID_TABS = [...CASHBOOK_TAB_IDS, 'customers', 'vendors', 'jobs']
+
+const ReportKpiStrip = ({ cards }) => (
+  <div
+    className="glass-panel"
+    style={{
+      padding: '1.35rem 1.5rem',
+      display: 'grid',
+      gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+      gap: '1rem',
+      border: '1px solid #e2e8f0',
+      marginBottom: '1.25rem'
+    }}
+  >
+    {cards.map((card, idx) => (
+      <div
+        key={idx}
+        style={{
+          textAlign: 'center',
+          padding: '0.25rem 0.5rem',
+          borderRight: idx < cards.length - 1 ? '1px solid #e2e8f0' : 'none'
+        }}
+      >
+        <div style={{ fontSize: '0.72rem', fontWeight: '800', color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+          {card.label}
+        </div>
+        <div style={{ fontSize: '1.4rem', fontWeight: '900', color: card.color || '#0f172a', marginTop: '0.3rem', whiteSpace: 'nowrap' }}>
+          {card.value}
+        </div>
+      </div>
+    ))}
+  </div>
+)
+
 const Reports = () => {
   const isAdmin = isCurrentUserAdmin()
-  const { settings, formatCurrency } = useSettings()
+  const { formatCurrency } = useSettings()
   const [searchParams, setSearchParams] = useSearchParams()
   const tabFromUrl = searchParams.get('tab')
-  const [activeTab, setActiveTab] = useState(tabFromUrl || 'overview')
+  const normalizedInitialTab = VALID_TABS.includes(tabFromUrl) ? tabFromUrl : 'cash_in'
+  const [activeTab, setActiveTab] = useState(normalizedInitialTab)
 
   useEffect(() => {
-    if (tabFromUrl && tabFromUrl !== activeTab) {
+    if (tabFromUrl && VALID_TABS.includes(tabFromUrl) && tabFromUrl !== activeTab) {
       setActiveTab(tabFromUrl)
+    } else if (tabFromUrl === 'overview') {
+      setActiveTab('cash_in')
+      setSearchParams({}, { replace: true })
     }
   }, [tabFromUrl])
 
   const handleTabChange = (tabId) => {
     setActiveTab(tabId)
-    if (tabId === 'overview') {
+    if (tabId === 'cash_in') {
       setSearchParams({})
     } else {
       setSearchParams({ tab: tabId })
@@ -40,9 +87,32 @@ const Reports = () => {
   const [loadingPL, setLoadingPL] = useState(false)
   const [error, setError] = useState('')
   const [dateRange, setDateRange] = useState({ start: '', end: '' })
+  const [searchQuery, setSearchQuery] = useState('')
+  const [modeFilter, setModeFilter] = useState('All')
   const [selectedJobId, setSelectedJobId] = useState('')
   const [jobPL, setJobPL] = useState(null)
   const [pdfLoading, setPdfLoading] = useState(false)
+
+  useEffect(() => {
+    fetchReports()
+  }, [])
+
+  const fetchReports = async (start = '', end = '') => {
+    try {
+      setLoading(true)
+      const params = {}
+      if (start) params.start_date = start
+      if (end) params.end_date = end
+      const res = await api.get('reports/', { params })
+      setData(res.data)
+      setError('')
+    } catch (err) {
+      setError('System: Reports synchronization failed. Check backend connectivity.')
+      console.error(err)
+    } finally {
+      setLoading(false)
+    }
+  }
 
   const handleExportPDF = async () => {
     try {
@@ -69,26 +139,6 @@ const Reports = () => {
     }
   }
 
-  useEffect(() => {
-    fetchReports()
-  }, [])
-
-  const fetchReports = async (start = '', end = '') => {
-    try {
-      setLoading(true)
-      let url = 'reports/'
-      if (start && end) url += `?start_date=${start}&end_date=${end}`
-      const res = await api.get(url)
-      setData(res.data)
-      setError('')
-    } catch (err) {
-      setError('System: Analytics synchronization failed. Check backend connectivity.')
-      console.error(err)
-    } finally {
-      setLoading(false)
-    }
-  }
-
   const handleJobChange = async (e) => {
     const jobId = e.target.value
     setSelectedJobId(jobId)
@@ -111,85 +161,178 @@ const Reports = () => {
     fetchReports(dateRange.start, dateRange.end)
   }
 
-  const monthlySummary = useMemo(() => {
-    if (!data) return []
-    const allMonths = Array.from(new Set([
-      ...(data.monthly_income || []).map(m => m.month),
-      ...(data.monthly_expenses || []).map(e => e.month)
-    ])).filter(Boolean).sort()
+  const handleResetFilters = () => {
+    setDateRange({ start: '', end: '' })
+    setSearchQuery('')
+    setModeFilter('All')
+    fetchReports('', '')
+  }
 
-    return allMonths.map(month => {
-      const inc = (data.monthly_income || []).find(m => m.month === month) || { total: 0 }
-      const exp = (data.monthly_expenses || []).find(e => e.month === month) || { total: 0 }
-      return {
-        name: month,
-        month,
-        revenue: Number(inc.total || 0),
-        expenses: Number(exp.total || 0),
-        profit: Number(inc.total || 0) - Number(exp.total || 0)
-      }
-    })
-  }, [data])
+  const fmt = (val) => formatCurrency(Number(val) || 0)
+
+  const matchesSearch = (fields) => {
+    const q = searchQuery.trim().toLowerCase()
+    if (!q) return true
+    return fields.some((val) => String(val || '').toLowerCase().includes(q))
+  }
+
+  const matchesMode = (paymentMode) => {
+    if (modeFilter === 'All') return true
+    const m = String(paymentMode || '').toLowerCase()
+    if (modeFilter === 'Petty Cash') return m.includes('petty') || m === 'cash' || !m
+    if (modeFilter === 'Bank Transfer') return m.includes('bank') || m.includes('transfer') || m.includes('card')
+    return true
+  }
+
+  // Filtered datasets for the 4 Cashbook Report sections
+  const cashInRows = useMemo(() => {
+    return (data?.cash_in_entries || []).filter(
+      (r) =>
+        matchesMode(r.payment_mode) &&
+        matchesSearch([r.date, r.party_name, r.category, r.account_name, r.job_order_number, r.job_order_title, r.remark, r.reference_number, r.payment_mode])
+    )
+  }, [data, searchQuery, modeFilter])
+
+  const cashOutRows = useMemo(() => {
+    return (data?.cash_out_entries || []).filter(
+      (r) =>
+        matchesMode(r.payment_mode) &&
+        matchesSearch([r.date, r.party_name, r.debit_type, r.category, r.account_name, r.job_order_number, r.job_order_title, r.remark, r.reference_number, r.payment_mode])
+    )
+  }, [data, searchQuery, modeFilter])
+
+  const expenseRows = useMemo(() => {
+    return (data?.expense_report?.expenses || []).filter((r) =>
+      matchesSearch([r.date, r.description, r.category, r.type, r.vendor_name, r.job_order_number, r.job_order_title, r.created_by_name])
+    )
+  }, [data, searchQuery])
+
+  const fundTransferRows = useMemo(() => {
+    return (data?.fund_transfer_entries || []).filter((r) =>
+      matchesSearch([r.date, r.from_account, r.to_account, r.transfer_type, r.reference_number, r.remark, r.created_by_name])
+    )
+  }, [data, searchQuery])
 
   const exportToExcel = () => {
     if (!data) return
     const wb = XLSX.utils.book_new()
 
-    const summaryRows = monthlySummary.map(m => ({
-      'Date': m.month, 'Revenue': m.revenue, 'Expense': m.expenses, 'Profit': m.profit
+    const cashInSheet = cashInRows.map((r) => ({
+      Date: r.date,
+      Time: r.time || '',
+      'Party / Payer': r.party_name,
+      Category: r.category,
+      'Job Order': r.job_order_number || '-',
+      'Payment Mode': r.payment_mode,
+      Account: r.account_name,
+      'Description / Remark': r.remark || '-',
+      'Reference #': r.reference_number || '-',
+      'Amount (SAR)': r.amount
     }))
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(summaryRows), "Financial Summary")
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(cashInSheet), 'Cash In')
 
-    const customerRows = (data.customers || []).map(c => ({
-      'Customer ID': `#ID${c.id}`, 'Name': c.name, 'Email': c.email, 'Phone': c.phone,
-      'Total Jobs': c.total_jobs, 'Total Revenue': c.total_revenue, 'Balance': c.balance
+    const cashOutSheet = cashOutRows.map((r) => ({
+      Date: r.date,
+      Time: r.time || '',
+      'Payee / Entity': r.party_name,
+      'Debit Type': r.debit_type || 'Expense',
+      Category: r.category,
+      'Job Order': r.job_order_number || '-',
+      'Payment Mode': r.payment_mode,
+      Account: r.account_name,
+      'Description / Remark': r.remark || '-',
+      'Amount (SAR)': r.amount
     }))
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(customerRows), "Customer Report")
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(cashOutSheet), 'Cash Out')
 
-    const vendorRows = (data.vendors || []).map(v => ({
-      'Vendor ID': `#VET${v.id}`, 'Name': v.name, 'Business Group': v.business_group,
-      'Email': v.email, 'Phone': v.phone, 'Total Purchases': v.total_purchases,
-      'Total Paid': v.total_paid, 'Balance': v.balance
+    const expSheet = expenseRows.map((e) => ({
+      Date: e.date,
+      Description: e.description,
+      Category: e.category,
+      Type: e.type,
+      Vendor: e.vendor_name || '-',
+      'Job Order': e.job_order_number || '-',
+      'Created By': e.created_by_name || '-',
+      'Amount (SAR)': e.amount
     }))
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(vendorRows), "Vendor Report")
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(expSheet), 'Expenses')
 
-    const jobRows = (data.jobs || []).map(j => ({
-      'Job ID': j.order_id || j.id, 'Title': j.title, 'Client': j.customer__name,
-      'Status': j.status, 'Total Value': j.total_amount, 'Paid': j.paid, 'Balance': j.balance
+    const transferSheet = fundTransferRows.map((t) => ({
+      Date: t.date,
+      Time: t.time || '',
+      'From Account': t.from_account,
+      'To Account': t.to_account,
+      Type: t.transfer_type,
+      'Reference #': t.reference_number || '-',
+      'Remark / Notes': t.remark || '-',
+      'Recorded By': t.created_by_name || '-',
+      'Amount (SAR)': t.amount
     }))
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(jobRows), "Job Order Report")
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(transferSheet), 'Fund Transfers')
 
-    if (data.expense_report) {
-      const expRows = [
-        { 'Date': 'OPENING BALANCE', 'Description': '', 'Category': '', 'Type': '', 'Amount': data.expense_report.opening_balance },
-        { 'Date': 'CLOSING BALANCE', 'Description': '', 'Category': '', 'Type': '', 'Amount': data.expense_report.closing_balance },
-        ...data.expense_report.expenses.map(e => ({
-          'Date': e.date, 'Description': e.description, 'Category': e.category, 'Type': e.type, 'Amount': e.amount
-        }))
-      ]
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(expRows), "Expense Report")
-    }
+    const customerRows = (data.customers || []).map((c) => ({
+      'Customer ID': `#ID${c.id}`,
+      Name: c.name,
+      Email: c.email,
+      Phone: c.phone,
+      'Total Jobs': c.total_jobs,
+      'Total Revenue': c.total_revenue,
+      Balance: c.balance
+    }))
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(customerRows), 'Customer Report')
 
-    XLSX.writeFile(wb, `ArabSeason_Reports.xlsx`)
+    const vendorRows = (data.vendors || []).map((v) => ({
+      'Vendor ID': `#VET${v.id}`,
+      Name: v.name,
+      'Business Group': v.business_group,
+      Email: v.email,
+      Phone: v.phone,
+      'Total Paid': v.total_paid,
+      Balance: v.balance
+    }))
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(vendorRows), 'Vendor Report')
+
+    const jobRows = (data.jobs || []).map((j) => ({
+      'Job ID': j.order_id || j.id,
+      Title: j.title,
+      Client: j.customer__name,
+      Status: j.status,
+      'Total Value': j.total_amount,
+      Paid: j.paid,
+      Balance: j.balance
+    }))
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(jobRows), 'Job Order Report')
+
+    XLSX.writeFile(wb, `ArabSeason_Cashbook_Reports_${new Date().toISOString().slice(0, 10)}.xlsx`)
   }
 
-  const fmt = (val) => formatCurrency(Number(val) || 0);
-
-  if (loading && !data) return (
-    <div style={{ padding: '2rem', maxWidth: '1450px', margin: '0 auto' }}>
-      <SkeletonLoader type="cards" />
-      <div style={{ marginTop: '2rem' }}>
-        <SkeletonLoader type="table" />
+  if (loading && !data) {
+    return (
+      <div style={{ padding: '2rem', maxWidth: '1450px', margin: '0 auto' }}>
+        <SkeletonLoader type="cards" />
+        <div style={{ marginTop: '2rem' }}>
+          <SkeletonLoader type="table" />
+        </div>
       </div>
-    </div>
-  )
-  if (error && !data) return <div className="error-screen" style={{ textAlign: 'center', padding: '5rem' }}><AlertCircle size={50} color="var(--danger)" /><h2 style={{marginTop: '1rem'}}>{error}</h2><button className="btn btn-primary" style={{marginTop: '1rem'}} onClick={() => fetchReports()}>Try Again</button></div>
-  if (!data) return <div style={{textAlign: 'center', padding: '5rem'}}>No report data found.</div>
+    )
+  }
 
-  // ─── SHARED BRANDED HEADER (print only) ───────────────────────────────────
+  if (error && !data) {
+    return (
+      <div className="error-screen" style={{ textAlign: 'center', padding: '5rem' }}>
+        <AlertCircle size={50} color="var(--danger)" />
+        <h2 style={{ marginTop: '1rem' }}>{error}</h2>
+        <button className="btn btn-primary" style={{ marginTop: '1rem' }} onClick={() => fetchReports()}>
+          Try Again
+        </button>
+      </div>
+    )
+  }
+
+  if (!data) return <div style={{ textAlign: 'center', padding: '5rem' }}>No report data found.</div>
+
   const PrintHeader = ({ title }) => (
     <div className="print-only" style={{ display: 'none' }}>
-      {/* Row 1: Logo left, company details right */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '2.5px solid #334155', paddingBottom: '1rem', marginBottom: '1rem' }}>
         <img src={logo} alt="arabSeason Logo" style={{ height: '60px', width: 'auto' }} />
         <div style={{ textAlign: 'right', fontSize: '9px', lineHeight: '1.6' }}>
@@ -198,7 +341,6 @@ const Reports = () => {
           <div style={{ color: '#3b82f6', fontWeight: '700' }}>ad@arabseason.net &nbsp;•&nbsp; Published: {new Date().toLocaleString()}</div>
         </div>
       </div>
-      {/* Row 2: Report title centered */}
       <div style={{ textAlign: 'center', marginBottom: '1.5rem', paddingTop: '0.5rem' }}>
         <h2 style={{ fontSize: '16px', fontWeight: '900', textDecoration: 'underline', margin: 0, color: '#1e293b' }}>{title}</h2>
       </div>
@@ -214,24 +356,56 @@ const Reports = () => {
     </div>
   )
 
-  const statusColor = (s) => s === 'Completed' ? '#27ae60' : s === 'In Progress' ? '#e67e22' : s === 'Cancelled' ? '#dc2626' : '#64748b'
+  const statusColor = (s) => (s === 'Completed' ? '#27ae60' : s === 'In Progress' ? '#e67e22' : s === 'Cancelled' ? '#dc2626' : '#64748b')
+
+  const cashInTotal = cashInRows.reduce((sum, r) => sum + Number(r.amount || 0), 0)
+  const cashInPetty = cashInRows.filter((r) => !String(r.payment_mode || '').toLowerCase().includes('bank')).reduce((s, r) => s + Number(r.amount || 0), 0)
+  const cashInBank = cashInRows.filter((r) => String(r.payment_mode || '').toLowerCase().includes('bank')).reduce((s, r) => s + Number(r.amount || 0), 0)
+
+  const cashOutTotal = cashOutRows.reduce((sum, r) => sum + Number(r.amount || 0), 0)
+  const cashOutPetty = cashOutRows.filter((r) => !String(r.payment_mode || '').toLowerCase().includes('bank')).reduce((s, r) => s + Number(r.amount || 0), 0)
+  const cashOutBank = cashOutRows.filter((r) => String(r.payment_mode || '').toLowerCase().includes('bank')).reduce((s, r) => s + Number(r.amount || 0), 0)
+
+  const expensesTotal = expenseRows.reduce((sum, r) => sum + Number(r.amount || 0), 0)
+  const expensesDirectTotal = expenseRows.filter((r) => !r.vendor_name).reduce((sum, r) => sum + Number(r.amount || 0), 0)
+  const expensesVendorTotal = expenseRows.filter((r) => Boolean(r.vendor_name)).reduce((sum, r) => sum + Number(r.amount || 0), 0)
+
+  const transfersTotal = fundTransferRows.reduce((sum, r) => sum + Number(r.amount || 0), 0)
+  const transfersBankToCash = fundTransferRows.filter((r) => r.transfer_category === 'bank_to_cash').reduce((s, r) => s + Number(r.amount || 0), 0)
+  const transfersCashToBank = fundTransferRows.filter((r) => r.transfer_category === 'cash_to_bank').reduce((s, r) => s + Number(r.amount || 0), 0)
+  const transfersCashToCash = fundTransferRows.filter((r) => r.transfer_category === 'cash_to_cash').reduce((s, r) => s + Number(r.amount || 0), 0)
+  const transfersBankToBank = fundTransferRows.filter((r) => r.transfer_category === 'bank_to_bank').reduce((s, r) => s + Number(r.amount || 0), 0)
+
+  const tabsConfig = [
+    { id: 'cash_in', label: `Cash In (${cashInRows.length})`, icon: ArrowDownLeft },
+    { id: 'cash_out', label: `Cash Out (${cashOutRows.length})`, icon: ArrowUpRight },
+    { id: 'expenses', label: `Expenses (${expenseRows.length})`, icon: CreditCard },
+    { id: 'fund_transfers', label: `Fund Transfers (${fundTransferRows.length})`, icon: ArrowLeftRight },
+    { id: 'customers', label: 'Customer Report', icon: Users },
+    { id: 'vendors', label: 'Vendor Report', icon: Users },
+    { id: 'jobs', label: 'Job Order Report', icon: Briefcase }
+  ]
 
   return (
     <div className="reports-page academy-style erp-page-container" style={{ width: '100%', maxWidth: '1600px', margin: '0 auto', boxSizing: 'border-box' }}>
-      {/* ── TOP BAR (screen only) ── */}
+      {/* TOP BAR */}
       <div className="no-print">
-        <div className="page-header reports-header-row" style={{ marginBottom: '1.25rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+        <div className="page-header reports-header-row" style={{ marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
           <div>
-            <h2 style={{ fontSize: '1.35rem', fontWeight: '700', margin: 0, letterSpacing: '-0.01em', color: 'var(--text-main)' }}>Reports & Financial Statements</h2>
-            <p style={{ color: 'var(--text-muted)', fontSize: '0.8rem', margin: '0.2rem 0 0' }}>Comprehensive revenue analysis, receivables, disbursements, and ledgers</p>
+            <h2 style={{ fontSize: '1.35rem', fontWeight: '700', margin: 0, letterSpacing: '-0.01em', color: 'var(--text-main)' }}>
+              Reports &amp; Cashbook Statements
+            </h2>
+            <p style={{ color: 'var(--text-muted)', fontSize: '0.8rem', margin: '0.2rem 0 0' }}>
+              Detailed Cash In, Cash Out, Expenses, Fund Transfers, and Account statements
+            </p>
           </div>
           <div className="reports-top-actions" style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
             <button className="btn btn-secondary" onClick={exportToExcel} style={{ borderRadius: 'var(--radius-sm)' }}>
               <FileSpreadsheet size={15} style={{ color: 'var(--success)' }} /> Export Excel
             </button>
-            <button 
-              className="btn btn-primary" 
-              onClick={handleExportPDF} 
+            <button
+              className="btn btn-primary"
+              onClick={handleExportPDF}
               disabled={pdfLoading}
               style={{ borderRadius: 'var(--radius-sm)', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
             >
@@ -240,90 +414,391 @@ const Reports = () => {
           </div>
         </div>
 
-        <div className="glass-panel tabs-scrollable reports-tabs-bar" style={{ display: 'flex', marginBottom: '1.25rem', padding: '0.35rem', background: '#ffffff', gap: '0.35rem', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-color)', overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
-          {[
-            { id: 'overview', label: 'Company Overview', icon: TrendingUp },
-            { id: 'customers', label: 'Customer Report', icon: Users },
-            { id: 'vendors', label: 'Vendor Report', icon: Users },
-            { id: 'jobs', label: 'Job Order Report', icon: Briefcase },
-            { id: 'expenses', label: 'Expense Report', icon: CreditCard }
-          ].map(tab => (
-            <button 
-              key={tab.id} 
-              onClick={() => handleTabChange(tab.id)} 
-              className={`btn ${activeTab === tab.id ? 'btn-primary' : 'btn-secondary'}`} 
-              style={{ 
-                flexShrink: 0, 
-                fontWeight: activeTab === tab.id ? '700' : '500', 
-                whiteSpace: 'nowrap', 
-                fontSize: '0.8rem', 
-                padding: '0.4rem 0.8rem',
+        {/* 4 CASHBOOK REPORT SECTIONS + ACCOUNT REPORTS TABS */}
+        <div className="glass-panel tabs-scrollable reports-tabs-bar" style={{ display: 'flex', marginBottom: '1rem', padding: '0.35rem', background: '#ffffff', gap: '0.35rem', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-color)', overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+          {tabsConfig.map((tab) => (
+            <button
+              key={tab.id}
+              onClick={() => handleTabChange(tab.id)}
+              className={`btn ${activeTab === tab.id ? 'btn-primary' : 'btn-secondary'}`}
+              style={{
+                flexShrink: 0,
+                fontWeight: activeTab === tab.id ? '700' : '500',
+                whiteSpace: 'nowrap',
+                fontSize: '0.8rem',
+                padding: '0.45rem 0.85rem',
                 borderRadius: 'var(--radius-sm)',
-                border: activeTab === tab.id ? 'none' : '1px solid transparent'
+                border: activeTab === tab.id ? 'none' : '1px solid transparent',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.35rem'
               }}
             >
               <tab.icon size={14} /> {tab.label}
             </button>
           ))}
         </div>
+
+        {/* UNIFIED FILTER BAR FOR CASHBOOK REPORTS */}
+        {CASHBOOK_TAB_IDS.includes(activeTab) && (
+          <div
+            className="glass-panel"
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '0.75rem',
+              padding: '0.75rem 1rem',
+              marginBottom: '1.25rem',
+              background: '#ffffff',
+              borderRadius: 'var(--radius-sm)',
+              border: '1px solid #e2e8f0'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <input
+                type="date"
+                className="input-field"
+                value={dateRange.start}
+                onChange={(e) => setDateRange((prev) => ({ ...prev, start: e.target.value }))}
+                aria-label="Start Date"
+                style={{ width: 'auto', fontSize: '0.8rem', padding: '0.4rem 0.65rem' }}
+              />
+              <span style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: '600' }}>to</span>
+              <input
+                type="date"
+                className="input-field"
+                value={dateRange.end}
+                onChange={(e) => setDateRange((prev) => ({ ...prev, end: e.target.value }))}
+                aria-label="End Date"
+                style={{ width: 'auto', fontSize: '0.8rem', padding: '0.4rem 0.65rem' }}
+              />
+              <button type="button" className="btn btn-primary" onClick={handleDateFilter} style={{ fontSize: '0.78rem', padding: '0.42rem 0.85rem' }}>
+                Apply
+              </button>
+              {(dateRange.start || dateRange.end || searchQuery || modeFilter !== 'All') && (
+                <button type="button" className="btn btn-secondary" onClick={handleResetFilters} style={{ fontSize: '0.78rem', padding: '0.42rem 0.85rem' }}>
+                  Reset
+                </button>
+              )}
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', flex: '1 1 280px', justifyContent: 'flex-end' }}>
+              {(activeTab === 'cash_in' || activeTab === 'cash_out') && (
+                <select
+                  className="input-field"
+                  value={modeFilter}
+                  onChange={(e) => setModeFilter(e.target.value)}
+                  aria-label="Payment Mode"
+                  style={{ width: 'auto', minWidth: '140px', fontSize: '0.8rem', padding: '0.4rem 0.65rem' }}
+                >
+                  <option value="All">All Channels</option>
+                  <option value="Petty Cash">Petty Cash</option>
+                  <option value="Bank Transfer">Bank Transfer</option>
+                </select>
+              )}
+              <div style={{ position: 'relative', minWidth: '220px', flex: '0 1 280px' }}>
+                <Search size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
+                <input
+                  type="text"
+                  className="input-field"
+                  placeholder="Search party, remark, category, ref..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  style={{ width: '100%', paddingLeft: '30px', fontSize: '0.8rem' }}
+                />
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* ══════════════════════════════════════════════════════
-          TAB 1 — COMPANY OVERVIEW
+          TAB 1 — CASH IN REPORT
       ══════════════════════════════════════════════════════ */}
-      {activeTab === 'overview' && (
+      {activeTab === 'cash_in' && (
         <div className="animate-fade-in">
-          <PrintHeader title="Corporate Performance Overview" />
-
-          {/* Chart (screen) */}
-          <div className="glass-panel no-print" style={{ padding: '2.5rem' }}>
-            <h3 style={{fontWeight: '900', marginBottom: '2rem'}}>Revenue Analysis</h3>
-            <div style={{ height: '400px' }}>
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={monthlySummary}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#eee" />
-                  <XAxis dataKey="name" /><YAxis /><Tooltip /><Legend />
-                  <Line type="monotone" dataKey="revenue" stroke="var(--primary)" strokeWidth={4} />
-                  <Line type="monotone" dataKey="expenses" stroke="var(--danger)" strokeWidth={4} />
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-
-          {/* PDF-only data table (replaces unrenderable canvas) */}
-          <div className="print-only" style={{ display: 'none', marginTop: '1.5rem' }}>
-            <h3 style={{ fontWeight: '900', marginBottom: '1rem', color: '#1e293b' }}>Monthly Financial Performance Summary</h3>
-            <div style={{ border: '1px solid #e2e8f0', borderRadius: '12px', overflow: 'hidden' }}>
-              <table className="corporate-statement-table" style={{ width: '100%', borderCollapse: 'collapse', tableLayout: 'fixed' }}>
+          <PrintHeader title="Cashbook Cash In Report" />
+          <ReportKpiStrip
+            cards={[
+              { label: 'Total Cash In', value: isAdmin ? fmt(cashInTotal) : '****', color: '#059669' },
+              { label: 'Petty Cash Inflows', value: isAdmin ? fmt(cashInPetty) : '****', color: '#0f172a' },
+              { label: 'Bank Inflows', value: isAdmin ? fmt(cashInBank) : '****', color: '#2563eb' },
+              { label: 'Cash In Entries', value: cashInRows.length, color: '#334155' }
+            ]}
+          />
+          <h3 className="no-print" style={{ fontWeight: '900', marginBottom: '1rem' }}>Detailed Cash In Report</h3>
+          <div style={{ border: '1px solid #e2e8f0', borderRadius: '12px', overflowX: 'auto', background: '#ffffff' }}>
+            <table className="corporate-statement-table" style={{ width: '100%', borderCollapse: 'collapse', minWidth: '880px' }}>
               <thead>
                 <tr>
-                  <th style={{ textAlign: 'left', width: '22%' }}>MONTH</th>
-                  <th style={{ textAlign: 'right', width: '26%', whiteSpace: 'nowrap' }}>REVENUE (SAR)</th>
-                  <th style={{ textAlign: 'right', width: '26%', whiteSpace: 'nowrap' }}>EXPENSES (SAR)</th>
-                  <th style={{ textAlign: 'right', width: '26%', whiteSpace: 'nowrap' }}>NET PROFIT (SAR)</th>
+                  <th style={{ width: '105px', textAlign: 'center' }}>DATE</th>
+                  <th style={{ textAlign: 'left' }}>PARTY / PAYER</th>
+                  <th style={{ textAlign: 'left' }}>CATEGORY</th>
+                  <th style={{ textAlign: 'left' }}>JOB ORDER</th>
+                  <th style={{ textAlign: 'left' }}>PAYMENT CHANNEL</th>
+                  <th style={{ textAlign: 'left' }}>DESCRIPTION / REMARK</th>
+                  <th style={{ textAlign: 'center', width: '110px' }}>REF #</th>
+                  <th style={{ textAlign: 'right', width: '145px', whiteSpace: 'nowrap' }}>AMOUNT (SAR)</th>
                 </tr>
               </thead>
               <tbody>
-                {monthlySummary.map((m, i) => (
-                  <tr key={i} style={{ background: i % 2 === 0 ? '#fff' : '#f9fafb', borderBottom: '1px solid #eee' }}>
-                    <td style={{ textAlign: 'left', fontWeight: '800' }}>{m.month}</td>
-                    <td style={{ textAlign: 'right', fontWeight: '700', color: '#059669', whiteSpace: 'nowrap' }}>{fmt(m.revenue)}</td>
-                    <td style={{ textAlign: 'right', fontWeight: '700', color: '#dc2626', whiteSpace: 'nowrap' }}>{fmt(m.expenses)}</td>
-                    <td style={{ textAlign: 'right', fontWeight: '900', color: m.profit >= 0 ? '#3b82f6' : '#ef4444', whiteSpace: 'nowrap' }}>{fmt(m.profit)}</td>
+                {cashInRows.length > 0 ? (
+                  cashInRows.map((row, i) => (
+                    <tr key={row.id || i} style={{ background: i % 2 === 0 ? '#fff' : '#f9fafb', borderBottom: '1px solid #eee' }}>
+                      <td style={{ textAlign: 'center', fontWeight: '700', color: '#64748b', whiteSpace: 'nowrap' }}>{row.date}</td>
+                      <td style={{ textAlign: 'left', fontWeight: '800', color: '#0f172a' }}>{row.party_name}</td>
+                      <td style={{ textAlign: 'left', fontSize: '0.85rem' }}>{row.category || '-'}</td>
+                      <td style={{ textAlign: 'left', fontSize: '0.82rem', fontFamily: 'monospace' }}>{row.job_order_number || '-'}</td>
+                      <td style={{ textAlign: 'left', fontSize: '0.83rem' }}>
+                        <span style={{ fontWeight: '700' }}>{row.payment_mode}</span>
+                        {row.account_name ? <span style={{ color: '#64748b' }}> ({row.account_name})</span> : null}
+                      </td>
+                      <td style={{ textAlign: 'left', fontSize: '0.85rem', color: '#334155' }}>{row.remark || '-'}</td>
+                      <td style={{ textAlign: 'center', fontSize: '0.8rem', fontFamily: 'monospace', color: '#64748b' }}>{row.reference_number || '-'}</td>
+                      <td style={{ textAlign: 'right', fontWeight: '900', color: '#059669', whiteSpace: 'nowrap' }}>+{fmt(row.amount)}</td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan="8" style={{ textAlign: 'center', padding: '3rem', color: '#94a3b8', fontStyle: 'italic' }}>
+                      No Cash In entries found matching the current filters.
+                    </td>
                   </tr>
-                ))}
+                )}
               </tbody>
+              {cashInRows.length > 0 && (
+                <tfoot>
+                  <tr style={{ background: '#f8fafc', borderTop: '2px solid #cbd5e1' }}>
+                    <td colSpan="7" style={{ textAlign: 'right', fontWeight: '900', padding: '0.85rem 1rem', color: '#0f172a' }}>
+                      TOTAL CASH IN ({cashInRows.length} entries)
+                    </td>
+                    <td style={{ textAlign: 'right', fontWeight: '900', padding: '0.85rem 1rem', color: '#059669', whiteSpace: 'nowrap' }}>
+                      {fmt(cashInTotal)}
+                    </td>
+                  </tr>
+                </tfoot>
+              )}
             </table>
-            </div>
           </div>
           <PrintFooter />
         </div>
       )}
 
-
+      {/* ══════════════════════════════════════════════════════
+          TAB 2 — CASH OUT REPORT
+      ══════════════════════════════════════════════════════ */}
+      {activeTab === 'cash_out' && (
+        <div className="animate-fade-in">
+          <PrintHeader title="Cashbook Cash Out Report" />
+          <ReportKpiStrip
+            cards={[
+              { label: 'Total Cash Out', value: isAdmin ? fmt(cashOutTotal) : '****', color: '#dc2626' },
+              { label: 'Petty Cash Outflows', value: isAdmin ? fmt(cashOutPetty) : '****', color: '#0f172a' },
+              { label: 'Bank Outflows', value: isAdmin ? fmt(cashOutBank) : '****', color: '#2563eb' },
+              { label: 'Cash Out Entries', value: cashOutRows.length, color: '#334155' }
+            ]}
+          />
+          <h3 className="no-print" style={{ fontWeight: '900', marginBottom: '1rem' }}>Detailed Cash Out Report</h3>
+          <div style={{ border: '1px solid #e2e8f0', borderRadius: '12px', overflowX: 'auto', background: '#ffffff' }}>
+            <table className="corporate-statement-table" style={{ width: '100%', borderCollapse: 'collapse', minWidth: '900px' }}>
+              <thead>
+                <tr>
+                  <th style={{ width: '105px', textAlign: 'center' }}>DATE</th>
+                  <th style={{ textAlign: 'left' }}>PAYEE / ENTITY</th>
+                  <th style={{ textAlign: 'left', width: '120px' }}>TYPE</th>
+                  <th style={{ textAlign: 'left' }}>CATEGORY</th>
+                  <th style={{ textAlign: 'left' }}>JOB ORDER</th>
+                  <th style={{ textAlign: 'left' }}>PAYMENT CHANNEL</th>
+                  <th style={{ textAlign: 'left' }}>DESCRIPTION / REMARK</th>
+                  <th style={{ textAlign: 'right', width: '145px', whiteSpace: 'nowrap' }}>AMOUNT (SAR)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {cashOutRows.length > 0 ? (
+                  cashOutRows.map((row, i) => (
+                    <tr key={row.id || i} style={{ background: i % 2 === 0 ? '#fff' : '#f9fafb', borderBottom: '1px solid #eee' }}>
+                      <td style={{ textAlign: 'center', fontWeight: '700', color: '#64748b', whiteSpace: 'nowrap' }}>{row.date}</td>
+                      <td style={{ textAlign: 'left', fontWeight: '800', color: '#0f172a' }}>{row.party_name}</td>
+                      <td style={{ textAlign: 'left', fontSize: '0.8rem', fontWeight: '700', color: '#6366f1' }}>{row.debit_type || 'Expense'}</td>
+                      <td style={{ textAlign: 'left', fontSize: '0.85rem' }}>{row.category || '-'}</td>
+                      <td style={{ textAlign: 'left', fontSize: '0.82rem', fontFamily: 'monospace' }}>{row.job_order_number || '-'}</td>
+                      <td style={{ textAlign: 'left', fontSize: '0.83rem' }}>
+                        <span style={{ fontWeight: '700' }}>{row.payment_mode}</span>
+                        {row.account_name ? <span style={{ color: '#64748b' }}> ({row.account_name})</span> : null}
+                      </td>
+                      <td style={{ textAlign: 'left', fontSize: '0.85rem', color: '#334155' }}>{row.remark || '-'}</td>
+                      <td style={{ textAlign: 'right', fontWeight: '900', color: '#dc2626', whiteSpace: 'nowrap' }}>-{fmt(row.amount)}</td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan="8" style={{ textAlign: 'center', padding: '3rem', color: '#94a3b8', fontStyle: 'italic' }}>
+                      No Cash Out entries found matching the current filters.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+              {cashOutRows.length > 0 && (
+                <tfoot>
+                  <tr style={{ background: '#f8fafc', borderTop: '2px solid #cbd5e1' }}>
+                    <td colSpan="7" style={{ textAlign: 'right', fontWeight: '900', padding: '0.85rem 1rem', color: '#0f172a' }}>
+                      TOTAL CASH OUT ({cashOutRows.length} entries)
+                    </td>
+                    <td style={{ textAlign: 'right', fontWeight: '900', padding: '0.85rem 1rem', color: '#dc2626', whiteSpace: 'nowrap' }}>
+                      {fmt(cashOutTotal)}
+                    </td>
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+          <PrintFooter />
+        </div>
+      )}
 
       {/* ══════════════════════════════════════════════════════
-          TAB 3 — CUSTOMER REPORT
+          TAB 3 — EXPENSES REPORT
+      ══════════════════════════════════════════════════════ */}
+      {activeTab === 'expenses' && data.expense_report && (
+        <div className="animate-fade-in">
+          <PrintHeader title="Cashbook Expenses Report" />
+          <ReportKpiStrip
+            cards={[
+              { label: 'Total Expenses (Period)', value: isAdmin ? fmt(expensesTotal) : '****', color: '#dc2626' },
+              { label: 'Company / Direct Expenses', value: isAdmin ? fmt(expensesDirectTotal) : '****', color: '#0f172a' },
+              { label: 'Vendor Expenses', value: isAdmin ? fmt(expensesVendorTotal) : '****', color: '#6366f1' },
+              { label: 'Expense Records', value: expenseRows.length, color: '#334155' }
+            ]}
+          />
+          <h3 className="no-print" style={{ fontWeight: '900', marginBottom: '1rem' }}>Detailed Expenses Report</h3>
+          <div style={{ border: '1px solid #e2e8f0', borderRadius: '12px', overflowX: 'auto', background: '#ffffff' }}>
+            <table className="corporate-statement-table" style={{ width: '100%', borderCollapse: 'collapse', minWidth: '880px' }}>
+              <thead>
+                <tr>
+                  <th style={{ width: '105px', textAlign: 'center' }}>DATE</th>
+                  <th style={{ textAlign: 'left' }}>DESCRIPTION</th>
+                  <th style={{ textAlign: 'left' }}>CATEGORY</th>
+                  <th style={{ textAlign: 'left' }}>TYPE</th>
+                  <th style={{ textAlign: 'left' }}>VENDOR</th>
+                  <th style={{ textAlign: 'left' }}>JOB ORDER</th>
+                  <th style={{ textAlign: 'left', width: '110px' }}>RECORDED BY</th>
+                  <th style={{ textAlign: 'right', width: '145px', whiteSpace: 'nowrap' }}>AMOUNT (SAR)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {expenseRows.length > 0 ? (
+                  expenseRows.map((exp, i) => (
+                    <tr key={exp.id || i} style={{ background: i % 2 === 0 ? '#fff' : '#f9fafb', borderBottom: '1px solid #eee' }}>
+                      <td style={{ textAlign: 'center', fontWeight: '700', color: '#64748b', whiteSpace: 'nowrap' }}>{exp.date}</td>
+                      <td style={{ textAlign: 'left', fontWeight: '800', color: '#0f172a' }}>{exp.description}</td>
+                      <td style={{ textAlign: 'left', fontSize: '0.85rem' }}>{exp.category || '-'}</td>
+                      <td style={{ textAlign: 'left', fontSize: '0.83rem', fontWeight: '700', color: '#6366f1' }}>{exp.type || '-'}</td>
+                      <td style={{ textAlign: 'left', fontSize: '0.85rem' }}>{exp.vendor_name || '-'}</td>
+                      <td style={{ textAlign: 'left', fontSize: '0.82rem', fontFamily: 'monospace' }}>{exp.job_order_number || '-'}</td>
+                      <td style={{ textAlign: 'left', fontSize: '0.82rem', color: '#64748b' }}>{exp.created_by_name || '-'}</td>
+                      <td style={{ textAlign: 'right', fontWeight: '900', color: '#dc2626', whiteSpace: 'nowrap' }}>{fmt(exp.amount)}</td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan="8" style={{ textAlign: 'center', padding: '3rem', color: '#94a3b8', fontStyle: 'italic' }}>
+                      No expenses found matching the current filters.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+              {expenseRows.length > 0 && (
+                <tfoot>
+                  <tr style={{ background: '#f8fafc', borderTop: '2px solid #cbd5e1' }}>
+                    <td colSpan="7" style={{ textAlign: 'right', fontWeight: '900', padding: '0.85rem 1rem', color: '#0f172a' }}>
+                      TOTAL EXPENSES ({expenseRows.length} entries)
+                    </td>
+                    <td style={{ textAlign: 'right', fontWeight: '900', padding: '0.85rem 1rem', color: '#dc2626', whiteSpace: 'nowrap' }}>
+                      {fmt(expensesTotal)}
+                    </td>
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+          <PrintFooter />
+        </div>
+      )}
+
+      {/* ══════════════════════════════════════════════════════
+          TAB 4 — FUND TRANSFERS REPORT
+      ══════════════════════════════════════════════════════ */}
+      {activeTab === 'fund_transfers' && (
+        <div className="animate-fade-in">
+          <PrintHeader title="Cashbook Fund Transfers Report" />
+          <ReportKpiStrip
+            cards={[
+              { label: 'Total Transfer Volume', value: isAdmin ? fmt(transfersTotal) : '****', color: '#2563eb' },
+              { label: 'Bank ➔ Cash', value: isAdmin ? fmt(transfersBankToCash) : '****', color: '#059669' },
+              { label: 'Cash ➔ Bank', value: isAdmin ? fmt(transfersCashToBank) : '****', color: '#0f172a' },
+              { label: 'Petty Cash ➔ Petty Cash', value: isAdmin ? fmt(transfersCashToCash) : '****', color: '#7c3aed' },
+              { label: 'Bank ➔ Bank', value: isAdmin ? fmt(transfersBankToBank) : '****', color: '#0284c7' }
+            ]}
+          />
+          <h3 className="no-print" style={{ fontWeight: '900', marginBottom: '1rem' }}>Detailed Fund Transfers Report</h3>
+          <div style={{ border: '1px solid #e2e8f0', borderRadius: '12px', overflowX: 'auto', background: '#ffffff' }}>
+            <table className="corporate-statement-table" style={{ width: '100%', borderCollapse: 'collapse', minWidth: '880px' }}>
+              <thead>
+                <tr>
+                  <th style={{ width: '105px', textAlign: 'center' }}>DATE</th>
+                  <th style={{ textAlign: 'left' }}>FROM ACCOUNT</th>
+                  <th style={{ textAlign: 'left' }}>TO ACCOUNT</th>
+                  <th style={{ textAlign: 'left', width: '140px' }}>TRANSFER TYPE</th>
+                  <th style={{ textAlign: 'center', width: '115px' }}>REF #</th>
+                  <th style={{ textAlign: 'left' }}>DESCRIPTION / NOTES</th>
+                  <th style={{ textAlign: 'left', width: '110px' }}>RECORDED BY</th>
+                  <th style={{ textAlign: 'right', width: '145px', whiteSpace: 'nowrap' }}>AMOUNT (SAR)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {fundTransferRows.length > 0 ? (
+                  fundTransferRows.map((row, i) => (
+                    <tr key={row.id || i} style={{ background: i % 2 === 0 ? '#fff' : '#f9fafb', borderBottom: '1px solid #eee' }}>
+                      <td style={{ textAlign: 'center', fontWeight: '700', color: '#64748b', whiteSpace: 'nowrap' }}>{row.date}</td>
+                      <td style={{ textAlign: 'left', fontWeight: '800', color: '#dc2626' }}>{row.from_account}</td>
+                      <td style={{ textAlign: 'left', fontWeight: '800', color: '#059669' }}>{row.to_account}</td>
+                      <td style={{ textAlign: 'left', fontSize: '0.83rem', fontWeight: '700', color: '#2563eb' }}>{row.transfer_type || 'Internal Transfer'}</td>
+                      <td style={{ textAlign: 'center', fontSize: '0.8rem', fontFamily: 'monospace', color: '#64748b' }}>{row.reference_number || '-'}</td>
+                      <td style={{ textAlign: 'left', fontSize: '0.85rem', color: '#334155' }}>{row.remark || '-'}</td>
+                      <td style={{ textAlign: 'left', fontSize: '0.82rem', color: '#64748b' }}>{row.created_by_name || '-'}</td>
+                      <td style={{ textAlign: 'right', fontWeight: '900', color: '#0f172a', whiteSpace: 'nowrap' }}>{fmt(row.amount)}</td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan="8" style={{ textAlign: 'center', padding: '3rem', color: '#94a3b8', fontStyle: 'italic' }}>
+                      No Fund Transfers found matching the current filters.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+              {fundTransferRows.length > 0 && (
+                <tfoot>
+                  <tr style={{ background: '#f8fafc', borderTop: '2px solid #cbd5e1' }}>
+                    <td colSpan="7" style={{ textAlign: 'right', fontWeight: '900', padding: '0.85rem 1rem', color: '#0f172a' }}>
+                      TOTAL TRANSFERRED ({fundTransferRows.length} transfers)
+                    </td>
+                    <td style={{ textAlign: 'right', fontWeight: '900', padding: '0.85rem 1rem', color: '#2563eb', whiteSpace: 'nowrap' }}>
+                      {fmt(transfersTotal)}
+                    </td>
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+          <PrintFooter />
+        </div>
+      )}
+
+      {/* ══════════════════════════════════════════════════════
+          TAB 5 — CUSTOMER REPORT
       ══════════════════════════════════════════════════════ */}
       {activeTab === 'customers' && (
         <div className="animate-fade-in">
@@ -366,7 +841,7 @@ const Reports = () => {
       )}
 
       {/* ══════════════════════════════════════════════════════
-          TAB 4 — VENDOR REPORT
+          TAB 6 — VENDOR REPORT
       ══════════════════════════════════════════════════════ */}
       {activeTab === 'vendors' && (
         <div className="animate-fade-in">
@@ -409,26 +884,23 @@ const Reports = () => {
       )}
 
       {/* ══════════════════════════════════════════════════════
-          TAB 5 — JOB ORDER REPORT
+          TAB 7 — JOB ORDER REPORT
       ══════════════════════════════════════════════════════ */}
       {activeTab === 'jobs' && (
         <div className="animate-fade-in">
           <PrintHeader title={selectedJobId && jobPL ? `Project P&L: ${jobPL.title}` : 'Job Order Performance Record'} />
 
-          {/* Job selector (screen only) */}
-          <div className="no-print" style={{ marginBottom: '2rem', display: 'flex', alignItems: 'center', gap: '1rem' }}>
-            <div style={{fontWeight: '800'}}>Single Project:</div>
-            <select className="input-field" style={{ width: '380px' }} value={selectedJobId} onChange={handleJobChange}>
+          <div className="no-print" style={{ marginBottom: '2rem', display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+            <div style={{ fontWeight: '800' }}>Single Project:</div>
+            <select className="input-field" style={{ width: '380px', maxWidth: '100%' }} value={selectedJobId} onChange={handleJobChange}>
               <option value="">-- ALL PROJECTS --</option>
-              {(data.jobs || []).map(j => <option key={j.id} value={j.id}>{j.order_id} • {j.title}</option>)}
+              {(data.jobs || []).map((j) => <option key={j.id} value={j.id}>{j.order_id} • {j.title}</option>)}
             </select>
             {loadingPL && <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Loading…</span>}
           </div>
 
-          {/* ── Single project P&L ── */}
           {jobPL ? (
             <>
-              {/* Client info header (always visible, critical for PDF) */}
               <div style={{ display: 'flex', gap: '1rem', marginBottom: '1.5rem', flexWrap: 'wrap' }}>
                 {[
                   { label: 'Project ID', val: jobPL.job_id ? `#JOB${jobPL.job_id}` : '—' },
@@ -443,23 +915,16 @@ const Reports = () => {
                 ))}
               </div>
 
-              {/* P&L KPI cards */}
-              <div className="glass-panel" style={{ padding: '2.5rem', display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '1.5rem', border: '1px solid #eee' }}>
-                {[
-                  { l: 'Contract Value', v: jobPL.contract_total, c: '#1e293b' },
-                  { l: 'Revenue Received', v: jobPL.revenue, c: '#059669' },
-                  { l: 'Total Expenses', v: jobPL.expenses, c: '#dc2626' },
-                  { l: 'Net Profit', v: jobPL.profit, c: jobPL.profit >= 0 ? '#3b82f6' : '#ef4444' }
-                ].map((x, i) => (
-                  <div key={i} style={{ textAlign: 'center', borderRight: i < 3 ? '1px solid #eee' : 'none' }}>
-                    <div style={{ fontSize: '0.7rem', fontWeight: '900', color: '#64748b' }}>{x.l.toUpperCase()}</div>
-                    <div style={{ fontSize: '1.7rem', fontWeight: '900', color: x.c, whiteSpace: 'nowrap' }}>{isAdmin ? fmt(x.v || 0) : '****'}</div>
-                  </div>
-                ))}
-              </div>
+              <ReportKpiStrip
+                cards={[
+                  { label: 'Contract Value', value: isAdmin ? fmt(jobPL.contract_total || 0) : '****', color: '#1e293b' },
+                  { label: 'Revenue Received', value: isAdmin ? fmt(jobPL.revenue || 0) : '****', color: '#059669' },
+                  { label: 'Total Expenses', value: isAdmin ? fmt(jobPL.expenses || 0) : '****', color: '#dc2626' },
+                  { label: 'Net Profit', value: isAdmin ? fmt(jobPL.profit || 0) : '****', color: jobPL.profit >= 0 ? '#3b82f6' : '#ef4444' }
+                ]}
+              />
             </>
           ) : (
-            /* ── All projects table ── */
             <>
               <h3 className="no-print" style={{ fontWeight: '900', marginBottom: '1.5rem' }}>Master Project List</h3>
               <div style={{ border: '1px solid #e2e8f0', borderRadius: '12px', overflow: 'hidden' }}>
@@ -501,66 +966,6 @@ const Reports = () => {
           <PrintFooter />
         </div>
       )}
-
-      {/* ══════════════════════════════════════════════════════
-          TAB 6 — EXPENSE REPORT
-      ══════════════════════════════════════════════════════ */}
-      {activeTab === 'expenses' && data.expense_report && (
-        <div className="animate-fade-in">
-          <PrintHeader title="Corporate Expense & Financial Statement" />
-          
-          <h3 className="no-print" style={{ fontWeight: '900', marginBottom: '1.5rem' }}>Financial Overview</h3>
-          
-          <div className="glass-panel" style={{ padding: '2.5rem', display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '1.5rem', border: '1px solid #eee', marginBottom: '2rem' }}>
-            <div style={{ textAlign: 'center', borderRight: '1px solid #eee' }}>
-              <div style={{ fontSize: '0.8rem', fontWeight: '900', color: '#64748b' }}>OPENING BALANCE</div>
-              <div style={{ fontSize: '1.7rem', fontWeight: '900', color: '#3b82f6', whiteSpace: 'nowrap' }}>{isAdmin ? fmt(data.expense_report.opening_balance) : '****'}</div>
-            </div>
-            <div style={{ textAlign: 'center', borderRight: '1px solid #eee' }}>
-              <div style={{ fontSize: '0.8rem', fontWeight: '900', color: '#64748b' }}>TOTAL EXPENSES (PERIOD)</div>
-              <div style={{ fontSize: '1.7rem', fontWeight: '900', color: '#dc2626', whiteSpace: 'nowrap' }}>
-                {isAdmin ? fmt(data.expense_report.expenses.reduce((sum, e) => sum + Number(e.amount), 0)) : '****'}
-              </div>
-            </div>
-            <div style={{ textAlign: 'center' }}>
-              <div style={{ fontSize: '0.8rem', fontWeight: '900', color: '#64748b' }}>CLOSING BANK BALANCE</div>
-              <div style={{ fontSize: '1.7rem', fontWeight: '900', color: data.expense_report.closing_balance >= 0 ? '#059669' : '#ef4444', whiteSpace: 'nowrap' }}>{isAdmin ? fmt(data.expense_report.closing_balance) : '****'}</div>
-            </div>
-          </div>
-
-          <h3 className="no-print" style={{ fontWeight: '900', marginBottom: '1.5rem' }}>Detailed Expenditure List</h3>
-          <div style={{ border: '1px solid #e2e8f0', borderRadius: '12px', overflow: 'hidden' }}>
-            <table className="corporate-statement-table" style={{ width: '100%', borderCollapse: 'collapse', tableLayout: 'fixed' }}>
-              <thead>
-                <tr>
-                  <th style={{ width: '95px', textAlign: 'center' }}>DATE</th>
-                  <th style={{ textAlign: 'left', width: '32%' }}>DESCRIPTION</th>
-                  <th style={{ textAlign: 'left', width: '18%' }}>CATEGORY</th>
-                  <th style={{ textAlign: 'left', width: '16%' }}>TYPE</th>
-                  <th style={{ textAlign: 'right', width: '20%', whiteSpace: 'nowrap' }}>AMOUNT (SAR)</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(data.expense_report.expenses || []).length > 0 ? (data.expense_report.expenses || []).map((exp, i) => (
-                  <tr key={i} style={{ background: i % 2 === 0 ? '#fff' : '#f9fafb', borderBottom: '1px solid #eee' }}>
-                    <td style={{ textAlign: 'center', fontWeight: '700', color: '#64748b' }}>{exp.date}</td>
-                    <td style={{ textAlign: 'left', fontWeight: '800' }}>{exp.description}</td>
-                    <td style={{ textAlign: 'left', fontSize: '0.85rem' }}>{exp.category || '-'}</td>
-                    <td style={{ textAlign: 'left', fontSize: '0.85rem', color: '#6366f1' }}>{exp.type || '-'}</td>
-                    <td style={{ textAlign: 'right', fontWeight: '900', color: '#dc2626', whiteSpace: 'nowrap' }}>{fmt(exp.amount)}</td>
-                  </tr>
-                )) : (
-                  <tr>
-                    <td colSpan="5" style={{ textAlign: 'center', padding: '3rem', color: '#94a3b8', fontStyle: 'italic' }}>No expenses found matching the current criteria.</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-          <PrintFooter />
-        </div>
-      )}
-
     </div>
   )
 }

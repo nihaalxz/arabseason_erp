@@ -7,6 +7,7 @@ import {
   Wallet
 } from 'lucide-react';
 import GooeyMenu from './GooeyMenu';
+import { isUserAdmin, isUserCashStaff } from '../../../constants/permissions';
 
 /**
  * CredPageHeader (Task 1)
@@ -41,10 +42,10 @@ const CredPageHeader = ({
       return {};
     }
   })();
-  const isAdmin = user.role === 'Admin' || user.is_admin || user.is_superuser;
+  const isAdmin = isUserAdmin(user);
   const isCashStaff = typeof propIsCashStaff === 'boolean'
     ? propIsCashStaff
-    : (Boolean(user.is_cash_staff || user.access_list?.includes('cash_staff') || user.access_list?.includes('cashbook_staff')) && !isAdmin);
+    : isUserCashStaff(user);
   // Build normalized options for scope dropdown
   const normalizedScopeOptions = scopeOptions.length > 0 
     ? scopeOptions 

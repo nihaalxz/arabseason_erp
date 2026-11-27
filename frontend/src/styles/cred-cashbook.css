@@ -679,6 +679,18 @@
   transform: translateY(-1px);
 }
 
+.cred-money-card.is-active,
+.cred-money-card[aria-pressed="true"] {
+  border: 1.5px solid #0A0A0A !important;
+}
+
+[data-theme='dark'] .cred-money-card.is-active,
+.cashbook-dark .cred-money-card.is-active,
+[data-theme='dark'] .cred-money-card[aria-pressed="true"],
+.cashbook-dark .cred-money-card[aria-pressed="true"] {
+  border: 1.5px solid #FFFFFF !important;
+}
+
 .cred-money-card-header {
   display: flex;
   align-items: center;
@@ -1276,14 +1288,14 @@
     box-shadow: none !important;
   }
 
-  /* Active KPI card subtle border */
+  /* Active KPI card subtle thin black border */
   .cred-money-card.is-active,
   .cred-money-card[aria-pressed="true"],
   .cred-card-carousel .cred-money-card.is-active,
   .cred-card-carousel .cred-money-card[aria-pressed="true"],
   .cred-money-cards-scroll .cred-money-card.is-active,
   .cred-money-cards-scroll .cred-money-card[aria-pressed="true"] {
-    border: 1px solid var(--border, #E4E4E4) !important;
+    border: 1.5px solid #0A0A0A !important;
   }
 
   [data-theme='dark'] .cred-money-card.is-active,
@@ -1294,7 +1306,7 @@
   .cashbook-dark .cred-card-carousel .cred-money-card.is-active,
   [data-theme='dark'] .cred-card-carousel .cred-money-card[aria-pressed="true"],
   .cashbook-dark .cred-card-carousel .cred-money-card[aria-pressed="true"] {
-    border-color: #2e323a !important;
+    border: 1.5px solid #FFFFFF !important;
   }
 
   /* TASK 2: Dashboard Table Card Wrapper removal on mobile */

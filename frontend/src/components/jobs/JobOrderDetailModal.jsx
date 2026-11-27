@@ -20,10 +20,17 @@ import {
   Eye,
   Paperclip,
   Clock,
-  AlertCircle
+  AlertCircle,
+  XCircle,
+  RotateCcw
 } from 'lucide-react'
 import api from '../../api'
 import { showSuccess, showError, showToast } from '../../utils/swal'
+import {
+  requiresCancellationApproval,
+  isCancellationPending,
+  canRespondToCancellation
+} from '../../utils/jobCancellation'
 
 export default function JobOrderDetailModal({
   isOpen,
@@ -32,6 +39,10 @@ export default function JobOrderDetailModal({
   currentUser = null,
   onUpdateJob = null,
   onEditOrder = null,
+  onCancelOrder = null,
+  onApproveCancellation = null,
+  onRejectCancellation = null,
+  onRestoreOrder = null,
   isDarkMode = false
 }) {
   const [activeJob, setActiveJob] = useState(job)
@@ -269,6 +280,22 @@ export default function JobOrderDetailModal({
             >
               {stBadge.label}
             </span>
+            {isCancellationPending(activeJob) && (
+              <span
+                style={{
+                  fontSize: '10px',
+                  fontWeight: 600,
+                  padding: '2px 8px',
+                  borderRadius: '9999px',
+                  backgroundColor: '#fef3c7',
+                  color: '#b45309',
+                  border: '1px solid #fde68a',
+                  whiteSpace: 'nowrap'
+                }}
+              >
+                Cancel Requested
+              </span>
+            )}
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
@@ -355,6 +382,118 @@ export default function JobOrderDetailModal({
               >
                 <Edit3 size={13} strokeWidth={2} />
                 <span>Edit</span>
+              </button>
+            )}
+
+            {/* Assigner Cancel Request Decision Buttons */}
+            {canRespondToCancellation(activeJob, currentUser) && onApproveCancellation && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onApproveCancellation(activeJob)}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                    height: '32px',
+                    padding: '0 13px',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    borderRadius: '9999px',
+                    border: 'none',
+                    backgroundColor: '#10b981',
+                    color: '#ffffff',
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap'
+                  }}
+                  title="Accept cancellation request and cancel this job order"
+                >
+                  <Check size={13} strokeWidth={2.2} />
+                  <span>Accept Cancel</span>
+                </button>
+                {onRejectCancellation && (
+                  <button
+                    type="button"
+                    onClick={() => onRejectCancellation(activeJob)}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                      height: '32px',
+                      padding: '0 13px',
+                      fontSize: '12px',
+                      fontWeight: 600,
+                      borderRadius: '9999px',
+                      border: isDarkMode ? '1px solid rgba(239, 68, 68, 0.3)' : '1px solid #fecaca',
+                      backgroundColor: isDarkMode ? 'rgba(239, 68, 68, 0.1)' : '#fef2f2',
+                      color: '#ef4444',
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap'
+                    }}
+                    title="Reject cancellation request"
+                  >
+                    <X size={13} strokeWidth={2} />
+                    <span>Reject Cancel</span>
+                  </button>
+                )}
+              </>
+            )}
+
+            {/* Cancel / Request Cancellation Button */}
+            {onCancelOrder && (activeJob?.status || '').toLowerCase() !== 'cancelled' && !isCancellationPending(activeJob) && (
+              <button
+                type="button"
+                onClick={() => onCancelOrder(activeJob)}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  height: '32px',
+                  padding: '0 13px',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  borderRadius: '9999px',
+                  border: isDarkMode ? '1px solid rgba(239, 68, 68, 0.3)' : '1px solid #fecaca',
+                  backgroundColor: isDarkMode ? 'rgba(239, 68, 68, 0.1)' : '#fef2f2',
+                  color: '#ef4444',
+                  cursor: 'pointer',
+                  transition: 'all 0.15s ease',
+                  whiteSpace: 'nowrap'
+                }}
+                title={requiresCancellationApproval(activeJob, currentUser)
+                  ? `Request cancellation from ${activeJob?.assigned_by_name || 'the assigner'}`
+                  : 'Cancel this job order'}
+              >
+                <XCircle size={13} strokeWidth={2} />
+                <span>{requiresCancellationApproval(activeJob, currentUser) ? 'Request Cancel' : 'Cancel'}</span>
+              </button>
+            )}
+
+            {/* Restore Job Order Button */}
+            {onRestoreOrder && (activeJob?.status || '').toLowerCase() === 'cancelled' && (
+              <button
+                type="button"
+                onClick={() => onRestoreOrder(activeJob)}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  height: '32px',
+                  padding: '0 13px',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  borderRadius: '9999px',
+                  border: isDarkMode ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid #bbf7d0',
+                  backgroundColor: isDarkMode ? 'rgba(16, 185, 129, 0.1)' : '#f0fdf4',
+                  color: '#10b981',
+                  cursor: 'pointer',
+                  transition: 'all 0.15s ease',
+                  whiteSpace: 'nowrap'
+                }}
+                title="Restore this job order"
+              >
+                <RotateCcw size={13} strokeWidth={2} />
+                <span>Restore</span>
               </button>
             )}
 

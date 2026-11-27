@@ -15,6 +15,11 @@ import api from '../../api'
 import { useSettings } from '../../contexts/SettingsContext'
 import { showConfirm, showError, showToast } from '../../utils/swal'
 import {
+  requiresCancellationApproval,
+  isCancellationPending,
+  getCancelConfirmConfig
+} from '../../utils/jobCancellation'
+import {
   ModalShell,
   Field,
   TextInput,
@@ -647,10 +652,15 @@ export default function JobOrderModal({
 
   // Cancel / Restore Actions for existing job order
   const handleCancelJob = async (job) => {
+    if (isCancellationPending(job)) {
+      showToast(`Cancellation request is already awaiting approval from ${job.assigned_by_name || 'the assigner'}.`, 'info')
+      return
+    }
+    const cfg = getCancelConfirmConfig(job, resolvedUser)
     const confirmed = await showConfirm({
-      title: 'Cancel Job Order?',
-      text: `Are you sure you want to cancel Job Order ${job.order_id || `#${job.id}`}? The job order number will be retained under Cancelled status and the receivable balance will be cleared.`,
-      confirmButtonText: 'Yes, Cancel Job',
+      title: cfg.title,
+      text: cfg.text,
+      confirmButtonText: cfg.confirmButtonText,
       isDangerous: true
     })
     if (!confirmed) return
@@ -658,7 +668,10 @@ export default function JobOrderModal({
     try {
       setSubmitting(true)
       const res = await api.post(`job-orders/${job.id}/cancel-job/`)
-      showToast(`Job Order ${job.order_id || `#${job.id}`} has been cancelled.`, 'info')
+      const msg = res.data?.message || (cfg.isRequest
+        ? `Cancellation request sent to ${job.assigned_by_name || 'the assigner'} for approval.`
+        : `Job Order ${job.order_id || `#${job.id}`} has been cancelled.`)
+      showToast(msg, 'info')
       if (onSuccess) onSuccess(res.data || job, false)
       onClose()
     } catch (err) {
@@ -817,11 +830,13 @@ export default function JobOrderModal({
               <button
                 type="button"
                 className="cred-modal-cancel-btn"
-                style={{ marginRight: 'auto', color: 'var(--danger, #DC2626)', borderColor: 'var(--border, #E4E4E4)' }}
+                style={{ marginRight: 'auto', color: isCancellationPending(editingJob) ? '#b45309' : 'var(--danger, #DC2626)', borderColor: 'var(--border, #E4E4E4)' }}
                 onClick={() => handleCancelJob(editingJob)}
-                disabled={submitting}
+                disabled={submitting || isCancellationPending(editingJob)}
               >
-                Cancel Job Order
+                {isCancellationPending(editingJob)
+                  ? 'Cancellation Pending'
+                  : (requiresCancellationApproval(editingJob, resolvedUser) ? 'Request Cancellation' : 'Cancel Job Order')}
               </button>
             )}
             {editingJob && editingJob.status === 'Cancelled' && resolvedIsAdmin && (
@@ -1052,7 +1067,14 @@ export default function JobOrderModal({
                   <option value="Pending">Pending</option>
                   <option value="In Progress">In Progress</option>
                   <option value="Completed">Completed</option>
-                  <option value="Cancelled">Cancelled</option>
+                  <option
+                    value="Cancelled"
+                    disabled={Boolean(editingJob && editingJob.status !== 'Cancelled' && requiresCancellationApproval(editingJob, resolvedUser))}
+                  >
+                    {editingJob && editingJob.status !== 'Cancelled' && requiresCancellationApproval(editingJob, resolvedUser)
+                      ? 'Cancelled (Requires Assigner Approval)'
+                      : 'Cancelled'}
+                  </option>
                 </CredSelect>
               </Field>
             </div>

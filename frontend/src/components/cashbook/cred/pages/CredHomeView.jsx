@@ -66,7 +66,8 @@ const CredHomeView = ({
   selectedScope = '__all__',
   onScopeChange = () => {},
   isLoading = false,
-  isCashStaff = undefined
+  isCashStaff = undefined,
+  onPrintVoucher = null
 }) => {
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -470,6 +471,7 @@ const CredHomeView = ({
           emptyMessage="no entries match these filters"
           onClearFilters={handleClearAllFilters}
           isAnyFilterActive={isAnyFilterActive}
+          onPrintVoucher={onPrintVoucher}
         />
       ) : (
         <CredLedgerTable
@@ -481,6 +483,7 @@ const CredHomeView = ({
           emptyMessage="no entries match these filters"
           onClearFilters={handleClearAllFilters}
           isAnyFilterActive={isAnyFilterActive}
+          onPrintVoucher={onPrintVoucher}
         />
       )}
 

@@ -1,5 +1,6 @@
 import React from 'react';
 import { Home, BookOpen, Plus, LayoutDashboard, LayoutGrid } from 'lucide-react';
+import { isUserAdmin, isUserCashStaff } from '../../../constants/permissions';
 
 const BottomNav = ({
   activeDestination = 'HOME', // 'HOME' | 'BOOKS' | 'OVERVIEW' | 'MORE'
@@ -17,8 +18,8 @@ const BottomNav = ({
       return {};
     }
   })();
-  const isAdmin = user.role === 'Admin' || user.is_admin || user.is_superuser;
-  const isCashStaff = Boolean(user.is_cash_staff || user.access_list?.includes('cash_staff') || user.access_list?.includes('cashbook_staff')) && !isAdmin;
+  const isAdmin = isUserAdmin(user);
+  const isCashStaff = isUserCashStaff(user);
   const accessList = (user.access_list || []).map(x => String(x).toLowerCase());
   const canSeeOverviewAndBooks = isAdmin || (!isCashStaff && accessList.includes('cashbook'));
 

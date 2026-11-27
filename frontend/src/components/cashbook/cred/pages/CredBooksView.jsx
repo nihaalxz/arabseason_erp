@@ -14,6 +14,7 @@ import { usePagination, PAGE_SIZE_DESKTOP, PAGE_SIZE_MOBILE, sortNewestFirst } f
 import { EmptyState } from '../CredStates';
 import { 
   Plus, 
+  Minus,
   Download, 
   BookOpen, 
   ArrowRight,
@@ -55,6 +56,8 @@ const CredBooksView = ({
   onOpenMembers = () => {},
   onExportStatement = () => {},
   onNewEntry = () => {},
+  onOpenCashIn = null,
+  onOpenCashOut = null,
   onOpenEntry = () => {},
   onRefresh = () => {},
   isRefreshing = false,
@@ -513,31 +516,65 @@ const CredBooksView = ({
             </p>
           )}
 
-          {/* 2. Action Buttons Row: "+ new entry" */}
-          <div style={{ marginBottom: '16px' }}>
+          {/* 2. Action Buttons Row: "+ Cash In" and "— Cash Out" */}
+          <div style={{ display: 'flex', gap: '8px', marginBottom: '16px' }}>
             <button
               type="button"
-              id="cred-mobile-book-new-entry-btn"
-              onClick={() => onNewEntry && onNewEntry(activeBook)}
-              className="cred-btn-primary"
+              id="cred-mobile-book-cash-in-btn"
+              onClick={() => onOpenCashIn ? onOpenCashIn(activeBook) : (onNewEntry && onNewEntry(activeBook, 'in'))}
               style={{
+                flex: 1,
                 height: '38px',
-                padding: '0 18px',
-                borderRadius: '999px',
+                padding: '0 14px',
+                borderRadius: '10px',
                 fontSize: '13px',
                 fontWeight: 700,
-                background: 'var(--text, #0A0A0A)',
-                color: 'var(--bg, #FFFFFF)',
+                background: isDarkMode ? '#ffffff' : '#0f172a',
+                color: isDarkMode ? '#0f172a' : '#ffffff',
                 border: 'none',
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '6px',
+                justifyContent: 'center',
+                gap: '0.4rem',
                 cursor: 'pointer',
-                whiteSpace: 'nowrap'
+                whiteSpace: 'nowrap',
+                boxShadow: isDarkMode ? 'none' : '0 2px 8px rgba(15, 23, 42, 0.15)',
+                transition: 'all 0.15s ease'
               }}
+              onMouseEnter={(e) => { e.currentTarget.style.opacity = '0.9'; }}
+              onMouseLeave={(e) => { e.currentTarget.style.opacity = '1'; }}
             >
-              <Plus size={15} strokeWidth={2.4} />
-              <span>new entry</span>
+              <Plus size={15} strokeWidth={2.8} />
+              <span>Cash In</span>
+            </button>
+            <button
+              type="button"
+              id="cred-mobile-book-cash-out-btn"
+              onClick={() => onOpenCashOut ? onOpenCashOut(activeBook) : (onNewEntry && onNewEntry(activeBook, 'out'))}
+              style={{
+                flex: 1,
+                height: '38px',
+                padding: '0 14px',
+                borderRadius: '10px',
+                fontSize: '13px',
+                fontWeight: 700,
+                background: isDarkMode ? '#1e2024' : '#ffffff',
+                color: isDarkMode ? '#ffffff' : '#0f172a',
+                border: isDarkMode ? '1px solid #33363d' : '1px solid #0f172a',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '0.4rem',
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+                boxShadow: isDarkMode ? 'none' : '0 2px 8px rgba(0, 0, 0, 0.05)',
+                transition: 'all 0.15s ease'
+              }}
+              onMouseEnter={(e) => { e.currentTarget.style.opacity = '0.85'; }}
+              onMouseLeave={(e) => { e.currentTarget.style.opacity = '1'; }}
+            >
+              <Minus size={15} strokeWidth={2.8} />
+              <span>Cash Out</span>
             </button>
           </div>
 
@@ -1083,29 +1120,64 @@ const CredBooksView = ({
 
             <button
               type="button"
-              id="cred-book-new-entry-btn"
-              onClick={() => onNewEntry && onNewEntry(activeBook)}
-              className="cred-btn-primary"
+              id="cred-book-cash-in-btn"
+              onClick={() => onOpenCashIn ? onOpenCashIn(activeBook) : (onNewEntry && onNewEntry(activeBook, 'in'))}
               style={{
-                height: '40px',
-                padding: '0 20px',
-                borderRadius: '999px',
-                fontSize: '13px',
-                fontWeight: 700,
-                background: 'var(--text, #0A0A0A)',
-                color: 'var(--bg, #FFFFFF)',
+                background: isDarkMode ? '#ffffff' : '#0f172a',
+                color: isDarkMode ? '#0f172a' : '#ffffff',
                 border: 'none',
+                borderRadius: '10px',
+                height: '38px',
+                padding: '0 1.25rem',
+                fontSize: '0.85rem',
+                fontWeight: '700',
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '6px',
+                justifyContent: 'center',
+                gap: '0.4rem',
                 cursor: 'pointer',
-                transition: 'transform 0.1s ease, opacity 0.15s ease'
+                boxShadow: isDarkMode ? 'none' : '0 2px 8px rgba(15, 23, 42, 0.15)',
+                whiteSpace: 'nowrap',
+                width: 'auto',
+                boxSizing: 'border-box',
+                transition: 'all 0.15s ease'
               }}
-              onMouseDown={(e) => { e.currentTarget.style.transform = 'scale(0.98)'; }}
-              onMouseUp={(e) => { e.currentTarget.style.transform = 'scale(1)'; }}
+              onMouseEnter={(e) => { e.currentTarget.style.opacity = '0.9'; }}
+              onMouseLeave={(e) => { e.currentTarget.style.opacity = '1'; }}
             >
-              <Plus size={16} strokeWidth={2.4} />
-              <span>new entry</span>
+              <Plus size={15} strokeWidth={2.8} />
+              <span>Cash In</span>
+            </button>
+
+            <button
+              type="button"
+              id="cred-book-cash-out-btn"
+              onClick={() => onOpenCashOut ? onOpenCashOut(activeBook) : (onNewEntry && onNewEntry(activeBook, 'out'))}
+              style={{
+                background: isDarkMode ? '#1e2024' : '#ffffff',
+                color: isDarkMode ? '#ffffff' : '#0f172a',
+                border: isDarkMode ? '1px solid #33363d' : '1px solid #0f172a',
+                borderRadius: '10px',
+                height: '38px',
+                padding: '0 1.25rem',
+                fontSize: '0.85rem',
+                fontWeight: '700',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '0.4rem',
+                cursor: 'pointer',
+                boxShadow: isDarkMode ? 'none' : '0 2px 8px rgba(0, 0, 0, 0.05)',
+                whiteSpace: 'nowrap',
+                width: 'auto',
+                boxSizing: 'border-box',
+                transition: 'all 0.15s ease'
+              }}
+              onMouseEnter={(e) => { e.currentTarget.style.opacity = '0.85'; }}
+              onMouseLeave={(e) => { e.currentTarget.style.opacity = '1'; }}
+            >
+              <Minus size={15} strokeWidth={2.8} />
+              <span>Cash Out</span>
             </button>
           </div>
         </div>

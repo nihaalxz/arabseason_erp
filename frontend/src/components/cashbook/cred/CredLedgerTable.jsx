@@ -156,10 +156,16 @@ const CredLedgerTable = ({
         ? '130px minmax(180px, 2fr) minmax(110px, 1.1fr) minmax(130px, 1.3fr) 50px 120px 120px 38px'
         : '130px minmax(200px, 2.2fr) minmax(120px, 1.2fr) minmax(150px, 1.5fr) 60px 130px 130px')
     : (columns.length === 5
-        ? '130px minmax(200px, 2.5fr) minmax(160px, 1.8fr) 100px 140px'
+        ? (onPrintVoucher
+            ? '130px minmax(200px, 2.5fr) minmax(160px, 1.8fr) 100px 140px 44px'
+            : '130px minmax(200px, 2.5fr) minmax(160px, 1.8fr) 100px 140px')
         : (showBalance
-            ? '130px minmax(170px, 2fr) minmax(140px, 1.4fr) minmax(150px, 1.4fr) minmax(110px, 1.1fr) 90px 130px 140px'
-            : '130px minmax(190px, 2fr) minmax(150px, 1.4fr) minmax(160px, 1.4fr) minmax(120px, 1.1fr) 90px 140px'));
+            ? (onPrintVoucher
+                ? '130px minmax(170px, 2fr) minmax(140px, 1.4fr) minmax(150px, 1.4fr) minmax(110px, 1.1fr) 90px 130px 140px 44px'
+                : '130px minmax(170px, 2fr) minmax(140px, 1.4fr) minmax(150px, 1.4fr) minmax(110px, 1.1fr) 90px 130px 140px')
+            : (onPrintVoucher
+                ? '130px minmax(190px, 2fr) minmax(150px, 1.4fr) minmax(160px, 1.4fr) minmax(120px, 1.1fr) 90px 140px 44px'
+                : '130px minmax(190px, 2fr) minmax(150px, 1.4fr) minmax(160px, 1.4fr) minmax(120px, 1.1fr) 90px 140px')));
 
   return (
     <div className="cred-ledger-table-wrap" style={style}>
@@ -188,6 +194,7 @@ const CredLedgerTable = ({
             <div>FLOW</div>
             <div style={{ textAlign: 'right' }}>AMOUNT (SAR)</div>
             {showBalance && <div style={{ textAlign: 'right' }}>RUNNING BALANCE</div>}
+            {onPrintVoucher && <div style={{ textAlign: 'center' }}>PDF</div>}
           </>
         )}
       </div>
@@ -497,7 +504,17 @@ const CredLedgerTable = ({
             relationLines.push(`job: ${jobNum ? `${jobNum} ` : ''}${item.job_order_title || ''}`);
           }
           if (item.vendor_name || item.vendor || isVend) {
-            relationLines.push(`vendor: ${item.vendor_name || item.party_name || ''}`);
+            let vLine = `vendor: ${item.vendor_name || item.party_name || ''}`;
+            if (item.billed_amount && parseFloat(item.billed_amount) > 0) {
+              const bAmt = parseFloat(item.billed_amount);
+              const pAmt = parseFloat(item.amount || 0);
+              if (bAmt > pAmt) {
+                vLine += ` (bill: SAR ${bAmt.toFixed(2)}, due: SAR ${(bAmt - pAmt).toFixed(2)})`;
+              } else if (bAmt === pAmt) {
+                vLine += ` (bill: SAR ${bAmt.toFixed(2)} settled)`;
+              }
+            }
+            relationLines.push(vLine);
           }
           if (item.labour_name || item.staff_name || isLabour) {
             relationLines.push(`labour: ${item.labour_name || item.staff_name || ''}`);
@@ -664,6 +681,19 @@ const CredLedgerTable = ({
                   )}
                 </div>
               )}
+
+              {/* 9. INDIVIDUAL STATEMENT PDF VOUCHER ACTION */}
+              {onPrintVoucher && (
+                <div
+                  style={{ textAlign: 'center', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <VoucherPrintBtn
+                    onClick={() => onPrintVoucher(item)}
+                    title={`Print PDF Statement / Voucher for ${title || 'Transaction'}`}
+                  />
+                </div>
+              )}
             </div>
 
             {/* MOBILE CARD VIEW (visible only on mobile <= 768px via CSS) */}
@@ -688,6 +718,14 @@ const CredLedgerTable = ({
                     <span className="cred-mobile-card-balance">
                       bal: <Money value={item.display_running_balance} />
                     </span>
+                  )}
+                  {onPrintVoucher && (
+                    <div onClick={(e) => e.stopPropagation()} style={{ display: 'inline-flex', alignItems: 'center' }}>
+                      <VoucherPrintBtn
+                        onClick={() => onPrintVoucher(item)}
+                        title={`Print PDF Statement / Voucher for ${title || 'Transaction'}`}
+                      />
+                    </div>
                   )}
                 </div>
               </div>

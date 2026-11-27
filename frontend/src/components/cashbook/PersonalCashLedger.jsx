@@ -209,6 +209,7 @@ export default function PersonalCashLedger({
   currentUser = {},
   pettyCashAccounts = [],
   onOpenEntryModal,
+  onDeleteEntry,
   onRefreshAll
 }) {
   // Account scope: '__all__' = Consolidated Master Ledger across entire ERP, or specific account ID
@@ -216,6 +217,33 @@ export default function PersonalCashLedger({
   const [entries, setEntries] = useState([])
   const [loading, setLoading] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
+
+  const handleDeleteTransaction = async (id, e) => {
+    if (e && e.stopPropagation) e.stopPropagation()
+    if (onDeleteEntry) {
+      await onDeleteEntry(id)
+      fetchEntries()
+      return
+    }
+    const choice = await showConfirm({
+      title: 'Delete Transaction?',
+      text: 'Are you sure you want to move this transaction to the Recycle Bin? It can be restored at any time.',
+      confirmButtonText: 'Move to Recycle Bin',
+      permanentCheckboxLabel: 'Delete permanently (cannot be undone)',
+      allowPermanent: true,
+      isDangerous: true
+    })
+    if (!choice) return
+    const isPermanent = choice === 'permanent'
+    try {
+      await api.delete(`cashbook-entries/${id}/${isPermanent ? '?permanent=true' : ''}`)
+      showSuccess(isPermanent ? 'Transaction permanently deleted' : 'Transaction moved to Recycle Bin')
+      fetchEntries()
+      if (onRefreshAll) onRefreshAll()
+    } catch (err) {
+      showError('Action Failed', 'Failed to delete transaction')
+    }
+  }
   
   // Filtering Options: Entity, Flow Type, Date Range (Books are completely disconnected)
   const [entityFilter, setEntityFilter] = useState('all') // 'all' | 'customer' | 'vendor' | 'labour' | 'job_order' | 'expense'
@@ -1376,6 +1404,50 @@ export default function PersonalCashLedger({
                     {item.job_order_title ? ` • Job: ${item.job_order_title}` : ''}
                   </div>
                 )}
+
+                {/* Mobile Card Actions */}
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '0.55rem', paddingTop: '0.45rem', borderTop: `1px solid ${borderColor}` }}>
+                  <button
+                    type="button"
+                    onClick={() => onOpenEntryModal && onOpenEntryModal(item.entry_type || 'in', item)}
+                    style={{
+                      background: 'transparent',
+                      border: `1px solid ${borderColor}`,
+                      borderRadius: '6px',
+                      padding: '4px 10px',
+                      fontSize: '0.72rem',
+                      fontWeight: '600',
+                      color: textMuted,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <Pencil size={11} />
+                    <span>Edit</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => handleDeleteTransaction(item.id, e)}
+                    style={{
+                      background: isDarkMode ? 'rgba(239, 68, 68, 0.1)' : '#fef2f2',
+                      border: isDarkMode ? '1px solid rgba(239, 68, 68, 0.25)' : '1px solid #fecaca',
+                      borderRadius: '6px',
+                      padding: '4px 10px',
+                      fontSize: '0.72rem',
+                      fontWeight: '600',
+                      color: isDarkMode ? '#f87171' : '#dc2626',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <Trash2 size={11} />
+                    <span>Delete</span>
+                  </button>
+                </div>
               </div>
             )
           })}
@@ -1420,6 +1492,9 @@ export default function PersonalCashLedger({
                 <th style={{ padding: '0.75rem 1rem', fontSize: '11px', fontWeight: '700', color: textMuted, textTransform: 'uppercase', letterSpacing: '0.05em', textAlign: 'right', whiteSpace: 'nowrap' }}>
                   AMOUNT (SAR)
                 </th>
+                <th style={{ padding: '0.75rem 1rem', fontSize: '11px', fontWeight: '700', color: textMuted, textTransform: 'uppercase', letterSpacing: '0.05em', textAlign: 'center', whiteSpace: 'nowrap', width: '90px' }}>
+                  ACTIONS
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -1435,9 +1510,11 @@ export default function PersonalCashLedger({
                 return (
                   <tr
                     key={item.id || idx}
+                    onClick={() => onOpenEntryModal && onOpenEntryModal(item.entry_type || 'in', item)}
                     style={{
                       borderBottom: `1px solid ${borderColor}`,
-                      transition: 'background 0.15s ease'
+                      transition: 'background 0.15s ease',
+                      cursor: onOpenEntryModal ? 'pointer' : 'default'
                     }}
                     onMouseEnter={(e) => { e.currentTarget.style.background = isDarkMode ? '#16181b' : '#f8fafc' }}
                     onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}
@@ -1637,6 +1714,71 @@ export default function PersonalCashLedger({
                         : (isDarkMode ? '#f87171' : '#dc2626')
                     }}>
                       {isIn ? '+' : '-'}{fmt(amt)} SAR
+                    </td>
+
+                    {/* Actions Column: Edit & Delete */}
+                    <td style={{
+                      padding: '0.85rem 1rem',
+                      textAlign: 'center',
+                      whiteSpace: 'nowrap'
+                    }}>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }} onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          onClick={() => onOpenEntryModal && onOpenEntryModal(item.entry_type || 'in', item)}
+                          title="Edit transaction"
+                          style={{
+                            background: isDarkMode ? '#1e2024' : '#f1f5f9',
+                            border: `1px solid ${borderColor}`,
+                            borderRadius: '6px',
+                            width: '28px',
+                            height: '28px',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            color: textMuted,
+                            cursor: 'pointer',
+                            transition: 'all 0.15s ease'
+                          }}
+                          onMouseEnter={(e) => {
+                            e.currentTarget.style.color = isDarkMode ? '#60a5fa' : '#2563eb'
+                            e.currentTarget.style.borderColor = isDarkMode ? '#3b82f6' : '#bfdbfe'
+                          }}
+                          onMouseLeave={(e) => {
+                            e.currentTarget.style.color = textMuted
+                            e.currentTarget.style.borderColor = borderColor
+                          }}
+                        >
+                          <Pencil size={13} />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={(e) => handleDeleteTransaction(item.id, e)}
+                          title="Move to Recycle Bin"
+                          style={{
+                            background: isDarkMode ? 'rgba(239, 68, 68, 0.1)' : '#fef2f2',
+                            border: isDarkMode ? '1px solid rgba(239, 68, 68, 0.25)' : '1px solid #fecaca',
+                            borderRadius: '6px',
+                            width: '28px',
+                            height: '28px',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            color: isDarkMode ? '#f87171' : '#dc2626',
+                            cursor: 'pointer',
+                            transition: 'all 0.15s ease'
+                          }}
+                          onMouseEnter={(e) => {
+                            e.currentTarget.style.background = isDarkMode ? 'rgba(239, 68, 68, 0.2)' : '#fee2e2'
+                          }}
+                          onMouseLeave={(e) => {
+                            e.currentTarget.style.background = isDarkMode ? 'rgba(239, 68, 68, 0.1)' : '#fef2f2'
+                          }}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 )

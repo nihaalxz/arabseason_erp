@@ -200,6 +200,8 @@ const VendorCombobox = ({
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '6px',
               padding: '7px 12px',
               borderRadius: '8px',
               background: isDarkMode ? '#1a1c20' : '#f1f5f9',
@@ -245,7 +247,7 @@ const VendorCombobox = ({
             gap: '0.45rem',
             boxSizing: 'border-box'
           }}>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.5rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.5rem' }}>
               <div>
                 <label style={{ fontSize: '0.68rem', fontWeight: '700', color: isDarkMode ? '#cbd5e1' : '#475569', display: 'block', marginBottom: '0.2rem' }}>
                   Vendor Name *

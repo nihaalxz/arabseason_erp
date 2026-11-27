@@ -6,7 +6,7 @@ import {
 } from '../icons'
 import { 
   Pencil, CheckCircle2, Folder, ArrowDownRight, Clock, UserPlus, ArrowLeft,
-  UploadCloud, Paperclip, FileText, Eye
+  UploadCloud, Paperclip, FileText, Eye, XCircle, RotateCcw
 } from 'lucide-react'
 import api from '../../api'
 import Modal from '../common/Modal'
@@ -20,6 +20,12 @@ import CredRowIconButton from './cred/CredRowIconButton'
 import CredPagination from './cred/CredPagination'
 import { usePagination, PAGE_SIZE_DESKTOP, PAGE_SIZE_MOBILE, formatJobRef, formatCompactKpi, getAmountFontSize } from './cred/usePagination'
 import { showConfirm, showError, showSuccess, showWarning } from '../../utils/swal';
+import {
+  requiresCancellationApproval,
+  isCancellationPending,
+  canRespondToCancellation,
+  getCancelConfirmConfig
+} from '../../utils/jobCancellation'
 import ExportTablePdfBtn from './common/ExportTablePdfBtn'
 import VoucherPrintBtn from './common/VoucherPrintBtn'
 import { exportTableToPdf, printPaymentVoucher, formatCurrency } from '../../utils/cashbookPdfGenerator'
@@ -829,6 +835,129 @@ export default function CashbookJobOrders({
     }
   }
 
+  const handleCancelJob = async (job) => {
+    if (!job || !job.id) return
+    if (isCancellationPending(job)) {
+      showWarning(`Cancellation request is already awaiting approval from ${job.assigned_by_name || 'the assigner'}.`)
+      return
+    }
+
+    const cfg = getCancelConfirmConfig(job, currentUser)
+    const confirmed = await showConfirm({
+      title: cfg.title,
+      text: cfg.text,
+      confirmButtonText: cfg.confirmButtonText,
+      isDangerous: true,
+      allowPermanent: false
+    })
+    if (!confirmed) return
+
+    try {
+      setLoading(true)
+      const res = await api.post(`job-orders/${job.id}/cancel-job/`)
+      const updatedJob = res.data || job
+      const msg = res.data?.message || (cfg.isRequest
+        ? `Cancellation request sent to ${job.assigned_by_name || 'the assigner'} for approval.`
+        : `Job Order ${job.order_id || `#${job.id}`} has been cancelled.`)
+      showSuccess(msg)
+      setJobOrders(prev => prev.map(j => j.id === job.id ? { ...j, ...updatedJob } : j))
+      if (selectedJobForDetail && selectedJobForDetail.id === job.id) {
+        setSelectedJobForDetail(prev => (prev ? { ...prev, ...updatedJob } : null))
+      }
+      await Promise.all([
+        fetchJobOrders(true),
+        fetchJobSummary()
+      ])
+      if (onRefreshJobOrders) onRefreshJobOrders()
+    } catch (err) {
+      console.error('Failed to cancel job order:', err)
+      const errorMsg = err.response?.data?.error || err.response?.data?.detail || err.response?.data?.message || 'Failed to cancel job order.'
+      showError('Cancellation Failed', errorMsg)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleApproveCancellation = async (job) => {
+    if (!job || !job.id) return
+    const orderRef = job.order_id || `#${job.id}`
+    const confirmed = await showConfirm({
+      title: 'Accept Cancellation Request?',
+      text: `Accept the cancellation request for Job Order ${orderRef}? This will mark it as Cancelled.`,
+      confirmButtonText: 'Yes, Accept Cancellation',
+      isDangerous: true,
+      allowPermanent: false
+    })
+    if (!confirmed) return
+    try {
+      setLoading(true)
+      const res = await api.post(`job-orders/${job.id}/approve-cancellation/`)
+      showSuccess(res.data?.message || `Cancellation accepted. Job Order ${orderRef} is now Cancelled.`)
+      await Promise.all([fetchJobOrders(true), fetchJobSummary()])
+      if (onRefreshJobOrders) onRefreshJobOrders()
+    } catch (err) {
+      showError('Approval Failed', err.response?.data?.error || err.response?.data?.detail || 'Failed to accept cancellation request.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleRejectCancellation = async (job) => {
+    if (!job || !job.id) return
+    const orderRef = job.order_id || `#${job.id}`
+    const confirmed = await showConfirm({
+      title: 'Reject Cancellation Request?',
+      text: `Reject the cancellation request for Job Order ${orderRef} and keep it active?`,
+      confirmButtonText: 'Yes, Reject Request'
+    })
+    if (!confirmed) return
+    try {
+      setLoading(true)
+      const res = await api.post(`job-orders/${job.id}/reject-cancellation/`)
+      showSuccess(res.data?.message || `Cancellation request rejected for Job Order ${orderRef}.`)
+      await Promise.all([fetchJobOrders(true), fetchJobSummary()])
+      if (onRefreshJobOrders) onRefreshJobOrders()
+    } catch (err) {
+      showError('Rejection Failed', err.response?.data?.error || err.response?.data?.detail || 'Failed to reject cancellation request.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleRestoreJob = async (job) => {
+    if (!job || !job.id) return
+
+    const confirmed = await showConfirm({
+      title: 'Restore Job Order?',
+      text: `Are you sure you want to restore Job Order ${job.order_id || `#${job.id}`} back to active status?`,
+      confirmButtonText: 'Yes, Restore Job',
+      isDangerous: false,
+      allowPermanent: false
+    })
+    if (!confirmed) return
+
+    try {
+      setLoading(true)
+      await api.post(`job-orders/${job.id}/restore-job/`)
+      showSuccess(`Job Order ${job.order_id || `#${job.id}`} restored to active status.`)
+      setJobOrders(prev => prev.map(j => j.id === job.id ? { ...j, status: 'In Progress' } : j))
+      if (selectedJobForDetail && selectedJobForDetail.id === job.id) {
+        setSelectedJobForDetail(prev => (prev ? { ...prev, status: 'In Progress' } : null))
+      }
+      await Promise.all([
+        fetchJobOrders(true),
+        fetchJobSummary()
+      ])
+      if (onRefreshJobOrders) onRefreshJobOrders()
+    } catch (err) {
+      console.error('Failed to restore job order:', err)
+      const errorMsg = err.response?.data?.error || err.response?.data?.detail || err.response?.data?.message || 'Failed to restore job order.'
+      showError('Restore Failed', errorMsg)
+    } finally {
+      setLoading(false)
+    }
+  }
+
   const getStatusBadgeStyle = (status) => {
     const s = (status || '').toLowerCase()
     if (s === 'completed') {
@@ -1570,6 +1699,52 @@ export default function CashbookJobOrders({
                   >
                     <Pencil size={13} />
                   </button>
+                  {(job.status || '').toLowerCase() !== 'cancelled' ? (
+                    <button
+                      type="button"
+                      disabled={isCancellationPending(job)}
+                      title={isCancellationPending(job)
+                        ? `Cancellation awaiting approval from ${job.assigned_by_name || 'assigner'}`
+                        : (requiresCancellationApproval(job, currentUser) ? 'Request Cancellation' : 'Cancel Job Order')}
+                      aria-label="Cancel Job Order"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleCancelJob(job);
+                      }}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        padding: 0,
+                        color: isCancellationPending(job) ? '#f59e0b' : '#ef4444',
+                        cursor: isCancellationPending(job) ? 'not-allowed' : 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center'
+                      }}
+                    >
+                      <XCircle size={13} />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      title="Restore Job Order"
+                      aria-label="Restore Job Order"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleRestoreJob(job);
+                      }}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        padding: 0,
+                        color: '#10b981',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center'
+                      }}
+                    >
+                      <RotateCcw size={13} />
+                    </button>
+                  )}
                 </div>
 
                 {/* Inset dashed separator */}
@@ -1620,7 +1795,7 @@ export default function CashbookJobOrders({
                   <th style={{ padding: '10px 8px', fontSize: '11px', fontWeight: '500', color: textMuted, textTransform: 'uppercase', letterSpacing: '0.05em', whiteSpace: 'nowrap', width: '9%' }}>
                     CREATED DATE
                   </th>
-                  <th style={{ padding: '10px 18px 10px 8px', fontSize: '11px', fontWeight: '500', color: textMuted, textTransform: 'uppercase', letterSpacing: '0.05em', textAlign: 'right', whiteSpace: 'nowrap', width: '16%', minWidth: '160px' }}>
+                  <th style={{ padding: '10px 18px 10px 8px', fontSize: '11px', fontWeight: '500', color: textMuted, textTransform: 'uppercase', letterSpacing: '0.05em', textAlign: 'right', whiteSpace: 'nowrap', width: '18%', minWidth: '190px' }}>
                     ACTIONS
                   </th>
                 </tr>
@@ -1728,7 +1903,7 @@ export default function CashbookJobOrders({
                       </td>
 
                       {/* Actions ("receive payment" row text action, CredRowIconButton for edit & delete) */}
-                      <td style={{ padding: '8px 18px 8px 8px', textAlign: 'right', whiteSpace: 'nowrap', verticalAlign: 'middle', width: '16%', minWidth: '160px' }} onClick={(e) => e.stopPropagation()}>
+                      <td style={{ padding: '8px 18px 8px 8px', textAlign: 'right', whiteSpace: 'nowrap', verticalAlign: 'middle', width: '18%', minWidth: '190px' }} onClick={(e) => e.stopPropagation()}>
                         <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end', gap: '6px', whiteSpace: 'nowrap' }}>
 
                           <CredRowIconButton
@@ -1773,6 +1948,30 @@ export default function CashbookJobOrders({
                           >
                             <Pencil size={13} />
                           </CredRowIconButton>
+
+                          {(job.status || '').toLowerCase() !== 'cancelled' ? (
+                            <CredRowIconButton
+                              title={isCancellationPending(job)
+                                ? `Cancellation awaiting approval from ${job.assigned_by_name || 'assigner'}`
+                                : (requiresCancellationApproval(job, currentUser) ? 'Request Cancellation' : 'Cancel Job Order')}
+                              ariaLabel="Cancel Job Order"
+                              tone="danger"
+                              disabled={isCancellationPending(job)}
+                              onClick={() => handleCancelJob(job)}
+                              style={isCancellationPending(job) ? { color: '#f59e0b', cursor: 'not-allowed' } : undefined}
+                            >
+                              <XCircle size={13} />
+                            </CredRowIconButton>
+                          ) : (
+                            <CredRowIconButton
+                              title="Restore Job Order"
+                              ariaLabel="Restore Job Order"
+                              onClick={() => handleRestoreJob(job)}
+                              style={{ color: '#10b981' }}
+                            >
+                              <RotateCcw size={13} />
+                            </CredRowIconButton>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -1891,6 +2090,22 @@ export default function CashbookJobOrders({
           onEditOrder={(job) => {
             setSelectedJobForDetail(null)
             handleOpenEditModal(job)
+          }}
+          onCancelOrder={(job) => {
+            setSelectedJobForDetail(null)
+            handleCancelJob(job)
+          }}
+          onApproveCancellation={(job) => {
+            setSelectedJobForDetail(null)
+            handleApproveCancellation(job)
+          }}
+          onRejectCancellation={(job) => {
+            setSelectedJobForDetail(null)
+            handleRejectCancellation(job)
+          }}
+          onRestoreOrder={(job) => {
+            setSelectedJobForDetail(null)
+            handleRestoreJob(job)
           }}
         />
       )}

@@ -1,4 +1,4 @@
-0/**
+/**
  * Centralized Permission & Access Control Registry for Arab Season ERP
  */
 
@@ -19,6 +19,7 @@ export const PERMISSIONS = {
   QUOTATIONS: 'quotations',
   INVOICES: 'invoices',
   CREDIT_NOTES: 'credit_notes',
+  SALARY: 'salary',
   REPORTS: 'reports',
   ACCOUNTING_SETTINGS: 'accounting_settings',
 
@@ -56,6 +57,7 @@ export const MODULE_PERMISSION_GROUPS = [
       { key: 'quotations', label: 'Quotations', description: 'Create and issue client price quotations', defaultRoute: '/accounting/quotations' },
       { key: 'invoices', label: 'Tax Invoices', description: 'Issue VAT tax invoices and payment tracking', defaultRoute: '/invoices' },
       { key: 'credit_notes', label: 'Credit Notes', description: 'Generate customer returns and credit notes', defaultRoute: '/credit-notes' },
+      { key: 'salary', label: 'Salary & Payroll', description: 'Staff payroll, salary vouchers and timesheets', defaultRoute: '/salary' },
       { key: 'reports', label: 'Financial Reports', description: 'Ledgers, trial balances, statements and cash flows', defaultRoute: '/reports' },
       { key: 'accounting_settings', label: 'Accounting Settings', description: 'Tax configurations, bank accounts and currency', defaultRoute: '/accounting/settings' },
     ]
@@ -69,6 +71,7 @@ export const MODULE_PERMISSION_GROUPS = [
       { key: 'cash_staff', label: 'Cash Staff (Restricted)', description: 'Restrict user to own petty cash allowance & expense entries', defaultRoute: '/cashbook' },
       { key: 'expenses', label: 'Company Expenses', description: 'View and manage company expenses', defaultRoute: '/cashbook?tab=expenses' },
       { key: 'labour', label: 'Labour Payments', description: 'Manage worker and labour costs', defaultRoute: '/cashbook?tab=labour' },
+      { key: 'salesmen', label: 'Salesmen Ledger', description: 'View sales representatives, deal tracking and commission statements', defaultRoute: '/cashbook?tab=salesmen' },
       { key: 'banks', label: 'Bank & Cash Accounts', description: 'Manage company bank and petty cash accounts', defaultRoute: '/cashbook?tab=bank_accounts' },
       { key: 'recycle_bin', label: 'Cashbook Recycle Bin', description: 'View and restore deleted cashbook items', defaultRoute: '/cashbook?tab=recycle_bin' },
     ]
@@ -89,8 +92,8 @@ export const ROLE_PRESETS = {
     description: 'Full access to Accounting & Cashbook ledgers and financial reports',
     permissions: [
       'accounting', 'customers', 'vendors', 'estimations', 'quotations',
-      'invoices', 'credit_notes', 'reports', 'accounting_settings',
-      'cashbook', 'expenses', 'labour', 'banks', 'recycle_bin'
+      'invoices', 'credit_notes', 'salary', 'reports', 'accounting_settings',
+      'cashbook', 'expenses', 'labour', 'salesmen', 'banks', 'recycle_bin'
     ]
   },
   Operations: {
@@ -143,6 +146,12 @@ export const isCurrentUserAdmin = (userProp = null) => {
   return false
 }
 
+export const isUserCashStaff = (user) => {
+  if (!user || isUserAdmin(user)) return false
+  const list = (user.access_list || []).map(x => String(x).toLowerCase())
+  return list.includes('cash_staff') || list.includes('cashbook_staff')
+}
+
 /**
  * Universal Permission Evaluator
  */
@@ -150,16 +159,25 @@ export const canAccessPermission = (user, permissionKey) => {
   if (!user) return false
   if (isUserAdmin(user)) return true
 
-  const list = user.access_list || []
+  const list = (user.access_list || []).map(x => String(x).toLowerCase())
 
   // If asking for a specific permission
   if (!permissionKey) return true
+  const key = String(permissionKey).toLowerCase()
 
-  if (permissionKey === 'cashbook') {
-    return list.includes('cashbook') || list.includes('cash_staff') || list.includes('cashbook_staff') || Boolean(user.is_cash_staff)
+  if (key === 'cashbook') {
+    return list.includes('cashbook') || isUserCashStaff(user)
   }
 
-  return list.includes(permissionKey)
+  if (key === 'cash_staff' || key === 'cashbook_staff') {
+    return isUserCashStaff(user)
+  }
+
+  if (key === 'expenses') {
+    return list.includes('expenses') || isUserCashStaff(user)
+  }
+
+  return list.includes(key)
 }
 
 /**
@@ -169,14 +187,6 @@ export const hasModuleAccess = (user, moduleId) => {
   if (!user) return false
   if (isUserAdmin(user)) return true
   const mod = moduleId ? moduleId.toLowerCase() : ''
-  const list = (user.access_list || []).map(m => String(m).toLowerCase())
-  if (list.includes(mod)) return true
-
-  if (mod === 'cashbook') {
-    if (user.is_cash_staff || list.includes('cash_staff') || list.includes('cashbook_staff') || list.includes('cashbook')) {
-      return true
-    }
-  }
 
   const group = MODULE_PERMISSION_GROUPS.find(g => g.moduleId.toLowerCase() === mod)
   if (!group) return false
@@ -189,9 +199,6 @@ export const hasModuleAccess = (user, moduleId) => {
  */
 export const getFirstAccessibleRoute = (user, moduleId) => {
   if (!user) return '/login'
-  if (moduleId && moduleId.toLowerCase() === 'cashbook') {
-    return '/cashbook'
-  }
   const group = MODULE_PERMISSION_GROUPS.find(g => g.moduleId.toLowerCase() === moduleId.toLowerCase())
   if (!group) return '/'
 

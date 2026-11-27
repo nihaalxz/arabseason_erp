@@ -46,6 +46,12 @@ const CredOverviewView = ({
 
   customers = [],
 
+  vendors = [],
+
+  salesmen = [],
+
+  labourers = [],
+
   expensesList = [],
 
   onNavigate = null,
@@ -56,7 +62,9 @@ const CredOverviewView = ({
 
   initialDrawer = null,
 
-  isLoading = false
+  isLoading = false,
+
+  onPrintVoucher = null
 
 }) => {
 
@@ -72,7 +80,7 @@ const CredOverviewView = ({
 
   } = kpis;
 
-  // Active card filter: 'net_balance' | 'inflows' | 'credit_due' | 'expenses' | 'customers'
+  // Active card filter: 'net_balance' | 'inflows' | 'credit_due' | 'expenses' | 'customers' | 'vendors' | 'salesmen' | 'labour'
 
   // Preselect from ?view= URL param if an old URL contains view=inflows, view=credit_due, etc.
 
@@ -85,6 +93,12 @@ const CredOverviewView = ({
     if (initialDrawer === 'expenses') return 'expenses';
 
     if (initialDrawer === 'clientele' || initialDrawer === 'customers') return 'customers';
+
+    if (initialDrawer === 'vendors') return 'vendors';
+
+    if (initialDrawer === 'salesmen') return 'salesmen';
+
+    if (initialDrawer === 'labour' || initialDrawer === 'labor') return 'labour';
 
     return 'net_balance';
 
@@ -297,6 +311,72 @@ const CredOverviewView = ({
 
         };
 
+      case 'vendors':
+
+        return {
+
+          title: 'VENDORS',
+
+          count: vendors.length,
+
+          viewAllText: 'view all vendors >',
+
+          ariaLabel: 'view all vendors',
+
+          navigate: () => {
+
+            if (onNavigate) onNavigate('vendors');
+
+            else if (onNavigateSection) onNavigateSection('vendors');
+
+          }
+
+        };
+
+      case 'salesmen':
+
+        return {
+
+          title: 'SALESMEN',
+
+          count: salesmen.length,
+
+          viewAllText: 'view all salesmen >',
+
+          ariaLabel: 'view all salesmen',
+
+          navigate: () => {
+
+            if (onNavigate) onNavigate('salesmen');
+
+            else if (onNavigateSection) onNavigateSection('salesmen');
+
+          }
+
+        };
+
+      case 'labour':
+
+        return {
+
+          title: 'LABOUR',
+
+          count: labourers.length,
+
+          viewAllText: 'view all labour >',
+
+          ariaLabel: 'view all labour',
+
+          navigate: () => {
+
+            if (onNavigate) onNavigate('labour');
+
+            else if (onNavigateSection) onNavigateSection('labour');
+
+          }
+
+        };
+
       case 'net_balance':
 
       default:
@@ -325,7 +405,7 @@ const CredOverviewView = ({
 
     }
 
-  }, [activeCard, cashInTransactions, cashOutTransactions, customersWithCreditDue, customers, latestTransactions, onNavigate, onNavigateSection, onViewAllTransactions]);
+  }, [activeCard, cashInTransactions, cashOutTransactions, customersWithCreditDue, customers, vendors, salesmen, labourers, latestTransactions, onNavigate, onNavigateSection, onViewAllTransactions]);
 
   // Formatted date headline (e.g. "OCTOBER 24, 2026")
 
@@ -351,7 +431,7 @@ const CredOverviewView = ({
 
   }, []);
 
-  const isCustomerMode = activeCard === 'credit_due' || activeCard === 'customers';
+  const isDirectoryMode = ['credit_due', 'customers', 'vendors', 'salesmen', 'labour'].includes(activeCard);
 
   const activeEntriesList = useMemo(() => {
 
@@ -363,9 +443,15 @@ const CredOverviewView = ({
 
     if (activeCard === 'customers') return customers;
 
+    if (activeCard === 'vendors') return vendors;
+
+    if (activeCard === 'salesmen') return salesmen;
+
+    if (activeCard === 'labour') return labourers;
+
     return sortNewestFirst(cleanLatestTransactions);
 
-  }, [activeCard, cashInTransactions, cashOutTransactions, customersWithCreditDue, customers, cleanLatestTransactions]);
+  }, [activeCard, cashInTransactions, cashOutTransactions, customersWithCreditDue, customers, vendors, salesmen, labourers, cleanLatestTransactions]);
 
   const resetKey = `${activeCard}`;
 
@@ -403,7 +489,7 @@ const CredOverviewView = ({
 
       />
 
-      {/* Exactly FIVE cards: mobile horizontal carousel & desktop grid row */}
+      {/* Top Summary Cards: 4-col x 2-row grid on desktop, horizontal swipe carousel on mobile */}
 
       <CredCardCarousel
 
@@ -413,7 +499,7 @@ const CredOverviewView = ({
 
         className="cred-dashboard-cards-grid"
 
-        desktopGridColumns="repeat(5, minmax(0, 1fr))"
+        desktopGridColumns="repeat(4, minmax(0, 1fr))"
 
         style={{
 
@@ -497,7 +583,7 @@ const CredOverviewView = ({
 
         />
 
-        {/* Card 5: Customers (Plain number count, never formatted as currency) */}
+        {/* Card 5: Customers */}
 
         <MoneyCard
 
@@ -514,6 +600,66 @@ const CredOverviewView = ({
           isActive={activeCard === 'customers'}
 
           onClick={() => handleCardClick('customers')}
+
+        />
+
+        {/* Card 6: Vendors */}
+
+        <MoneyCard
+
+          label="VENDORS"
+
+          value={vendors.length}
+
+          isCount={true}
+
+          variant="default"
+
+          caption="saved suppliers"
+
+          isActive={activeCard === 'vendors'}
+
+          onClick={() => handleCardClick('vendors')}
+
+        />
+
+        {/* Card 7: Salesmen */}
+
+        <MoneyCard
+
+          label="SALESMEN"
+
+          value={salesmen.length}
+
+          isCount={true}
+
+          variant="default"
+
+          caption="sales representatives"
+
+          isActive={activeCard === 'salesmen'}
+
+          onClick={() => handleCardClick('salesmen')}
+
+        />
+
+        {/* Card 8: Labour */}
+
+        <MoneyCard
+
+          label="LABOUR"
+
+          value={labourers.length}
+
+          isCount={true}
+
+          variant="default"
+
+          caption="workforce accounts"
+
+          isActive={activeCard === 'labour'}
+
+          onClick={() => handleCardClick('labour')}
 
         />
 
@@ -607,6 +753,8 @@ const CredOverviewView = ({
 
                   emptyMessage="no transactions found"
 
+                  onPrintVoucher={onPrintVoucher}
+
                 />
 
               ) : (
@@ -622,6 +770,8 @@ const CredOverviewView = ({
                   isLoading={isLoading}
 
                   emptyMessage="no transactions found"
+
+                  onPrintVoucher={onPrintVoucher}
 
                 />
 
@@ -914,6 +1064,42 @@ const CredOverviewView = ({
 
             </div>
 
+            {sectionConfig.viewAllText && (
+
+              <button
+
+                type="button"
+
+                onClick={sectionConfig.navigate}
+
+                aria-label={sectionConfig.ariaLabel}
+
+                style={{
+
+                  background: 'none',
+
+                  border: 'none',
+
+                  color: 'var(--text-muted, #8C8C8C)',
+
+                  fontSize: '11px',
+
+                  fontWeight: 600,
+
+                  cursor: 'pointer',
+
+                  padding: 0
+
+                }}
+
+              >
+
+                {sectionConfig.viewAllText}
+
+              </button>
+
+            )}
+
           </div>
 
           <div
@@ -970,193 +1156,293 @@ const CredOverviewView = ({
 
               >
 
-                {isCustomerMode ? (
+                {isDirectoryMode ? (
 
-                  /* Customer Modes: Credit Due (balance > 0) or All Customers (first 10) */
+                  /* Directory Modes: Credit Due / Customers / Vendors / Salesmen / Labour */
 
-                  <div className="cred-ledger-table-wrap">
+                  (() => {
 
-                    <div 
+                    const directoryMeta = {
 
-                      className="cred-ledger-table-head"
+                      credit_due: {
 
-                      style={{ gridTemplateColumns: 'minmax(240px, 2fr) minmax(160px, 1.2fr) 140px' }}
+                        col1: 'CUSTOMER', col2: 'PHONE', col3: 'BALANCE DUE', empty: 'no customers with credit due',
 
-                    >
+                        mapRow: (c) => ({
 
-                      <div>CUSTOMER</div>
+                          key: `cd-${c.id}`, name: c.name || 'Unnamed Client', sub: c.company || 'Direct Client',
 
-                      <div>PHONE</div>
+                          col2: c.phone || '—', amount: getCustomerCreditDue(c),
 
-                      <div style={{ textAlign: 'right' }}>BALANCE DUE</div>
+                          onClick: () => (onNavigate ? onNavigate('customers', { customerId: c.id }) : onNavigateSection?.('customers', { customerId: c.id }))
 
-                    </div>
+                        })
 
-                    {isLoading ? (
+                      },
 
-                      <div style={{ padding: '40px 20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                      customers: {
 
-                        {[1, 2, 3, 4, 5].map(n => (
+                        col1: 'CUSTOMER', col2: 'PHONE', col3: 'BALANCE DUE', empty: 'no customers recorded',
 
-                          <div 
+                        mapRow: (c) => ({
 
-                            key={n} 
+                          key: `cust-${c.id}`, name: c.name || 'Unnamed Client', sub: c.company || 'Direct Client',
 
-                            style={{ 
+                          col2: c.phone || '—', amount: getCustomerCreditDue(c),
 
-                              height: '42px', 
+                          onClick: () => (onNavigate ? onNavigate('customers', { customerId: c.id }) : onNavigateSection?.('customers', { customerId: c.id }))
 
-                              borderRadius: '10px', 
+                        })
 
-                              background: 'var(--bg-subtle, #F5F5F5)', 
+                      },
 
-                              animation: 'pulse 1.5s infinite ease-in-out' 
+                      vendors: {
 
-                            }} 
+                        col1: 'VENDOR', col2: 'PHONE / CONTACT', col3: 'BALANCE DUE', empty: 'no vendors recorded',
 
-                          />
+                        mapRow: (v) => ({
 
-                        ))}
+                          key: `ven-${v.id}`, name: v.name || 'Unnamed Vendor', sub: v.business_group || v.company || 'Vendor / Supplier',
 
-                      </div>
+                          col2: v.phone || v.email || '—', amount: Math.max(0, (parseFloat(v.total_billed) || 0) - (parseFloat(v.paid_amount) || 0)),
 
-                    ) : total === 0 ? (
+                          onClick: () => (onNavigate ? onNavigate('vendors', { vendorId: v.id }) : onNavigateSection?.('vendors', { vendorId: v.id }))
 
-                      <div style={{ padding: '60px 24px', textAlign: 'center' }}>
+                        })
 
-                        <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text, #0A0A0A)' }}>
+                      },
 
-                          {activeCard === 'credit_due' ? 'no customers with credit due' : 'no customers recorded'}
+                      salesmen: {
+
+                        col1: 'SALESMAN', col2: 'PHONE / EMAIL', col3: 'PENDING DUE', empty: 'no salesmen recorded',
+
+                        mapRow: (s) => ({
+
+                          key: `sp-${s.id}`, name: s.name || 'Unnamed Salesman',
+
+                          sub: parseFloat(s.commission_rate) > 0 ? `${parseFloat(s.commission_rate)}% commission` : 'Sales Representative',
+
+                          col2: s.phone || s.email || '—',
+
+                          amount: Math.max(0, parseFloat(s.pending_balance) || ((parseFloat(s.total_sales) || 0) - (parseFloat(s.paid_amount) || 0))),
+
+                          onClick: () => (onNavigate ? onNavigate('salesmen') : onNavigateSection?.('salesmen'))
+
+                        })
+
+                      },
+
+                      labour: {
+
+                        col1: 'LABOURER', col2: 'PHONE', col3: 'WAGES DUE', empty: 'no labourers recorded',
+
+                        mapRow: (l, i) => ({
+
+                          key: `lab-${l.name || i}`, name: l.name || 'Unnamed Labourer',
+
+                          sub: `${l.entries?.length || 0} work record${(l.entries?.length || 0) === 1 ? '' : 's'}`,
+
+                          col2: l.phone || '—', amount: Math.max(0, parseFloat(l.totalDue) || 0),
+
+                          onClick: () => (onNavigate ? onNavigate('labour') : onNavigateSection?.('labour'))
+
+                        })
+
+                      }
+
+                    };
+
+                    const meta = directoryMeta[activeCard] || directoryMeta.customers;
+
+                    return (
+
+                      <div className="cred-ledger-table-wrap">
+
+                        <div
+
+                          className="cred-ledger-table-head"
+
+                          style={{ gridTemplateColumns: 'minmax(220px, 2fr) minmax(140px, 1.2fr) 140px' }}
+
+                        >
+
+                          <div>{meta.col1}</div>
+
+                          <div>{meta.col2}</div>
+
+                          <div style={{ textAlign: 'right' }}>{meta.col3}</div>
 
                         </div>
 
-                      </div>
+                        {isLoading ? (
 
-                    ) : (
+                          <div style={{ padding: '40px 20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
 
-                      pageItems.map((customer) => {
+                            {[1, 2, 3, 4, 5].map(n => (
 
-                        const dueAmount = getCustomerCreditDue(customer);
+                              <div
 
-                        const isDue = parseFloat(dueAmount || 0) > 0;
-
-                        const initial = (customer.name || 'C')[0].toUpperCase();
-
-                        return (
-
-                          <div 
-
-                            key={customer.id}
-
-                            className="cred-ledger-table-row"
-
-                            style={{
-
-                              gridTemplateColumns: 'minmax(240px, 2fr) minmax(160px, 1.2fr) 140px',
-
-                              cursor: 'default'
-
-                            }}
-
-                          >
-
-                            {/* 1. CUSTOMER: Avatar initial + name + company */}
-
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
-
-                              <div 
+                                key={n}
 
                                 style={{
 
-                                  width: '34px',
+                                  height: '42px',
 
-                                  height: '34px',
+                                  borderRadius: '10px',
 
-                                  borderRadius: '50%',
+                                  background: 'var(--bg-subtle, #F5F5F5)',
 
-                                  border: '1px solid var(--border, #E4E4E4)',
-
-                                  background: 'var(--bg-panel, #F7F7F7)',
-
-                                  display: 'flex',
-
-                                  alignItems: 'center',
-
-                                  justifyContent: 'center',
-
-                                  fontWeight: 700,
-
-                                  fontSize: '12px',
-
-                                  color: 'var(--text, #0A0A0A)',
-
-                                  flexShrink: 0
+                                  animation: 'pulse 1.5s infinite ease-in-out'
 
                                 }}
 
-                              >
+                              />
 
-                                {initial}
+                            ))}
 
-                              </div>
+                          </div>
 
-                              <div style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        ) : total === 0 ? (
 
-                                <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text, #0A0A0A)' }}>
+                          <div style={{ padding: '60px 24px', textAlign: 'center' }}>
 
-                                  {customer.name || 'Unnamed Client'}
+                            <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text, #0A0A0A)' }}>
 
-                                </div>
-
-                                <div style={{ fontSize: '11px', color: 'var(--text-muted, #8C8C8C)', marginTop: '2px' }}>
-
-                                  {customer.company || 'Direct Client'}
-
-                                </div>
-
-                              </div>
-
-                            </div>
-
-                            {/* 2. PHONE */}
-
-                            <div style={{ fontSize: '12px', color: 'var(--text-muted, #8C8C8C)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-
-                              {customer.phone || '—'}
-
-                            </div>
-
-                            {/* 3. BALANCE DUE */}
-
-                            <div 
-
-                              style={{ 
-
-                                textAlign: 'right', 
-
-                                fontSize: '13px', 
-
-                                fontWeight: 700,
-
-                                color: isDue ? 'var(--danger, #E5482E)' : 'var(--text-muted, #8C8C8C)'
-
-                              }}
-
-                            >
-
-                              <Money value={dueAmount} />
+                              {meta.empty}
 
                             </div>
 
                           </div>
 
-                        );
+                        ) : (
 
-                      })
+                          pageItems.map((rawItem, idx) => {
 
-                    )}
+                            const row = meta.mapRow(rawItem, idx);
 
-                  </div>
+                            const isDue = parseFloat(row.amount || 0) > 0;
+
+                            const initial = (row.name || '?')[0].toUpperCase();
+
+                            return (
+
+                              <div
+
+                                key={row.key}
+
+                                className="cred-ledger-table-row"
+
+                                style={{
+
+                                  gridTemplateColumns: isMobile ? 'minmax(0, 1fr) auto' : 'minmax(220px, 2fr) minmax(140px, 1.2fr) 140px',
+
+                                  cursor: 'pointer'
+
+                                }}
+
+                                onClick={row.onClick}
+
+                              >
+
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+
+                                  <div
+
+                                    style={{
+
+                                      width: '34px',
+
+                                      height: '34px',
+
+                                      borderRadius: '50%',
+
+                                      border: '1px solid var(--border, #E4E4E4)',
+
+                                      background: 'var(--bg-panel, #F7F7F7)',
+
+                                      display: 'flex',
+
+                                      alignItems: 'center',
+
+                                      justifyContent: 'center',
+
+                                      fontWeight: 700,
+
+                                      fontSize: '12px',
+
+                                      color: 'var(--text, #0A0A0A)',
+
+                                      flexShrink: 0
+
+                                    }}
+
+                                  >
+
+                                    {initial}
+
+                                  </div>
+
+                                  <div style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+
+                                    <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text, #0A0A0A)' }}>
+
+                                      {row.name}
+
+                                    </div>
+
+                                    <div style={{ fontSize: '11px', color: 'var(--text-muted, #8C8C8C)', marginTop: '2px' }}>
+
+                                      {row.sub}{isMobile && row.col2 !== '—' ? ` • ${row.col2}` : ''}
+
+                                    </div>
+
+                                  </div>
+
+                                </div>
+
+                                {!isMobile && (
+
+                                  <div style={{ fontSize: '12px', color: 'var(--text-muted, #8C8C8C)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+
+                                    {row.col2}
+
+                                  </div>
+
+                                )}
+
+                                <div
+
+                                  style={{
+
+                                    textAlign: 'right',
+
+                                    fontSize: '13px',
+
+                                    fontWeight: 700,
+
+                                    color: isDue ? 'var(--danger, #E5482E)' : 'var(--text-muted, #8C8C8C)'
+
+                                  }}
+
+                                >
+
+                                  <Money value={row.amount} />
+
+                                </div>
+
+                              </div>
+
+                            );
+
+                          })
+
+                        )}
+
+                      </div>
+
+                    );
+
+                  })()
 
                 ) : isMobile ? (
 
@@ -1185,6 +1471,8 @@ const CredOverviewView = ({
                           : 'no transactions found'
 
                     }
+
+                    onPrintVoucher={onPrintVoucher}
 
                   />
 
@@ -1215,6 +1503,8 @@ const CredOverviewView = ({
                           : 'no transactions found'
 
                     }
+
+                    onPrintVoucher={onPrintVoucher}
 
                   />
 

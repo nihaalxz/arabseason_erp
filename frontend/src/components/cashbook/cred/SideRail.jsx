@@ -4,6 +4,7 @@ import {
   LayoutDashboard, 
   Receipt, 
   Users, 
+  UserCheck,
   Building2, 
   HardHat, 
   Briefcase, 
@@ -16,7 +17,7 @@ import {
   TrendingUp,
   BarChart3
 } from 'lucide-react';
-import { isUserAdmin, canAccessPermission } from '../../../constants/permissions';
+import { isUserAdmin, isUserCashStaff, canAccessPermission } from '../../../constants/permissions';
 
 /**
  * SideRail
@@ -52,37 +53,37 @@ const SideRail = ({
     }
   })();
   const isAdmin = isUserAdmin(user);
-  const isCashStaff = Boolean(user?.is_cash_staff || user?.access_list?.includes('cash_staff') || user?.access_list?.includes('cashbook_staff')) && !isAdmin;
+  const isCashStaff = isUserCashStaff(user);
   const accessList = (user?.access_list || []).map(x => String(x).toLowerCase());
 
   const canAccessMenuItem = (key) => {
     if (isAdmin) return true;
     if (key === 'ledger') {
-      return accessList.includes('cashbook') || accessList.includes('cash_staff') || isCashStaff;
+      return canAccessPermission(user, 'cashbook');
     }
-    if (key === 'bank_dashboard') {
-      return accessList.includes('cashbook') && !isCashStaff;
+    if (key === 'bank_dashboard' || key === 'books') {
+      return !isCashStaff && accessList.includes('cashbook');
     }
     if (key === 'expenses') {
-      return accessList.includes('expenses') || accessList.includes('cash_staff') || isCashStaff || accessList.includes('cashbook');
+      return canAccessPermission(user, 'expenses');
     }
     if (key === 'customers') {
-      return accessList.includes('customers');
+      return canAccessPermission(user, 'customers');
     }
     if (key === 'vendors') {
-      return accessList.includes('vendors');
+      return canAccessPermission(user, 'vendors');
     }
     if (key === 'labour') {
-      return accessList.includes('labour');
+      return canAccessPermission(user, 'labour');
+    }
+    if (key === 'salesmen') {
+      return canAccessPermission(user, 'salesmen');
     }
     if (key === 'job_orders') {
-      return accessList.includes('jobs') || accessList.includes('job_orders');
+      return canAccessPermission(user, 'jobs');
     }
     if (key === 'bank_accounts') {
-      return accessList.includes('banks') || accessList.includes('bank_accounts');
-    }
-    if (key === 'books') {
-      return accessList.includes('cashbook') && !isCashStaff;
+      return canAccessPermission(user, 'banks');
     }
     return false;
   };
@@ -166,6 +167,14 @@ const SideRail = ({
       children: [
         { key: 'labour_chart', label: 'labour chart', icon: BarChart3, isActive: activeTab === 'labour_chart' }
       ]
+    },
+    { 
+      key: 'salesmen', 
+      label: 'salesmen', 
+      icon: UserCheck, 
+      count: counts.salesmen ?? null, 
+      isActive: activeTab === 'salesmen',
+      isExactActive: activeTab === 'salesmen'
     },
     { 
       key: 'job_orders', 

@@ -6,6 +6,7 @@ import {
   SlidersHorizontal, 
   Receipt, 
   Users, 
+  UserCheck,
   Building2, 
   HardHat, 
   Briefcase, 
@@ -18,6 +19,7 @@ import {
   TrendingUp,
   BarChart3
 } from 'lucide-react';
+import { isUserAdmin, isUserCashStaff, canAccessPermission } from '../../../../constants/permissions';
 
 const CredMoreView = ({
   isMobile = false,
@@ -62,6 +64,11 @@ const CredMoreView = ({
     { id: 'labour_chart', label: 'labour chart', icon: BarChart3 },
   ];
 
+  // 5. Salesmen Section
+  const salesmenSectionItems = [
+    { id: 'salesmen', label: 'salesmen', icon: UserCheck, count: counts.salesmen || 0 },
+  ];
+
   const user = (() => {
     try {
       return JSON.parse(localStorage.getItem('user') || '{}');
@@ -69,19 +76,18 @@ const CredMoreView = ({
       return {};
     }
   })();
-  const isAdmin = user.role === 'Admin' || user.is_admin || user.is_superuser;
-  const isCashStaff = Boolean(user.is_cash_staff || user.access_list?.includes('cash_staff') || user.access_list?.includes('cashbook_staff')) && !isAdmin;
-  const accessList = (user.access_list || []).map(x => String(x).toLowerCase());
+  const isAdmin = isUserAdmin(user);
 
   const canAccess = (id) => {
     if (isAdmin) return true;
-    if (id === 'expenses') return accessList.includes('expenses') || accessList.includes('cash_staff') || isCashStaff || accessList.includes('cashbook');
-    if (id === 'job_orders') return accessList.includes('jobs') || accessList.includes('job_orders');
-    if (id === 'bank_accounts') return accessList.includes('banks') || accessList.includes('bank_accounts');
-    if (id === 'recycle_bin') return accessList.includes('recycle_bin');
-    if (id === 'customers' || id === 'customer_chart') return accessList.includes('customers');
-    if (id === 'vendors' || id === 'vendor_price_chart') return accessList.includes('vendors');
-    if (id === 'labour' || id === 'labour_chart') return accessList.includes('labour');
+    if (id === 'expenses') return canAccessPermission(user, 'expenses');
+    if (id === 'job_orders') return canAccessPermission(user, 'jobs');
+    if (id === 'bank_accounts') return canAccessPermission(user, 'banks');
+    if (id === 'recycle_bin') return canAccessPermission(user, 'recycle_bin');
+    if (id === 'customers' || id === 'customer_chart') return canAccessPermission(user, 'customers');
+    if (id === 'vendors' || id === 'vendor_price_chart') return canAccessPermission(user, 'vendors');
+    if (id === 'labour' || id === 'labour_chart') return canAccessPermission(user, 'labour');
+    if (id === 'salesmen') return canAccessPermission(user, 'salesmen');
     return false;
   };
 
@@ -89,6 +95,7 @@ const CredMoreView = ({
   const filteredCustomerItems = customerSectionItems.filter(item => canAccess(item.id));
   const filteredVendorItems = vendorSectionItems.filter(item => canAccess(item.id));
   const filteredLabourItems = labourSectionItems.filter(item => canAccess(item.id));
+  const filteredSalesmenItems = salesmenSectionItems.filter(item => canAccess(item.id));
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
@@ -148,6 +155,14 @@ const CredMoreView = ({
           <>
             <SectionLabel label="LABOUR" />
             {renderSectionGrid(filteredLabourItems)}
+          </>
+        )}
+
+        {/* SECTION 5: SALESMEN */}
+        {filteredSalesmenItems.length > 0 && (
+          <>
+            <SectionLabel label="SALESMEN" />
+            {renderSectionGrid(filteredSalesmenItems)}
           </>
         )}
       </div>
@@ -270,6 +285,13 @@ const CredMoreView = ({
         <>
           <SectionLabel label="LABOUR" />
           {renderSectionGrid(filteredLabourItems)}
+        </>
+      )}
+
+      {filteredSalesmenItems.length > 0 && (
+        <>
+          <SectionLabel label="SALESMEN" />
+          {renderSectionGrid(filteredSalesmenItems)}
         </>
       )}
     </div>

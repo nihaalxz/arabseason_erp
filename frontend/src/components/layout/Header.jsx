@@ -9,6 +9,7 @@ import { useModule } from '../../contexts/ModuleContext'
 import { useWorkspace } from '../../contexts/WorkspaceContext'
 import api from '../../api'
 import { hasModuleAccess, getFirstAccessibleRoute, isUserAdmin } from '../../constants/permissions'
+import { resolveNotificationRoute } from '../../utils/notificationRoute'
 
 const Header = ({ onToggleSidebar, onLogout, isMobile, currentUser, onOpenMenuSheet, isCashbook: isCashbookProp }) => {
   const [showDropdown, setShowDropdown] = useState(false)
@@ -53,8 +54,7 @@ const Header = ({ onToggleSidebar, onLogout, isMobile, currentUser, onOpenMenuSh
   const isModuleActiveInWorkspace = (modKey) => {
     const k = modKey.toLowerCase()
     if (k === 'cashbook') {
-      const canAccessCash = isAdmin || hasModuleAccess(currentUser, 'cashbook') || Boolean(currentUser?.is_cash_staff || currentUser?.access_list?.includes('cash_staff') || currentUser?.access_list?.includes('cashbook_staff') || currentUser?.access_list?.includes('cashbook'))
-      return canAccessCash && isFeatureVisible('cashbook')
+      return (isAdmin || hasModuleAccess(currentUser, 'cashbook')) && isFeatureVisible('cashbook')
     }
     if (k === 'accounting') {
       return hasModuleAccess(currentUser, 'accounting')
@@ -162,6 +162,38 @@ const Header = ({ onToggleSidebar, onLogout, isMobile, currentUser, onOpenMenuSh
     } finally {
       setApprovingId(null)
     }
+  }
+
+  const handleJobCancelResponse = async (notification, action) => {
+    const jobId = notification.action_data?.job_order_id || notification.action_data?.job_id
+    if (!jobId) return
+    setApprovingId(notification.id)
+    try {
+      const endpoint = action === 'approve' ? 'approve-cancellation' : 'reject-cancellation'
+      await api.post(`job-orders/${jobId}/${endpoint}/`)
+      await api.post(`notifications/${notification.id}/mark_read/`).catch(() => {})
+      setNotifications(prev => prev.map(n =>
+        n.id === notification.id ? { ...n, is_read: true, action_taken: action === 'approve' ? 'approved' : 'rejected' } : n
+      ))
+      window.dispatchEvent(new CustomEvent('app:refresh'))
+    } catch (err) {
+      console.error('Job cancellation response failed:', err)
+      alert(err.response?.data?.error || err.response?.data?.detail || 'Failed to respond to cancellation request.')
+    } finally {
+      setApprovingId(null)
+    }
+  }
+
+  const handleNotificationNavigate = (notif) => {
+    if (!notif) return
+    if (!notif.is_read) {
+      setNotifications(prev => prev.map(n => n.id === notif.id ? { ...n, is_read: true } : n))
+      api.post(`notifications/${notif.id}/mark_read/`).catch(() => {})
+    }
+    setShowNotifications(false)
+    const inCashbook = location.pathname.startsWith('/cashbook')
+    const targetRoute = resolveNotificationRoute(notif, inCashbook)
+    navigate(targetRoute)
   }
 
   const formatNotifTime = (ts) => {
@@ -326,15 +358,21 @@ const Header = ({ onToggleSidebar, onLogout, isMobile, currentUser, onOpenMenuSh
               ) : (
                 notifications.map(notif => {
                   const isPettyCash = notif.notification_type === 'petty_cash_approval'
+                  const isJobCancelRequest = notif.notification_type === 'job_order_cancel_request' || notif.action_type === 'approve_job_cancel'
                   const isPending = !notif.action_taken || notif.action_taken === 'pending'
                   const isApproving = approvingId === notif.id
                   return (
                     <div 
                       key={notif.id} 
                       className={`notif-item ${notif.is_read ? 'is-read' : 'is-unread'}`}
+                      onClick={() => handleNotificationNavigate(notif)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleNotificationNavigate(notif); } }}
                       style={{
                         padding: '0.65rem 0.85rem',
-                        transition: 'background 0.15s'
+                        transition: 'background 0.15s',
+                        cursor: 'pointer'
                       }}
                     >
                       <div style={{ display: 'flex', gap: '0.55rem', alignItems: 'flex-start' }}>
@@ -355,8 +393,8 @@ const Header = ({ onToggleSidebar, onLogout, isMobile, currentUser, onOpenMenuSh
                           <div className="notif-time" style={{ fontSize: '0.65rem' }}>{formatNotifTime(notif.created_at)}</div>
 
                           {isPettyCash && isPending && !notif.is_read && (
-                            <div style={{ display: 'flex', gap: '0.4rem', marginTop: '7px' }}>
-                              <button type="button" disabled={isApproving} onClick={() => handleApproveEntry(notif)}
+                            <div style={{ display: 'flex', gap: '0.4rem', marginTop: '7px' }} onClick={(e) => e.stopPropagation()}>
+                              <button type="button" disabled={isApproving} onClick={(e) => { e.stopPropagation(); handleApproveEntry(notif); }}
                                 className="notif-btn-ok"
                                 style={{
                                   display: 'flex', alignItems: 'center', gap: '4px',
@@ -366,7 +404,7 @@ const Header = ({ onToggleSidebar, onLogout, isMobile, currentUser, onOpenMenuSh
                                 }}>
                                 <Check size={11} /> OK
                               </button>
-                              <button type="button" disabled={isApproving} onClick={() => handleRejectEntry(notif)}
+                              <button type="button" disabled={isApproving} onClick={(e) => { e.stopPropagation(); handleRejectEntry(notif); }}
                                 className="notif-btn-reject"
                                 style={{
                                   display: 'flex', alignItems: 'center', gap: '4px',
@@ -377,11 +415,38 @@ const Header = ({ onToggleSidebar, onLogout, isMobile, currentUser, onOpenMenuSh
                               </button>
                             </div>
                           )}
-                          {isPettyCash && notif.action_taken === 'approved' && (
-                            <span style={{ fontSize: '0.68rem', color: '#10b981', fontWeight: '600', marginTop: '4px', display: 'block' }}>✓ Approved</span>
+                          {isJobCancelRequest && isPending && (
+                            <div style={{ display: 'flex', gap: '0.4rem', marginTop: '7px' }} onClick={(e) => e.stopPropagation()}>
+                              <button type="button" disabled={isApproving} onClick={(e) => { e.stopPropagation(); handleJobCancelResponse(notif, 'approve'); }}
+                                className="notif-btn-ok"
+                                style={{
+                                  display: 'flex', alignItems: 'center', gap: '4px',
+                                  padding: '4px 12px', borderRadius: '5px', border: 'none',
+                                  background: '#10b981', color: '#fff', fontSize: '0.72rem',
+                                  fontWeight: '700', cursor: isApproving ? 'wait' : 'pointer', opacity: isApproving ? 0.7 : 1
+                                }}>
+                                <Check size={11} /> Accept Cancel
+                              </button>
+                              <button type="button" disabled={isApproving} onClick={(e) => { e.stopPropagation(); handleJobCancelResponse(notif, 'reject'); }}
+                                className="notif-btn-reject"
+                                style={{
+                                  display: 'flex', alignItems: 'center', gap: '4px',
+                                  padding: '4px 12px', borderRadius: '5px',
+                                  fontSize: '0.72rem', fontWeight: '700', cursor: isApproving ? 'wait' : 'pointer', opacity: isApproving ? 0.7 : 1
+                                }}>
+                                <X size={11} /> Reject
+                              </button>
+                            </div>
                           )}
-                          {isPettyCash && notif.action_taken === 'rejected' && (
-                            <span style={{ fontSize: '0.68rem', color: '#ef4444', fontWeight: '600', marginTop: '4px', display: 'block' }}>✗ Rejected</span>
+                          {(isPettyCash || isJobCancelRequest) && notif.action_taken === 'approved' && (
+                            <span style={{ fontSize: '0.68rem', color: '#10b981', fontWeight: '600', marginTop: '4px', display: 'block' }}>
+                              {isJobCancelRequest ? '✓ Cancellation Accepted' : '✓ Approved'}
+                            </span>
+                          )}
+                          {(isPettyCash || isJobCancelRequest) && notif.action_taken === 'rejected' && (
+                            <span style={{ fontSize: '0.68rem', color: '#ef4444', fontWeight: '600', marginTop: '4px', display: 'block' }}>
+                              {isJobCancelRequest ? '✗ Cancellation Rejected' : '✗ Rejected'}
+                            </span>
                           )}
                         </div>
                         {!notif.is_read && (

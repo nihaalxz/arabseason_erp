@@ -6,7 +6,7 @@ import { CredAnimatedTabs } from '../components/cashbook/cred/CredAnimatedTabs'
 import CredSearchInput from '../components/cashbook/cred/CredSearchInput'
 import { useSearchParams } from 'react-router-dom'
 import { useSettings } from '../contexts/SettingsContext'
-import { Clock, Paperclip, Download, Eye as LucideEye, ExternalLink, UploadCloud, FilePlus, X, RotateCcw, ChevronLeft, ChevronRight } from 'lucide-react'
+import { Clock, Paperclip, Download, Eye as LucideEye, ExternalLink, UploadCloud, FilePlus, X, RotateCcw, ChevronLeft, ChevronRight, Check } from 'lucide-react'
 import { Edit, Trash2, Plus, Eye, RefreshCw, AlertCircle, CreditCard, CheckCircle2, XCircle, UserPlus, User, FileText, ArrowUpDown, ArrowUp, ArrowDown, Briefcase, Layers, BookOpen, Folder } from '../components/icons'
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip as RechartsTooltip, Legend } from 'recharts'
 import Select from 'react-select'
@@ -34,6 +34,12 @@ import DynamicCustomFields from '../components/common/DynamicCustomFields'
 import JobOrderDetailModal from '../components/jobs/JobOrderDetailModal'
 import AdvancePaymentSource from '../components/jobs/AdvancePaymentSource'
 import { showConfirm, showAlert, showSuccess, showError, showWarning, showToast } from '../utils/swal'
+import {
+  requiresCancellationApproval,
+  isCancellationPending,
+  canRespondToCancellation,
+  getCancelConfirmConfig
+} from '../utils/jobCancellation'
 
 const MONTH_CHOICES = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC']
 const getCurrentMonthCode = () => MONTH_CHOICES[new Date().getMonth()]
@@ -146,6 +152,15 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
   const activeSection = embedded 
     ? (embeddedSection === 'planning' && !hasPlanningAccess ? 'orders' : embeddedSection)
     : (currentTabParam === 'planning' && hasPlanningAccess ? 'planning' : (currentTabParam === 'pending' ? 'pending' : (hasJobsAccess ? 'orders' : (hasPlanningAccess ? 'planning' : 'orders'))))
+
+  // Open detail modal automatically when navigated via notification (?jobId=<id>)
+  const targetJobIdParam = searchParams.get('jobId')
+  useEffect(() => {
+    if (!targetJobIdParam) return
+    api.get(`job-orders/${targetJobIdParam}/`).then(res => {
+      if (res.data) setSelectedJobForDetail(res.data)
+    }).catch(() => {})
+  }, [targetJobIdParam])
 
   // Pending Job Orders State
   const [pendingJobOrders, setPendingJobOrders] = useState([])
@@ -404,6 +419,17 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
     }
   }, [isAdmin])
 
+  // Refresh when notification dropdown approves/rejects a cancellation request
+  useEffect(() => {
+    const handleAppRefresh = () => {
+      fetchJobs()
+      fetchAssignedCount()
+      fetchJobSummary()
+    }
+    window.addEventListener('app:refresh', handleAppRefresh)
+    return () => window.removeEventListener('app:refresh', handleAppRefresh)
+  }, [fetchJobs, fetchAssignedCount])
+
   // Debounce search input
   useEffect(() => {
     const handler = setTimeout(() => {
@@ -625,18 +651,26 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
   }
 
   const handleCancelJob = async (job) => {
+    if (isCancellationPending(job)) {
+      showToast(`Cancellation request is already awaiting approval from ${job.assigned_by_name || 'the assigner'}.`, 'info')
+      return
+    }
+    const cfg = getCancelConfirmConfig(job, currentUser)
     const confirmed = await showConfirm({
-      title: 'Cancel Job Order?',
-      text: `Are you sure you want to cancel Job Order ${job.order_id || `#${job.id}`}? The job order number will be retained under Cancelled status and the receivable balance will be cleared.`,
-      confirmButtonText: 'Yes, Cancel Job',
+      title: cfg.title,
+      text: cfg.text,
+      confirmButtonText: cfg.confirmButtonText,
       isDangerous: true
     })
     if (!confirmed) return
 
     try {
       setLoading(true)
-      await api.post(`job-orders/${job.id}/cancel-job/`)
-      showToast(`Job Order ${job.order_id || `#${job.id}`} has been cancelled.`, 'info')
+      const res = await api.post(`job-orders/${job.id}/cancel-job/`)
+      const msg = res.data?.message || (cfg.isRequest
+        ? `Cancellation request sent to ${job.assigned_by_name || 'the assigner'} for approval.`
+        : `Job Order ${job.order_id || `#${job.id}`} has been cancelled.`)
+      showToast(msg, 'info')
       if (isModalOpen) setIsModalOpen(false)
       fetchJobs()
       fetchAssignedCount()
@@ -645,6 +679,59 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
       console.error('Failed to cancel job order', err)
       const errorMsg = err.response?.data?.error || err.response?.data?.detail || err.response?.data?.message || 'Failed to cancel job order.'
       showError('Cancellation Failed', errorMsg)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleApproveCancellation = async (job) => {
+    const orderRef = job.order_id || `#${job.id}`
+    const confirmed = await showConfirm({
+      title: 'Accept Cancellation Request?',
+      text: `Accept the cancellation request for Job Order ${orderRef} (${job.title})? This will mark the job order as Cancelled.`,
+      confirmButtonText: 'Yes, Accept Cancellation',
+      isDangerous: true
+    })
+    if (!confirmed) return
+
+    try {
+      setLoading(true)
+      await api.post(`job-orders/${job.id}/approve-cancellation/`)
+      showToast(`Cancellation accepted. Job Order ${orderRef} is now Cancelled.`, 'info')
+      if (selectedJobForDetail?.id === job.id) setSelectedJobForDetail(null)
+      fetchJobs()
+      fetchAssignedCount()
+      fetchJobSummary()
+    } catch (err) {
+      console.error('Failed to accept cancellation request', err)
+      const errorMsg = err.response?.data?.error || err.response?.data?.detail || 'Failed to accept cancellation request.'
+      showError('Approval Failed', errorMsg)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleRejectCancellation = async (job) => {
+    const orderRef = job.order_id || `#${job.id}`
+    const confirmed = await showConfirm({
+      title: 'Reject Cancellation Request?',
+      text: `Reject the cancellation request for Job Order ${orderRef} (${job.title}) and keep it active?`,
+      confirmButtonText: 'Yes, Reject Request'
+    })
+    if (!confirmed) return
+
+    try {
+      setLoading(true)
+      await api.post(`job-orders/${job.id}/reject-cancellation/`)
+      showToast(`Cancellation request rejected for Job Order ${orderRef}.`, 'info')
+      if (selectedJobForDetail?.id === job.id) setSelectedJobForDetail(null)
+      fetchJobs()
+      fetchAssignedCount()
+      fetchJobSummary()
+    } catch (err) {
+      console.error('Failed to reject cancellation request', err)
+      const errorMsg = err.response?.data?.error || err.response?.data?.detail || 'Failed to reject cancellation request.'
+      showError('Rejection Failed', errorMsg)
     } finally {
       setLoading(false)
     }
@@ -2511,7 +2598,22 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
 
                               {/* Operational Status (Plain text, small colored dot) */}
                               <td style={{ padding: '10px 12px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
-                                {renderOperationalStatus(job.status)}
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', alignItems: 'flex-start' }}>
+                                  {renderOperationalStatus(job.status)}
+                                  {isCancellationPending(job) && (
+                                    <span style={{
+                                      fontSize: '10.5px',
+                                      fontWeight: 600,
+                                      padding: '1px 6px',
+                                      borderRadius: '999px',
+                                      backgroundColor: '#fef3c7',
+                                      color: '#b45309',
+                                      border: '1px solid #fde68a'
+                                    }}>
+                                      Cancel Requested
+                                    </span>
+                                  )}
+                                </div>
                               </td>
 
                               {/* Total Val. (Amount only, neutral Cashbook style) */}
@@ -2645,34 +2747,64 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
                                     >
                                       Accept
                                     </button>
-                                    <button 
-                                      type="button"
-                                      className="cred-text-action-btn"
-                                      style={{
-                                        background: 'none',
-                                        border: 'none',
-                                        color: 'var(--text-muted, #8C8C8C)',
-                                        fontSize: '12px',
-                                        fontWeight: 400,
-                                        cursor: 'pointer',
-                                        padding: '4px 8px',
-                                        borderRadius: '6px',
-                                        flexShrink: 0,
-                                        transition: 'color 0.15s ease, background-color 0.15s ease'
-                                      }}
-                                      onClick={() => handleCancelJob(job)}
-                                      title="Cancel: cancel this job order"
-                                      onMouseEnter={(e) => {
-                                        e.currentTarget.style.color = 'var(--danger, #DC2626)'
-                                        e.currentTarget.style.backgroundColor = 'var(--fill-ghost-hover, #F4F4F4)'
-                                      }}
-                                      onMouseLeave={(e) => {
-                                        e.currentTarget.style.color = 'var(--text-muted, #8C8C8C)'
-                                        e.currentTarget.style.backgroundColor = 'transparent'
-                                      }}
-                                    >
-                                      Cancel
-                                    </button>
+                                    {canRespondToCancellation(job, currentUser) ? (
+                                      <>
+                                        <button
+                                          type="button"
+                                          className="cred-text-action-btn"
+                                          style={{ background: 'none', border: 'none', color: '#10b981', fontSize: '12px', fontWeight: 600, cursor: 'pointer', padding: '4px 6px', borderRadius: '6px', flexShrink: 0 }}
+                                          onClick={() => handleApproveCancellation(job)}
+                                          title="Accept cancellation request"
+                                        >
+                                          Accept Cancel
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="cred-text-action-btn"
+                                          style={{ background: 'none', border: 'none', color: 'var(--text-muted, #8C8C8C)', fontSize: '12px', cursor: 'pointer', padding: '4px 6px', borderRadius: '6px', flexShrink: 0 }}
+                                          onClick={() => handleRejectCancellation(job)}
+                                          title="Reject cancellation request"
+                                        >
+                                          Reject
+                                        </button>
+                                      </>
+                                    ) : isCancellationPending(job) ? (
+                                      <span
+                                        style={{ fontSize: '11px', fontWeight: 600, color: '#b45309', padding: '2px 6px' }}
+                                        title={`Cancellation awaiting approval from ${job.assigned_by_name || 'assigner'}`}
+                                      >
+                                        Cancel Pending
+                                      </span>
+                                    ) : (
+                                      <button 
+                                        type="button"
+                                        className="cred-text-action-btn"
+                                        style={{
+                                          background: 'none',
+                                          border: 'none',
+                                          color: 'var(--text-muted, #8C8C8C)',
+                                          fontSize: '12px',
+                                          fontWeight: 400,
+                                          cursor: 'pointer',
+                                          padding: '4px 8px',
+                                          borderRadius: '6px',
+                                          flexShrink: 0,
+                                          transition: 'color 0.15s ease, background-color 0.15s ease'
+                                        }}
+                                        onClick={() => handleCancelJob(job)}
+                                        title={requiresCancellationApproval(job, currentUser) ? `Request cancellation from ${job.assigned_by_name || 'assigner'}` : 'Cancel: cancel this job order'}
+                                        onMouseEnter={(e) => {
+                                          e.currentTarget.style.color = 'var(--danger, #DC2626)'
+                                          e.currentTarget.style.backgroundColor = 'var(--fill-ghost-hover, #F4F4F4)'
+                                        }}
+                                        onMouseLeave={(e) => {
+                                          e.currentTarget.style.color = 'var(--text-muted, #8C8C8C)'
+                                          e.currentTarget.style.backgroundColor = 'transparent'
+                                        }}
+                                      >
+                                        {requiresCancellationApproval(job, currentUser) ? 'Req. Cancel' : 'Cancel'}
+                                      </button>
+                                    )}
                                   </div>
                                 ) : (
                                   <div style={{ display: 'flex', gap: '6px', alignItems: 'center', justifyContent: 'flex-end', width: '100%' }}>
@@ -2786,10 +2918,34 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
                                       <Edit size={16} strokeWidth={1.8} />
                                     </button>
 
-                                    {job.status !== 'Cancelled' ? (
+                                    {canRespondToCancellation(job, currentUser) ? (
+                                      <>
+                                        <button
+                                          type="button"
+                                          className="cred-icon-action-btn"
+                                          onClick={() => handleApproveCancellation(job)}
+                                          title="Accept cancellation request"
+                                          aria-label="Accept cancellation request"
+                                          style={{ background: 'none', border: 'none', width: '30px', height: '30px', padding: 0, color: '#10b981', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '6px' }}
+                                        >
+                                          <Check size={16} strokeWidth={2.2} />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="cred-icon-action-btn"
+                                          onClick={() => handleRejectCancellation(job)}
+                                          title="Reject cancellation request"
+                                          aria-label="Reject cancellation request"
+                                          style={{ background: 'none', border: 'none', width: '30px', height: '30px', padding: 0, color: '#ef4444', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '6px' }}
+                                        >
+                                          <X size={16} strokeWidth={2} />
+                                        </button>
+                                      </>
+                                    ) : job.status !== 'Cancelled' ? (
                                       <button 
                                         type="button"
                                         className="cred-icon-action-btn" 
+                                        disabled={isCancellationPending(job)}
                                         style={{
                                           background: 'none',
                                           border: 'none',
@@ -2797,8 +2953,8 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
                                           height: '30px',
                                           flexShrink: 0,
                                           padding: 0,
-                                          color: 'var(--text-muted, #8C8C8C)',
-                                          cursor: 'pointer',
+                                          color: isCancellationPending(job) ? '#f59e0b' : 'var(--text-muted, #8C8C8C)',
+                                          cursor: isCancellationPending(job) ? 'not-allowed' : 'pointer',
                                           display: 'inline-flex',
                                           alignItems: 'center',
                                           justifyContent: 'center',
@@ -2806,14 +2962,18 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
                                           transition: 'color 0.15s ease, background-color 0.15s ease'
                                         }}
                                         onClick={() => handleCancelJob(job)}
-                                        title="Cancel job order"
-                                        aria-label="Cancel job order"
+                                        title={isCancellationPending(job)
+                                          ? `Cancellation pending approval from ${job.assigned_by_name || 'assigner'}`
+                                          : (requiresCancellationApproval(job, currentUser) ? `Request cancellation from ${job.assigned_by_name || 'assigner'}` : 'Cancel job order')}
+                                        aria-label={isCancellationPending(job) ? 'Cancellation pending' : 'Cancel job order'}
                                         onMouseEnter={(e) => {
-                                          e.currentTarget.style.color = '#f59e0b'
-                                          e.currentTarget.style.backgroundColor = 'var(--fill-ghost-hover, #F4F4F4)'
+                                          if (!isCancellationPending(job)) {
+                                            e.currentTarget.style.color = '#f59e0b'
+                                            e.currentTarget.style.backgroundColor = 'var(--fill-ghost-hover, #F4F4F4)'
+                                          }
                                         }}
                                         onMouseLeave={(e) => {
-                                          e.currentTarget.style.color = 'var(--text-muted, #8C8C8C)'
+                                          e.currentTarget.style.color = isCancellationPending(job) ? '#f59e0b' : 'var(--text-muted, #8C8C8C)'
                                           e.currentTarget.style.backgroundColor = 'transparent'
                                         }}
                                       >
@@ -2977,21 +3137,44 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
                                   >
                                     Accept
                                   </button>
-                                  <button 
-                                    type="button"
-                                    style={{
-                                      background: 'none',
-                                      border: 'none',
-                                      color: 'var(--text-muted, #8C8C8C)',
-                                      fontSize: '12px',
-                                      cursor: 'pointer',
-                                      padding: '4px 8px',
-                                      borderRadius: '6px'
-                                    }}
-                                    onClick={() => handleCancelJob(job)}
-                                  >
-                                    Cancel
-                                  </button>
+                                  {canRespondToCancellation(job, currentUser) ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        style={{ background: 'none', border: 'none', color: '#10b981', fontSize: '12px', fontWeight: 600, cursor: 'pointer', padding: '4px 6px' }}
+                                        onClick={() => handleApproveCancellation(job)}
+                                      >
+                                        Accept Cancel
+                                      </button>
+                                      <button
+                                        type="button"
+                                        style={{ background: 'none', border: 'none', color: '#ef4444', fontSize: '12px', cursor: 'pointer', padding: '4px 6px' }}
+                                        onClick={() => handleRejectCancellation(job)}
+                                      >
+                                        Reject
+                                      </button>
+                                    </>
+                                  ) : isCancellationPending(job) ? (
+                                    <span style={{ fontSize: '11px', fontWeight: 600, color: '#b45309', padding: '4px 6px' }}>
+                                      Cancel Pending
+                                    </span>
+                                  ) : (
+                                    <button 
+                                      type="button"
+                                      style={{
+                                        background: 'none',
+                                        border: 'none',
+                                        color: 'var(--text-muted, #8C8C8C)',
+                                        fontSize: '12px',
+                                        cursor: 'pointer',
+                                        padding: '4px 8px',
+                                        borderRadius: '6px'
+                                      }}
+                                      onClick={() => handleCancelJob(job)}
+                                    >
+                                      {requiresCancellationApproval(job, currentUser) ? 'Req. Cancel' : 'Cancel'}
+                                    </button>
+                                  )}
                                 </div>
                               ) : (
                                 <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
@@ -3011,13 +3194,43 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
                                   >
                                     <Edit size={14} />
                                   </button>
-                                  {job.status !== 'Cancelled' ? (
+                                  {canRespondToCancellation(job, currentUser) ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        style={{ background: 'none', border: 'none', padding: '4px', color: '#10b981', cursor: 'pointer' }}
+                                        onClick={() => handleApproveCancellation(job)}
+                                        title="Accept cancellation request"
+                                        aria-label="Accept cancellation request"
+                                      >
+                                        <Check size={14} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        style={{ background: 'none', border: 'none', padding: '4px', color: '#ef4444', cursor: 'pointer' }}
+                                        onClick={() => handleRejectCancellation(job)}
+                                        title="Reject cancellation request"
+                                        aria-label="Reject cancellation request"
+                                      >
+                                        <X size={14} />
+                                      </button>
+                                    </>
+                                  ) : job.status !== 'Cancelled' ? (
                                     <button 
                                       type="button"
-                                      style={{ background: 'none', border: 'none', padding: '4px', color: 'var(--text-muted, #8C8C8C)', cursor: 'pointer' }}
+                                      disabled={isCancellationPending(job)}
+                                      style={{
+                                        background: 'none',
+                                        border: 'none',
+                                        padding: '4px',
+                                        color: isCancellationPending(job) ? '#f59e0b' : 'var(--text-muted, #8C8C8C)',
+                                        cursor: isCancellationPending(job) ? 'not-allowed' : 'pointer'
+                                      }}
                                       onClick={() => handleCancelJob(job)}
-                                      title="Cancel job order"
-                                      aria-label="Cancel job order"
+                                      title={isCancellationPending(job)
+                                        ? 'Cancellation pending assigner approval'
+                                        : (requiresCancellationApproval(job, currentUser) ? 'Request cancellation' : 'Cancel job order')}
+                                      aria-label={isCancellationPending(job) ? 'Cancellation pending' : 'Cancel job order'}
                                     >
                                       <XCircle size={14} />
                                     </button>
@@ -3119,10 +3332,18 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
               <button
                 type="button"
                 className="cred-modal-cancel-btn"
-                style={{ marginRight: 'auto', color: 'var(--danger, #DC2626)', borderColor: 'var(--border, #E4E4E4)' }}
+                disabled={isCancellationPending(editingJob)}
+                style={{
+                  marginRight: 'auto',
+                  color: isCancellationPending(editingJob) ? '#b45309' : 'var(--danger, #DC2626)',
+                  borderColor: 'var(--border, #E4E4E4)',
+                  cursor: isCancellationPending(editingJob) ? 'not-allowed' : 'pointer'
+                }}
                 onClick={() => handleCancelJob(editingJob)}
               >
-                Cancel Job Order
+                {isCancellationPending(editingJob)
+                  ? 'Cancellation Pending'
+                  : (requiresCancellationApproval(editingJob, currentUser) ? 'Request Cancellation' : 'Cancel Job Order')}
               </button>
             )}
             {editingJob && editingJob.status === 'Cancelled' && isAdmin && (
@@ -3336,7 +3557,14 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
                   <option value="Pending">Pending</option>
                   <option value="In Progress">In Progress</option>
                   <option value="Completed">Completed</option>
-                  <option value="Cancelled">Cancelled</option>
+                  <option
+                    value="Cancelled"
+                    disabled={Boolean(editingJob && editingJob.status !== 'Cancelled' && requiresCancellationApproval(editingJob, currentUser))}
+                  >
+                    {editingJob && editingJob.status !== 'Cancelled' && requiresCancellationApproval(editingJob, currentUser)
+                      ? 'Cancelled (Requires Assigner Approval)'
+                      : 'Cancelled'}
+                  </option>
                 </CredSelect>
               </Field>
             </div>
@@ -3787,6 +4015,22 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
           onEditOrder={(job) => {
             setSelectedJobForDetail(null)
             handleOpenModal(job)
+          }}
+          onCancelOrder={(job) => {
+            setSelectedJobForDetail(null)
+            handleCancelJob(job)
+          }}
+          onApproveCancellation={(job) => {
+            setSelectedJobForDetail(null)
+            handleApproveCancellation(job)
+          }}
+          onRejectCancellation={(job) => {
+            setSelectedJobForDetail(null)
+            handleRejectCancellation(job)
+          }}
+          onRestoreOrder={(job) => {
+            setSelectedJobForDetail(null)
+            handleRestoreJob(job)
           }}
         />
       )}

@@ -9,7 +9,7 @@ const getTodayStr = () => {
 
 import React, { useState, useEffect, useRef, useImperativeHandle, forwardRef } from 'react'
 import api from '../../api'
-import { Plus, Edit, Trash2, X, AlertCircle, CheckCircle2, Layers, Calendar, Clock, Wrench, Users, FileText, Briefcase } from 'lucide-react'
+import { Plus, Edit, Trash2, X, AlertCircle, CheckCircle2, Layers, Calendar, Clock, Wrench, Users, FileText, Briefcase, Image as ImageIcon, Download, ChevronLeft, ChevronRight } from 'lucide-react'
 import PlainFilterDropdown from '../common/PlainFilterDropdown'
 import CredSearchInput from '../cashbook/cred/CredSearchInput'
 import {
@@ -18,7 +18,8 @@ import {
   TextInput,
   Select as CredSelect,
   DateInput,
-  Textarea
+  Textarea,
+  Dropzone
 } from '../common/FormPrimitives'
 import { showConfirm, showError, showToast } from '../../utils/swal'
 
@@ -59,10 +60,12 @@ const ProjectPlanning = forwardRef(({ jobOrders = [], onRefreshJobs }, ref) => {
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [editingPlanId, setEditingPlanId] = useState(null)
+  const [modalError, setModalError] = useState(null)
 
   // Detail Modal State (opens when clicking rows, similar to Enquiries page)
   const [selectedPlanForDetail, setSelectedPlanForDetail] = useState(null)
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false)
+  const [previewImageState, setPreviewImageState] = useState(null)
   
   // Form State
   const [formData, setFormData] = useState({
@@ -73,7 +76,8 @@ const ProjectPlanning = forwardRef(({ jobOrders = [], onRefreshJobs }, ref) => {
     end_date: '',
     description: '',
     tools: [],
-    workers: []
+    workers: [],
+    images: []
   })
 
   // Tag input buffers
@@ -162,11 +166,13 @@ const ProjectPlanning = forwardRef(({ jobOrders = [], onRefreshJobs }, ref) => {
       end_date: '',
       description: '',
       tools: [],
-      workers: []
+      workers: [],
+      images: []
     })
     setToolInput('')
     setWorkerInput('')
     setIsModalOpen(true)
+    setModalError(null)
     setError(null)
   }
 
@@ -186,12 +192,63 @@ const ProjectPlanning = forwardRef(({ jobOrders = [], onRefreshJobs }, ref) => {
       end_date: plan.end_date || '',
       description: plan.description || '',
       tools: Array.isArray(plan.tools) ? [...plan.tools] : [],
-      workers: Array.isArray(plan.workers) ? [...plan.workers] : []
+      workers: Array.isArray(plan.workers) ? [...plan.workers] : [],
+      images: Array.isArray(plan.images) ? [...plan.images] : []
     })
     setToolInput('')
     setWorkerInput('')
     setIsModalOpen(true)
+    setModalError(null)
     setError(null)
+  }
+
+  const handleImageUpload = (e) => {
+    const files = Array.from(e?.target?.files || e?.dataTransfer?.files || [])
+    if (!files.length) return
+
+    const MAX_SIZE = 10 * 1024 * 1024 // 10MB
+    const validFiles = []
+    for (const file of files) {
+      const isImage = file.type?.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(file.name || '')
+      if (!isImage) {
+        showError('Invalid File', `"${file.name}" is not a supported image file.`)
+        return
+      }
+      if (file.size > MAX_SIZE) {
+        showError('Image Too Large', `"${file.name}" exceeds the 10MB size limit.`)
+        return
+      }
+      validFiles.push(file)
+    }
+
+    const readers = validFiles.map((file) => {
+      return new Promise((resolve) => {
+        const reader = new FileReader()
+        reader.onload = () => {
+          resolve({
+            name: file.name,
+            url: reader.result,
+            type: file.type || 'image/jpeg',
+            size: file.size
+          })
+        }
+        reader.readAsDataURL(file)
+      })
+    })
+
+    Promise.all(readers).then((newImages) => {
+      setFormData((prev) => ({
+        ...prev,
+        images: [...(Array.isArray(prev.images) ? prev.images : []), ...newImages]
+      }))
+    })
+  }
+
+  const handleRemoveImage = (indexToRemove) => {
+    setFormData((prev) => ({
+      ...prev,
+      images: (Array.isArray(prev.images) ? prev.images : []).filter((_, idx) => idx !== indexToRemove)
+    }))
   }
 
   const handleAddTool = (toolName) => {
@@ -237,12 +294,13 @@ const ProjectPlanning = forwardRef(({ jobOrders = [], onRefreshJobs }, ref) => {
   const handleSubmit = async (e) => {
     e.preventDefault()
     if (!formData.title.trim()) {
-      setError('Please provide a title for the Project Plan.')
+      setModalError('Please provide a title for the Project Plan.')
       return
     }
 
     try {
       setSaving(true)
+      setModalError(null)
       setError(null)
 
       const payload = {
@@ -253,7 +311,8 @@ const ProjectPlanning = forwardRef(({ jobOrders = [], onRefreshJobs }, ref) => {
         end_date: formData.end_date || null,
         description: formData.description,
         tools: formData.tools,
-        workers: formData.workers
+        workers: formData.workers,
+        images: Array.isArray(formData.images) ? formData.images : []
       }
 
       if (editingPlanId) {
@@ -270,7 +329,20 @@ const ProjectPlanning = forwardRef(({ jobOrders = [], onRefreshJobs }, ref) => {
       setTimeout(() => setSuccessMsg(null), 4000)
     } catch (err) {
       console.error('Error saving project plan:', err)
-      setError(err.response?.data?.detail || 'Failed to save project plan.')
+      const data = err.response?.data
+      let msg = 'Failed to save project plan.'
+      if (typeof data === 'string') {
+        if (data.includes('RequestDataTooBig') || data.includes('DATA_UPLOAD_MAX_MEMORY_SIZE')) {
+          msg = 'Uploaded images are too large in total. Please remove some or use smaller files.'
+        }
+      } else if (data?.detail) {
+        msg = data.detail
+      } else if (data && typeof data === 'object') {
+        const firstVal = Object.values(data).flat()[0]
+        if (firstVal) msg = String(firstVal)
+      }
+      setModalError(msg)
+      setError(msg)
     } finally {
       setSaving(false)
     }
@@ -575,8 +647,37 @@ const ProjectPlanning = forwardRef(({ jobOrders = [], onRefreshJobs }, ref) => {
                 >
                   {/* Plan Title & Scope */}
                   <td style={{ padding: '10px 12px', verticalAlign: 'middle', overflow: 'hidden' }}>
-                    <div style={{ fontWeight: 500, color: 'var(--text, #111111)', fontSize: '13px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {plan.title}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                      <div style={{ fontWeight: 500, color: 'var(--text, #111111)', fontSize: '13px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {plan.title}
+                      </div>
+                      {Array.isArray(plan.images) && plan.images.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setPreviewImageState({ list: plan.images, index: 0 })
+                          }}
+                          title={`View ${plan.images.length} attached image${plan.images.length === 1 ? '' : 's'}`}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            padding: '2px 7px',
+                            borderRadius: '999px',
+                            border: '1px solid var(--border, #E4E4E4)',
+                            background: 'var(--fill-ghost, #F4F4F4)',
+                            color: 'var(--text-muted, #52525B)',
+                            fontSize: '11px',
+                            fontWeight: 500,
+                            cursor: 'pointer',
+                            flexShrink: 0
+                          }}
+                        >
+                          <ImageIcon size={11} />
+                          {plan.images.length}
+                        </button>
+                      )}
                     </div>
                     {plan.description && (
                       <div style={{ 
@@ -763,6 +864,38 @@ const ProjectPlanning = forwardRef(({ jobOrders = [], onRefreshJobs }, ref) => {
                   <div style={{ lineHeight: '1.4', overflow: 'hidden', textOverflow: 'ellipsis', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>
                     {plan.description}
                   </div>
+                </div>
+              )}
+
+              {Array.isArray(plan.images) && plan.images.length > 0 && (
+                <div style={{ display: 'flex', gap: '6px', paddingBottom: '0.5rem', overflowX: 'auto' }} onClick={(e) => e.stopPropagation()}>
+                  {plan.images.slice(0, 4).map((img, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => setPreviewImageState({ list: plan.images, index: idx })}
+                      style={{
+                        width: '40px',
+                        height: '40px',
+                        borderRadius: '6px',
+                        border: '1px solid var(--border, #E4E4E4)',
+                        padding: 0,
+                        overflow: 'hidden',
+                        cursor: 'pointer',
+                        background: '#ffffff',
+                        flexShrink: 0,
+                        position: 'relative'
+                      }}
+                      title={img.name || `Image ${idx + 1}`}
+                    >
+                      <img src={img.url || img} alt={img.name || `Plan image ${idx + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                      {idx === 3 && plan.images.length > 4 && (
+                        <span style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.55)', color: '#fff', fontSize: '11px', fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                          +{plan.images.length - 4}
+                        </span>
+                      )}
+                    </button>
+                  ))}
                 </div>
               )}
 
@@ -1086,6 +1219,54 @@ const ProjectPlanning = forwardRef(({ jobOrders = [], onRefreshJobs }, ref) => {
                   </div>
                 </div>
               )}
+
+              {/* Project Images */}
+              {Array.isArray(selectedPlanForDetail.images) && selectedPlanForDetail.images.length > 0 && (
+                <div style={{
+                  background: 'var(--card-bg, #FFFFFF)',
+                  border: '1px solid var(--border, #E4E4E4)',
+                  borderRadius: '8px',
+                  padding: '12px 14px'
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <ImageIcon size={14} style={{ color: 'var(--text-muted, #8C8C8C)' }} />
+                      <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted, #8C8C8C)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                        Project Images
+                      </span>
+                    </div>
+                    <span style={{ fontSize: '11px', fontWeight: 500, color: 'var(--text-muted, #8C8C8C)', background: 'var(--fill-ghost, #F4F4F4)', padding: '2px 7px', borderRadius: '10px' }}>
+                      {selectedPlanForDetail.images.length} {selectedPlanForDetail.images.length === 1 ? 'image' : 'images'}
+                    </span>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(110px, 1fr))', gap: '10px' }}>
+                    {selectedPlanForDetail.images.map((img, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => setPreviewImageState({ list: selectedPlanForDetail.images, index: idx })}
+                        style={{
+                          border: '1px solid var(--border, #E4E4E4)',
+                          borderRadius: '8px',
+                          padding: 0,
+                          overflow: 'hidden',
+                          cursor: 'pointer',
+                          background: 'var(--fill-ghost, #F7F7F7)',
+                          aspectRatio: '4 / 3',
+                          position: 'relative'
+                        }}
+                        title={img.name || `Image ${idx + 1}`}
+                      >
+                        <img
+                          src={img.url || img}
+                          alt={img.name || `Project image ${idx + 1}`}
+                          style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                        />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )
         })()}
@@ -1104,6 +1285,12 @@ const ProjectPlanning = forwardRef(({ jobOrders = [], onRefreshJobs }, ref) => {
       >
         <form id="project-plan-form" onSubmit={handleSubmit}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', padding: '4px 0' }}>
+            {modalError && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 14px', borderRadius: '10px', background: 'rgba(239, 68, 68, 0.08)', color: '#ef4444', border: '1px solid rgba(239, 68, 68, 0.2)', fontSize: '13px' }}>
+                <AlertCircle size={16} style={{ flexShrink: 0 }} />
+                <span>{modalError}</span>
+              </div>
+            )}
             {/* Plan Title */}
             <Field label="Plan Title" required>
               <TextInput
@@ -1408,9 +1595,124 @@ const ProjectPlanning = forwardRef(({ jobOrders = [], onRefreshJobs }, ref) => {
                 placeholder="Detailed breakdown of work stages, requirements, or safety notes..."
               />
             </Field>
+
+            {/* Project Images (Multiple) */}
+            <Field label="Project Images">
+              <Dropzone
+                multiple
+                accept="image/*"
+                values={formData.images}
+                onUpload={handleImageUpload}
+                onRemove={handleRemoveImage}
+                onPreview={(_, idx) => setPreviewImageState({ list: formData.images, index: idx })}
+                placeholder="Click or drag images to upload"
+                hint="PNG, JPG, WEBP up to 10MB each (Multiple images allowed)"
+              />
+            </Field>
           </div>
         </form>
       </ModalShell>
+
+      {/* 7. Image Lightbox Preview Modal */}
+      {previewImageState && previewImageState.list?.length > 0 && (() => {
+        const curIdx = Math.max(0, Math.min(previewImageState.index || 0, previewImageState.list.length - 1))
+        const curItem = previewImageState.list[curIdx]
+        const curUrl = typeof curItem === 'object' ? (curItem.url || curItem.dataUrl) : curItem
+        const curName = (typeof curItem === 'object' ? curItem.name : '') || `Image ${curIdx + 1}`
+        const total = previewImageState.list.length
+
+        return (
+          <ModalShell
+            isOpen={true}
+            onClose={() => setPreviewImageState(null)}
+            title={curName}
+            maxWidth="780px"
+            footer={
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
+                <span style={{ fontSize: '12.5px', color: 'var(--text-muted, #8C8C8C)' }}>
+                  {curIdx + 1} of {total}
+                </span>
+                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                  {total > 1 && (
+                    <>
+                      <button
+                        type="button"
+                        className="cred-modal-cancel-btn"
+                        style={{ height: '34px', padding: '0 10px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                        onClick={() => setPreviewImageState({ list: previewImageState.list, index: (curIdx - 1 + total) % total })}
+                      >
+                        <ChevronLeft size={14} /> Prev
+                      </button>
+                      <button
+                        type="button"
+                        className="cred-modal-cancel-btn"
+                        style={{ height: '34px', padding: '0 10px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                        onClick={() => setPreviewImageState({ list: previewImageState.list, index: (curIdx + 1) % total })}
+                      >
+                        Next <ChevronRight size={14} />
+                      </button>
+                    </>
+                  )}
+                  <a
+                    href={curUrl}
+                    download={curName}
+                    className="cred-modal-cancel-btn"
+                    style={{ height: '34px', padding: '0 12px', display: 'inline-flex', alignItems: 'center', gap: '5px', textDecoration: 'none' }}
+                  >
+                    <Download size={14} /> Download
+                  </a>
+                  <button
+                    type="button"
+                    className="cred-modal-cancel-btn"
+                    style={{ height: '34px', padding: '0 14px' }}
+                    onClick={() => setPreviewImageState(null)}
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+            }
+          >
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', background: 'var(--fill-ghost, #F7F7F7)', borderRadius: '10px', padding: '8px', border: '1px solid var(--border, #E4E4E4)' }}>
+                <img
+                  src={curUrl}
+                  alt={curName}
+                  style={{ maxWidth: '100%', maxHeight: '60vh', objectFit: 'contain', borderRadius: '6px' }}
+                />
+              </div>
+              {total > 1 && (
+                <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', padding: '4px 2px' }}>
+                  {previewImageState.list.map((item, idx) => {
+                    const thumbUrl = typeof item === 'object' ? (item.url || item.dataUrl) : item
+                    const isCur = idx === curIdx
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => setPreviewImageState({ list: previewImageState.list, index: idx })}
+                        style={{
+                          width: '48px',
+                          height: '48px',
+                          borderRadius: '6px',
+                          border: isCur ? '2px solid #0A0A0A' : '1px solid var(--border, #E4E4E4)',
+                          padding: 0,
+                          overflow: 'hidden',
+                          cursor: 'pointer',
+                          flexShrink: 0,
+                          opacity: isCur ? 1 : 0.65
+                        }}
+                      >
+                        <img src={thumbUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          </ModalShell>
+        )
+      })()}
     </div>
   )
 })
