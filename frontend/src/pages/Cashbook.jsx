@@ -2367,6 +2367,7 @@ const Cashbook = ({ currentUser = null }) => {
 
   // Transfer Funds Modal (Between Petty Cash and Bank Account)
   const [isTransferModalOpen, setIsTransferModalOpen] = useState(false)
+  const [editingTransfer, setEditingTransfer] = useState(null)
   const [transferFormData, setTransferFormData] = useState({
     from_account: '',
     to_account: '',
@@ -4583,6 +4584,7 @@ const Cashbook = ({ currentUser = null }) => {
       }
     }
 
+    setEditingTransfer(null)
     setTransferFormData({
       from_account: defaultFrom,
       to_account: defaultTo,
@@ -4599,6 +4601,77 @@ const Cashbook = ({ currentUser = null }) => {
   // Backwards-compatible alias
   const handleOpenBankTransferModal = (preselectedBankId = null) => {
     handleOpenTransferModal('petty_to_bank', preselectedBankId)
+  }
+
+  // Open Transfer Modal in Edit Mode for an existing internal transfer leg
+  const handleOpenEditTransferModal = (entry, fallbackTx = null) => {
+    const cf = (entry?.custom_fields && typeof entry.custom_fields === 'object') ? entry.custom_fields : {}
+    const entryAccKey = entry?.bank_account
+      ? `bank_${entry.bank_account}`
+      : (entry?.petty_cash_account ? `pca_${entry.petty_cash_account}` : '')
+    const fromAcc = fallbackTx?.from_account || cf.from_account || (entry?.entry_type === 'out' ? entryAccKey : '')
+    const toAcc = fallbackTx?.to_account || cf.to_account || (entry?.entry_type === 'in' ? entryAccKey : '')
+
+    setEditingTransfer({ id: entry?.id || fallbackTx?.id })
+    setTransferFormData({
+      from_account: fromAcc,
+      to_account: toAcc,
+      amount: String(entry?.amount ?? fallbackTx?.debit ?? fallbackTx?.credit ?? ''),
+      date: entry?.date || fallbackTx?.date || '',
+      time: entry?.time || fallbackTx?.time || '12:00:00',
+      reference_number: entry?.reference_number || fallbackTx?.reference_number || '',
+      notes: entry?.remark || fallbackTx?.remark || ''
+    })
+    setTransferFormError('')
+    setIsTransferModalOpen(true)
+  }
+
+  // Edit any transaction directly from Bank / Petty Cash Account Statement
+  const handleEditAccountTransaction = async (tx) => {
+    if (!tx?.id) return
+    try {
+      const res = await api.get(`cashbook-entries/${tx.id}/`)
+      const fullEntry = res.data || tx
+      const cf = (fullEntry.custom_fields && typeof fullEntry.custom_fields === 'object') ? fullEntry.custom_fields : {}
+      const isTransfer = Boolean(
+        tx.is_transfer ||
+        cf.is_internal_transfer ||
+        (fullEntry.category || '').toLowerCase() === 'transfer' ||
+        (fullEntry.debit_type || '').toLowerCase() === 'transfer'
+      )
+      if (isTransfer) {
+        handleOpenEditTransferModal(fullEntry, tx)
+      } else {
+        handleOpenEntryModal(fullEntry.entry_type || tx.entry_type || 'out', fullEntry)
+      }
+    } catch (err) {
+      console.error('Failed to load transaction for edit:', err)
+      showError('Edit Failed', err.response?.data?.detail || 'Could not load transaction details.')
+    }
+  }
+
+  // Delete any transaction directly from Bank / Petty Cash Account Statement
+  const handleDeleteAccountTransaction = async (tx) => {
+    if (!tx?.id) return
+    const isTransfer = Boolean(tx.is_transfer || (tx.category || '').toLowerCase() === 'transfer')
+    const confirmed = await showConfirm({
+      title: isTransfer ? 'Delete Internal Transfer?' : 'Delete Transaction?',
+      text: isTransfer
+        ? 'Deleting this transfer will reverse BOTH accounts and return the funds back to the source account.'
+        : 'Are you sure you want to delete this transaction and reverse its balance impact on the account?',
+      confirmButtonText: isTransfer ? 'Delete & Reverse Transfer' : 'Delete Transaction',
+      isDangerous: true
+    })
+    if (!confirmed) return
+
+    try {
+      await api.delete(`cashbook-entries/${tx.id}/`)
+      showSuccess(isTransfer ? 'Transfer deleted and source account balance restored.' : 'Transaction deleted and account balance updated.')
+      await handleUniversalRefresh()
+    } catch (err) {
+      console.error('Failed to delete account transaction:', err)
+      showError('Delete Failed', err.response?.data?.detail || err.response?.data?.error || 'Failed to delete transaction.')
+    }
   }
 
   // Handle Transfer Funds Submit
@@ -4623,176 +4696,29 @@ const Cashbook = ({ currentUser = null }) => {
       return setTransferFormError('Please select a date.')
     }
 
-    const [fromType, fromId] = transferFormData.from_account.split('_')
-    const [toType, toId] = transferFormData.to_account.split('_')
-
-    const fromBank = fromType === 'bank' ? banks.find(b => String(b.id) === String(fromId)) : null
-    const fromPca = fromType === 'pca' ? pettyCashAccounts.find(a => String(a.id) === String(fromId)) : null
-    const toBank = toType === 'bank' ? banks.find(b => String(b.id) === String(toId)) : null
-    const toPca = toType === 'pca' ? pettyCashAccounts.find(a => String(a.id) === String(toId)) : null
-
-    const fromName = fromBank?.bank_name || fromPca?.name || 'Account'
-    const toName = toBank?.bank_name || toPca?.name || 'Account'
-
     try {
       setSubmittingTransfer(true)
-
-      let outPayload = null
-      let inPayload = null
-
-      if (fromType === 'pca' && toType === 'bank') {
-        // Petty Cash -> Bank Account (Debit PCA + Credit Bank)
-        outPayload = {
-          entry_type: 'out',
-          debit_type: 'Transfer',
-          payment_mode: 'Petty Cash',
-          transaction_type: 'Bank Deposit',
-          petty_cash_account: fromPca?.id,
-          petty_cash_account_name: fromPca?.name,
-          party_name: `Internal Transfer (${fromName} ➔ ${toName})`,
-          remark: transferFormData.notes?.trim() || `Transfer from ${fromName} to ${toName}`,
-          category: 'Transfer',
-          amount: amt,
-          cashbook: null,
-          date: transferFormData.date,
-          time: transferFormData.time || '12:00:00',
-          reference_number: transferFormData.reference_number?.trim() || ''
-        }
-        inPayload = {
-          entry_type: 'in',
-          debit_type: 'Transfer',
-          payment_mode: 'Bank Transfer',
-          transaction_type: 'Bank Deposit',
-          bank_account: toBank?.id,
-          bank_account_name: toBank?.bank_name,
-          party_name: `Internal Transfer (${fromName} ➔ ${toName})`,
-          remark: transferFormData.notes?.trim() || `Deposit from ${fromName}`,
-          category: 'Transfer',
-          amount: amt,
-          cashbook: null,
-          date: transferFormData.date,
-          time: transferFormData.time || '12:00:00',
-          reference_number: transferFormData.reference_number?.trim() || ''
-        }
-      } else if (fromType === 'bank' && toType === 'pca') {
-        // Bank Account -> Petty Cash (Debit Bank + Credit PCA)
-        outPayload = {
-          entry_type: 'out',
-          debit_type: 'Transfer',
-          payment_mode: 'Bank Transfer',
-          transaction_type: 'Bank Withdrawal',
-          bank_account: fromBank?.id,
-          bank_account_name: fromBank?.bank_name,
-          party_name: `Internal Transfer (${fromName} ➔ ${toName})`,
-          remark: transferFormData.notes?.trim() || `Withdrawal from ${fromName} to ${toName}`,
-          category: 'Transfer',
-          amount: amt,
-          cashbook: null,
-          date: transferFormData.date,
-          time: transferFormData.time || '12:00:00',
-          reference_number: transferFormData.reference_number?.trim() || ''
-        }
-        inPayload = {
-          entry_type: 'in',
-          debit_type: 'Transfer',
-          payment_mode: 'Petty Cash',
-          transaction_type: 'Bank Withdrawal',
-          petty_cash_account: toPca?.id,
-          petty_cash_account_name: toPca?.name,
-          party_name: `Internal Transfer (${fromName} ➔ ${toName})`,
-          remark: transferFormData.notes?.trim() || `Petty cash deposit from ${fromName}`,
-          category: 'Transfer',
-          amount: amt,
-          cashbook: null,
-          date: transferFormData.date,
-          time: transferFormData.time || '12:00:00',
-          reference_number: transferFormData.reference_number?.trim() || ''
-        }
-      } else if (fromType === 'bank' && toType === 'bank') {
-        // Bank to Bank (Debit from source bank + Credit to destination bank)
-        outPayload = {
-          entry_type: 'out',
-          debit_type: 'Transfer',
-          payment_mode: 'Bank Transfer',
-          transaction_type: 'Bank Transfer',
-          bank_account: fromBank?.id,
-          bank_account_name: fromBank?.bank_name,
-          party_name: `Internal Bank Transfer (${fromName} ➔ ${toName})`,
-          remark: transferFormData.notes?.trim() || `Transfer from ${fromName} to ${toName}`,
-          category: 'Transfer',
-          amount: amt,
-          cashbook: null,
-          date: transferFormData.date,
-          time: transferFormData.time || '12:00:00',
-          reference_number: transferFormData.reference_number?.trim() || ''
-        }
-        inPayload = {
-          entry_type: 'in',
-          debit_type: 'Transfer',
-          payment_mode: 'Bank Transfer',
-          transaction_type: 'Bank Deposit',
-          bank_account: toBank?.id,
-          bank_account_name: toBank?.bank_name,
-          party_name: `Internal Bank Transfer (${fromName} ➔ ${toName})`,
-          remark: transferFormData.notes?.trim() || `Deposit from ${fromName}`,
-          category: 'Transfer',
-          amount: amt,
-          cashbook: null,
-          date: transferFormData.date,
-          time: transferFormData.time || '12:00:00',
-          reference_number: transferFormData.reference_number?.trim() || ''
-        }
-      } else {
-        // Petty cash to Petty cash (Debit from source PCA + Credit to destination PCA)
-        outPayload = {
-          entry_type: 'out',
-          debit_type: 'Transfer',
-          payment_mode: 'Petty Cash',
-          transaction_type: 'Petty Cash',
-          petty_cash_account: fromPca?.id,
-          petty_cash_account_name: fromPca?.name,
-          party_name: `Internal Petty Cash Transfer (${fromName} ➔ ${toName})`,
-          remark: transferFormData.notes?.trim() || `Petty Cash transfer from ${fromName} to ${toName}`,
-          category: 'Transfer',
-          amount: amt,
-          cashbook: null,
-          date: transferFormData.date,
-          time: transferFormData.time || '12:00:00',
-          reference_number: transferFormData.reference_number?.trim() || ''
-        }
-        inPayload = {
-          entry_type: 'in',
-          debit_type: 'Transfer',
-          payment_mode: 'Petty Cash',
-          transaction_type: 'Petty Cash',
-          petty_cash_account: toPca?.id,
-          petty_cash_account_name: toPca?.name,
-          party_name: `Internal Petty Cash Transfer (${fromName} ➔ ${toName})`,
-          remark: transferFormData.notes?.trim() || `Petty Cash deposit from ${fromName}`,
-          category: 'Transfer',
-          amount: amt,
-          cashbook: null,
-          date: transferFormData.date,
-          time: transferFormData.time || '12:00:00',
-          reference_number: transferFormData.reference_number?.trim() || ''
-        }
+      const payload = {
+        from_account: transferFormData.from_account,
+        to_account: transferFormData.to_account,
+        amount: amt,
+        date: transferFormData.date,
+        time: transferFormData.time || '12:00:00',
+        reference_number: transferFormData.reference_number?.trim() || '',
+        notes: transferFormData.notes?.trim() || ''
       }
 
-      // Post sequentially to prevent SQLite database lock contention
-      await api.post('cashbook-entries/', outPayload)
-      await api.post('cashbook-entries/', inPayload)
+      if (editingTransfer?.id) {
+        await api.put(`cashbook-entries/${editingTransfer.id}/update-transfer/`, payload)
+      } else {
+        await api.post('cashbook-entries/transfer/', payload)
+      }
 
       setIsTransferModalOpen(false)
-      fetchBanks()
-      fetchPettyCashAccounts()
-      fetchBankFlow()
-      fetchDashboardData()
-      fetchExpensesList()
-      if (selectedAccountForStatement) {
-        fetchAccountStatement(selectedAccountForStatement)
-      }
+      setEditingTransfer(null)
+      await handleUniversalRefresh()
 
-      showSuccess('Funds transferred successfully')
+      showSuccess(editingTransfer ? 'Transfer updated successfully' : 'Funds transferred successfully')
     } catch (err) {
       console.error('Transfer funds error:', err)
       const data = err.response?.data
@@ -13615,6 +13541,8 @@ const Cashbook = ({ currentUser = null }) => {
             onAddPettyCash={() => handleOpenPettyCashAccountModal()}
             onEditPettyCash={(p) => handleOpenPettyCashAccountModal(p)}
             onDeletePettyCash={(id, name) => handleDeletePettyCashAccount(id, name)}
+            onEditTransaction={handleEditAccountTransaction}
+            onDeleteTransaction={handleDeleteAccountTransaction}
             onExportStatementCSV={handleExportStatementCSV}
             formatDateDisplay={formatDateDisplay}
             formatTimeDisplay={formatTimeDisplay}
@@ -18615,7 +18543,7 @@ const Cashbook = ({ currentUser = null }) => {
           boxShadow: isDarkMode ? '0 24px 64px rgba(0, 0, 0, 0.8)' : '0 20px 48px rgba(0, 0, 0, 0.16)'
         }}
         footer={(
-          <div style={{ display: 'flex', justifyContent: editingEntry ? 'space-between' : 'flex-end', alignItems: 'center', gap: '10px', width: '100%' }}>
+          <div style={{ display: 'flex', justifyContent: editingEntry ? 'space-between' : 'flex-end', alignItems: 'center', flexWrap: 'wrap', gap: '8px 10px', width: '100%' }}>
             {editingEntry && (
               <button
                 type="button"
@@ -18633,7 +18561,7 @@ const Cashbook = ({ currentUser = null }) => {
                   background: isDarkMode ? 'rgba(239, 68, 68, 0.15)' : '#fef2f2',
                   border: isDarkMode ? '1px solid rgba(239, 68, 68, 0.35)' : '1px solid #fecaca',
                   color: isDarkMode ? '#f87171' : '#dc2626',
-                  padding: '8px 16px',
+                  padding: isMobileScreen ? '8px 12px' : '8px 16px',
                   borderRadius: '999px',
                   fontSize: '12.5px',
                   fontWeight: 600,
@@ -18646,7 +18574,7 @@ const Cashbook = ({ currentUser = null }) => {
                 <span>Delete Entry</span>
               </button>
             )}
-            <div style={{ display: 'flex', gap: '10px' }}>
+            <div style={{ display: 'flex', gap: '8px', marginLeft: 'auto', flexShrink: 0 }}>
               <button
                 type="button"
                 className="cred-modal-cancel-btn"
@@ -23146,7 +23074,7 @@ const Cashbook = ({ currentUser = null }) => {
       <Modal
         className="cred-modal-shell"
         isOpen={isTransferModalOpen}
-        onClose={() => setIsTransferModalOpen(false)}
+        onClose={() => { setIsTransferModalOpen(false); setEditingTransfer(null); }}
         title={
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
             <div style={{
@@ -23161,7 +23089,7 @@ const Cashbook = ({ currentUser = null }) => {
             }}>
               <ArrowLeftRight size={18} strokeWidth={2.4} />
             </div>
-            <span>Transfer Funds</span>
+            <span>{editingTransfer ? 'Edit Transfer' : 'Transfer Funds'}</span>
           </div>
         }
         maxWidth="560px"
@@ -23551,7 +23479,7 @@ const Cashbook = ({ currentUser = null }) => {
 
             {/* Modal Actions */}
             <div className="col-span-2" style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '0.5rem', paddingTop: '1rem', borderTop: isDarkMode ? '1px solid #232528' : '1px solid #e2e8f0' }}>
-              <button type="button" className="cred-modal-cancel-btn" onClick={() => setIsTransferModalOpen(false)}>
+              <button type="button" className="cred-modal-cancel-btn" onClick={() => { setIsTransferModalOpen(false); setEditingTransfer(null); }}>
                 Cancel
               </button>
               <button
@@ -23560,7 +23488,7 @@ const Cashbook = ({ currentUser = null }) => {
                 disabled={submittingTransfer}
               >
                 {submittingTransfer ? <RefreshCw size={15} className="animate-spin" /> : <ArrowLeftRight size={15} />}
-                <span>{submittingTransfer ? 'Processing Transfer...' : 'Complete Transfer'}</span>
+                <span>{submittingTransfer ? 'Processing Transfer...' : (editingTransfer ? 'Update Transfer' : 'Complete Transfer')}</span>
               </button>
             </div>
           </div>

@@ -10,8 +10,8 @@ import { Clock, Paperclip, Download, Eye as LucideEye, ExternalLink, UploadCloud
 import { Edit, Trash2, Plus, Eye, RefreshCw, AlertCircle, CreditCard, CheckCircle2, XCircle, UserPlus, User, FileText, ArrowUpDown, ArrowUp, ArrowDown, Briefcase, Layers, BookOpen, Folder } from '../components/icons'
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip as RechartsTooltip, Legend } from 'recharts'
 import Select from 'react-select'
-import CreatableSelect from 'react-select/creatable'
 import api from '../api'
+import EditableCombobox from '../components/common/EditableCombobox'
 import Modal from '../components/common/Modal'
 import {
   ModalShell,
@@ -111,12 +111,15 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
     }
   }, [isAdmin, fetchAssignedCount])
 
-  // Search parameters for sub-sections (orders vs planning vs pending)
+  // Search parameters for sub-sections (orders vs planning vs assigned_history)
   const [searchParams, setSearchParams] = useSearchParams()
   const currentTabParam = searchParams.get('tab')
   const subtabParam = searchParams.get('subtab')
+  const isHistoryTabParam = (val) => val === 'assigned_history' || val === 'assigned-history' || val === 'pending'
   const [embeddedSection, setEmbeddedSection] = useState(() => {
-    return (subtabParam === 'planning' && hasPlanningAccess) ? 'planning' : (subtabParam === 'pending' ? 'pending' : 'orders')
+    return (subtabParam === 'planning' && hasPlanningAccess)
+      ? 'planning'
+      : (isHistoryTabParam(subtabParam) ? 'assigned_history' : 'orders')
   })
 
   useEffect(() => {
@@ -124,8 +127,10 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
       const st = searchParams.get('subtab')
       if (st === 'planning' && hasPlanningAccess) {
         setEmbeddedSection('planning')
-      } else if (st === 'pending' || st === 'orders') {
-        setEmbeddedSection(st)
+      } else if (isHistoryTabParam(st)) {
+        setEmbeddedSection('assigned_history')
+      } else if (st === 'orders') {
+        setEmbeddedSection('orders')
       } else if (st === 'planning' && !hasPlanningAccess) {
         setEmbeddedSection('orders')
         setSearchParams(p => {
@@ -151,9 +156,13 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
     }
   }, [embedded, searchParams, hasPlanningAccess, hasJobsAccess, currentTabParam, setSearchParams])
 
-  const activeSection = embedded 
+  const activeSection = embedded
     ? (embeddedSection === 'planning' && !hasPlanningAccess ? 'orders' : embeddedSection)
-    : (currentTabParam === 'planning' && hasPlanningAccess ? 'planning' : (currentTabParam === 'pending' ? 'pending' : (hasJobsAccess ? 'orders' : (hasPlanningAccess ? 'planning' : 'orders'))))
+    : (currentTabParam === 'planning' && hasPlanningAccess
+        ? 'planning'
+        : (isHistoryTabParam(currentTabParam)
+            ? 'assigned_history'
+            : (hasJobsAccess ? 'orders' : (hasPlanningAccess ? 'planning' : 'orders'))))
 
   // Open detail modal automatically when navigated via notification (?jobId=<id>)
   const targetJobIdParam = searchParams.get('jobId')
@@ -164,12 +173,16 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
     }).catch(() => {})
   }, [targetJobIdParam])
 
-  // Pending Job Orders State
-  const [pendingJobOrders, setPendingJobOrders] = useState([])
-  const [pendingJobsLoading, setPendingJobsLoading] = useState(false)
-  const [pendingFilterStatus, setPendingFilterStatus] = useState('pending') // 'pending' | 'converted' | 'all'
-  const [pendingSearchQuery, setPendingSearchQuery] = useState('')
-  const [selectedPendingForCreation, setSelectedPendingForCreation] = useState(null)
+  // Assigned Job Orders History State
+  const [assignedHistoryJobs, setAssignedHistoryJobs] = useState([])
+  const [assignedHistoryLoading, setAssignedHistoryLoading] = useState(false)
+  const [assignedHistoryTotal, setAssignedHistoryTotal] = useState(0)
+  const [historyAssignmentFilter, setHistoryAssignmentFilter] = useState('all') // 'all' | 'pending' | 'accepted' | 'cancelled' | 'rejected'
+  const [historyStaffFilter, setHistoryStaffFilter] = useState('all')
+  const [historySearchQuery, setHistorySearchQuery] = useState('')
+  const [debouncedHistorySearch, setDebouncedHistorySearch] = useState('')
+  const [historyPage, setHistoryPage] = useState(1)
+  const [historyTotalPages, setHistoryTotalPages] = useState(1)
   const [selectedJobForDetail, setSelectedJobForDetail] = useState(null)
   const [previewAttachment, setPreviewAttachment] = useState(null)
   const projectPlanningRef = useRef(null)
@@ -307,22 +320,56 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
     handleOpenAttachmentPreview(previewAttachment.list, previewAttachment.currentIndex - 1)
   }
 
-  const fetchPendingJobOrders = useCallback(async () => {
+  const historyFilterRef = useRef({ page: 1, assignmentStatus: 'all', staffFilter: 'all', search: '' })
+  historyFilterRef.current = { page: historyPage, assignmentStatus: historyAssignmentFilter, staffFilter: historyStaffFilter, search: debouncedHistorySearch }
+
+  const fetchAssignedHistory = useCallback(async (overrides = {}) => {
+    const { page: p, assignmentStatus: asFilter, staffFilter: stFilter, search: q } = { ...historyFilterRef.current, ...overrides }
     try {
-      setPendingJobsLoading(true)
-      const res = await api.get('pending-job-orders/')
-      const data = res.data?.results || res.data || []
-      setPendingJobOrders(Array.isArray(data) ? data : [])
+      setAssignedHistoryLoading(true)
+      const params = {
+        view_scope: 'assigned_history',
+        page: p,
+        page_size: 20
+      }
+      if (asFilter && asFilter !== 'all') params.assignment_status = asFilter
+      if (stFilter && stFilter !== 'all') params.assigned_by_staff = stFilter
+      if (q && q.trim()) params.search = q.trim()
+      const res = await api.get('job-orders/', { params })
+      const data = res.data
+      if (Array.isArray(data)) {
+        setAssignedHistoryJobs(data)
+        setHistoryTotalPages(1)
+        setAssignedHistoryTotal(data.length)
+      } else {
+        setAssignedHistoryJobs(data?.results || [])
+        setHistoryTotalPages(Math.ceil((data?.count || 0) / 20) || 1)
+        setAssignedHistoryTotal(data?.count !== undefined ? data.count : (data?.results || []).length)
+      }
     } catch (err) {
-      console.error('Failed to load pending job orders:', err)
+      console.error('Failed to load assigned job orders history:', err)
     } finally {
-      setPendingJobsLoading(false)
+      setAssignedHistoryLoading(false)
     }
   }, [])
 
   useEffect(() => {
-    fetchPendingJobOrders()
-  }, [fetchPendingJobOrders])
+    const handler = setTimeout(() => {
+      setDebouncedHistorySearch(historySearchQuery)
+    }, 350)
+    return () => clearTimeout(handler)
+  }, [historySearchQuery])
+
+  useEffect(() => {
+    fetchAssignedHistory({ page: 1, assignmentStatus: historyAssignmentFilter, staffFilter: historyStaffFilter, search: debouncedHistorySearch })
+    setHistoryPage(1)
+  }, [historyAssignmentFilter, historyStaffFilter, debouncedHistorySearch, fetchAssignedHistory])
+
+  useEffect(() => {
+    if (historyPage > 1) {
+      fetchAssignedHistory({ page: historyPage })
+    }
+  }, [historyPage, fetchAssignedHistory])
 
   // Dynamic Custom Columns
   const [customColumns, setCustomColumns] = useState([])
@@ -345,7 +392,7 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
       setEmbeddedSection(tab)
       setSearchParams(p => {
         const next = new URLSearchParams(p)
-        if (tab === 'planning' || tab === 'pending') {
+        if (tab === 'planning' || tab === 'assigned_history') {
           next.set('subtab', tab)
         } else {
           next.delete('subtab')
@@ -356,8 +403,8 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
     }
     if (tab === 'planning') {
       setSearchParams({ tab: 'planning' })
-    } else if (tab === 'pending') {
-      setSearchParams({ tab: 'pending' })
+    } else if (tab === 'assigned_history') {
+      setSearchParams({ tab: 'assigned_history' })
     } else {
       setSearchParams({})
     }
@@ -642,6 +689,7 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
       showToast(`Job Order ${job.order_id || `#${job.id}`} accepted and transferred to you!`, 'success')
       fetchJobs()
       fetchAssignedCount()
+      fetchAssignedHistory()
       fetchJobSummary()
     } catch (err) {
       console.error('Failed to accept job order', err)
@@ -676,6 +724,7 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
       if (isModalOpen) setIsModalOpen(false)
       fetchJobs()
       fetchAssignedCount()
+      fetchAssignedHistory()
       fetchJobSummary()
     } catch (err) {
       console.error('Failed to cancel job order', err)
@@ -703,6 +752,7 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
       if (selectedJobForDetail?.id === job.id) setSelectedJobForDetail(null)
       fetchJobs()
       fetchAssignedCount()
+      fetchAssignedHistory()
       fetchJobSummary()
     } catch (err) {
       console.error('Failed to accept cancellation request', err)
@@ -729,6 +779,7 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
       if (selectedJobForDetail?.id === job.id) setSelectedJobForDetail(null)
       fetchJobs()
       fetchAssignedCount()
+      fetchAssignedHistory()
       fetchJobSummary()
     } catch (err) {
       console.error('Failed to reject cancellation request', err)
@@ -754,6 +805,7 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
       if (isModalOpen) setIsModalOpen(false)
       fetchJobs()
       fetchAssignedCount()
+      fetchAssignedHistory()
       fetchJobSummary()
     } catch (err) {
       console.error('Failed to restore job order', err)
@@ -772,6 +824,7 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
     setUpdatingStatusId,
     onUpdated: (updated) => {
       setJobs(prev => prev.map(j => j.id === updated.id ? { ...j, ...updated } : j))
+      setAssignedHistoryJobs(prev => prev.map(j => j.id === updated.id ? { ...j, ...updated } : j))
       if (selectedJobForDetail?.id === updated.id) {
         setSelectedJobForDetail(prev => prev ? { ...prev, ...updated } : prev)
       }
@@ -785,6 +838,7 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
     onAfterRestore: () => {
       fetchJobs()
       fetchAssignedCount()
+      fetchAssignedHistory()
       fetchJobSummary()
     }
   })
@@ -822,79 +876,6 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
       console.error('Failed to remove job title suggestion', err)
       showError('Action Failed', 'Failed to remove job title suggestion.')
     }
-  }
-
-  const CustomTitleOption = (props) => {
-    const { data, innerProps, isFocused, isSelected } = props
-    if (data.__isNew__) {
-      return (
-        <div
-          {...innerProps}
-          style={{
-            padding: '9px 12px',
-            cursor: 'pointer',
-            backgroundColor: isFocused ? 'var(--fill-ghost-hover, #F4F4F4)' : 'transparent',
-            color: 'var(--text, #111111)',
-            fontWeight: 500,
-            fontSize: '13px',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px'
-          }}
-        >
-          <span>+ Use "{data.label}"</span>
-        </div>
-      )
-    }
-
-    return (
-      <div
-        {...innerProps}
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '8px 12px',
-          cursor: 'pointer',
-          backgroundColor: isSelected
-            ? 'var(--fill-ghost-hover, #F4F4F4)'
-            : (isFocused ? 'var(--fill-ghost-hover, #F4F4F4)' : 'transparent'),
-          color: 'var(--text, #111111)',
-          fontSize: '13px',
-          borderRadius: '8px'
-        }}
-      >
-        <span style={{ flex: 1, fontWeight: isSelected ? 500 : 400, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{data.label}</span>
-        {isSelected && (
-          <Check size={14} style={{ color: 'var(--text, #111111)', marginRight: '6px', flexShrink: 0 }} />
-        )}
-        <button
-          type="button"
-          title={`Remove "${data.label}" from suggestions`}
-          onClick={(e) => {
-            e.preventDefault()
-            e.stopPropagation()
-            handleDeleteTitle(data.value)
-          }}
-          style={{
-            background: 'transparent',
-            border: 'none',
-            color: 'var(--text-muted, #8C8C8C)',
-            cursor: 'pointer',
-            padding: '3px 6px',
-            borderRadius: '4px',
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '3px',
-            fontSize: '12px'
-          }}
-          onMouseEnter={(e) => { e.currentTarget.style.color = 'var(--danger, #DC2626)' }}
-          onMouseLeave={(e) => { e.currentTarget.style.color = 'var(--text-muted, #8C8C8C)' }}
-        >
-          <Trash2 size={12} />
-        </button>
-      </div>
-    )
   }
 
   const handleDescriptionChange = (index, value) => {
@@ -1130,123 +1111,7 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
     setFormError('')
     setSubmitting(false)
     setPaymentForm({ amount: '', date: new Date().toISOString().split('T')[0], notes: '' })
-    setSelectedPendingForCreation(null)
     setIsModalOpen(true)
-  }
-
-  const handleCreateFromPending = (pending) => {
-    // Re-fetch lookups so customer/vendor dropdowns are guaranteed fresh
-    fetchLookups()
-    setExpenseDescriptions([''])
-    setPendingPayments([])
-    setAddingExpense(false)
-    setEditingExpenseId(null)
-    setAddingPayment(false)
-    setEditingJob(null)
-    setExpenses([])
-
-    // Suggest next sequence number for JOB
-    let maxNum = 0
-    ;(jobs || []).forEach(j => {
-      const m = (j.order_id || '').match(/\d+/)
-      if (m) {
-        const val = parseInt(m[0], 10)
-        if (!isNaN(val) && val > maxNum) maxNum = val
-      }
-    })
-    const nextSeq = maxNum + 1
-    setContractPrefix('JOB')
-    setContractNumber(nextSeq.toString().padStart(4, '0'))
-
-    // Authoritative next order ID from server
-    api.get('job-orders/next-order-id/')
-      .then(res => {
-        if (res.data?.number) {
-          setContractPrefix(res.data.prefix || 'JOB')
-          setContractNumber(res.data.number)
-        }
-      })
-      .catch(() => {})
-
-    let creatorName = ''
-    try {
-      const savedUser = JSON.parse(localStorage.getItem('user') || '{}')
-      creatorName = `${savedUser.first_name || ''} ${savedUser.last_name || ''}`.trim() || savedUser.username || ''
-    } catch (e) {}
-
-    const initDeposit = parseFloat(pending?.initial_deposit) || 0
-    const estTotal = parseFloat(pending?.estimated_amount) || initDeposit || ''
-
-    setFormData({
-      order_id: '',
-      invoice_number: '',
-      quotation_number: '',
-      title: pending?.title || '',
-      description: pending?.description || '',
-      project_name: pending?.title || '',
-      customer: pending?.customer ? String(pending.customer) : '',
-      vendor: '',
-      status: 'In Progress',
-      total_amount: estTotal,
-      advance_amount: initDeposit,
-      account_type: 'bank',
-      account_id: '',
-      payment_type: initDeposit > 0 ? 'advance' : 'full',
-      created_by_staff: creatorName,
-      payment_collected_by: '',
-      salesperson: pending?.salesperson || '',
-      salesperson_name: pending?.salesperson_name || '',
-      assigned_to: isAdmin ? (currentUser?.id || '') : '',
-      custom_fields: {},
-      attachment: '',
-      attachment_name: '',
-      attachment_type: ''
-    })
-
-    let initialAttachments = []
-    if (Array.isArray(pending?.attachments) && pending.attachments.length > 0) {
-      initialAttachments = pending.attachments
-    } else if (pending?.attachment) {
-      initialAttachments = [{
-        name: pending.attachment_name || 'Attachment',
-        url: pending.attachment,
-        type: pending.attachment_type || 'image/jpeg'
-      }]
-    }
-    setAttachments(initialAttachments)
-
-    const initialDescriptions = pending?.description 
-      ? pending.description.split('\n').map(d => d.trim()).filter(Boolean)
-      : ['']
-    setDescriptions(initialDescriptions.length > 0 ? initialDescriptions : [''])
-
-    if (pending?.customer) {
-      fetchCustomerPriorBalance(pending.customer)
-    } else {
-      setCustomerPriorBalance(0)
-    }
-
-    setFormError('')
-    setSubmitting(false)
-    setPaymentForm({ amount: '', date: new Date().toISOString().split('T')[0], notes: '' })
-    setSelectedPendingForCreation(pending)
-    setIsModalOpen(true)
-  }
-
-  const handleDismissPending = async (pendingId) => {
-    const confirmed = await showConfirm(
-      'Dismiss Pending Entry?',
-      'Are you sure you want to dismiss this pending job order entry?'
-    )
-    if (!confirmed) return
-    try {
-      await api.patch(`pending-job-orders/${pendingId}/`, { status: 'cancelled' })
-      showToast('Pending entry dismissed', 'info')
-      fetchPendingJobOrders()
-    } catch (err) {
-      console.error('Failed to dismiss pending entry:', err)
-      showError('Failed to dismiss entry.')
-    }
   }
 
   const handleAttachmentChange = (e) => {
@@ -1371,8 +1236,7 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
         petty_cash_account: advanceVal > 0 && formData.account_type === 'petty_cash' ? formData.account_id : null,
         salesperson: formData.salesperson ? formData.salesperson : null,
         salesperson_name: formData.salesperson_name || '',
-        assigned_to: formData.assigned_to ? formData.assigned_to : (isAdmin ? (currentUser?.id || null) : null),
-        pending_job_order: selectedPendingForCreation?.id || null
+        assigned_to: formData.assigned_to ? formData.assigned_to : (isAdmin ? (currentUser?.id || null) : null)
       }
       if (payload.vendor === '') payload.vendor = null
 
@@ -1383,6 +1247,7 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
           ...response.data
         }
         setJobs(jobs.map(j => j.id === editingJob.id ? updatedJob : j))
+        fetchAssignedHistory()
         setEditingJob(updatedJob)
         setIsModalOpen(false)
       } else {
@@ -1429,8 +1294,7 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
 
 
         fetchJobs()
-        fetchPendingJobOrders()
-        setSelectedPendingForCreation(null)
+        fetchAssignedHistory()
         setIsModalOpen(false)
         setEditingJob(null)
       }
@@ -1811,21 +1675,24 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
     />
   )
 
-  // Pending Entry Status Dot + Label Helper
-  const renderPendingStatus = (status) => {
+  // Assignment History Status Dot + Label Helper
+  const renderAssignmentStatus = (status) => {
     const s = String(status || '').toLowerCase()
     let dotColor = '#8C8C8C'
-    let label = 'Cancelled'
+    let label = 'Unassigned'
 
     if (s === 'pending') {
       dotColor = '#f59e0b'
-      label = 'Pending creation'
-    } else if (s === 'converted') {
+      label = 'Pending Acceptance'
+    } else if (s === 'accepted') {
       dotColor = '#10b981'
-      label = 'Converted'
-    } else if (s === 'dismissed' || s === 'cancelled') {
+      label = 'Accepted'
+    } else if (s === 'cancelled') {
+      dotColor = '#dc2626'
+      label = 'Cancelled'
+    } else if (s === 'rejected') {
       dotColor = '#8C8C8C'
-      label = 'Dismissed'
+      label = 'Rejected'
     }
 
     return (
@@ -1834,6 +1701,15 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
         {label}
       </span>
     )
+  }
+
+  const formatHistoryDate = (dt) => {
+    if (!dt) return '—'
+    try {
+      return new Date(dt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+    } catch {
+      return '—'
+    }
   }
 
   // Plain dropdown options with short labels
@@ -1909,13 +1785,13 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
     const handleAppRefresh = () => {
       fetchJobs({ page, status: filterStatus, payment: filterPayment, search: debouncedSearch, sortField, sortDirection, client: selectedClientBook, adminTab, staffFilter: assignedStaffFilter, createdBy: filterCreatedBy, salesperson: filterSalesperson })
       fetchJobSummary()
-      fetchPendingJobOrders()
+      fetchAssignedHistory()
       if (isAdmin) fetchAssignedCount()
       fetchLookups()
     }
     window.addEventListener('app:refresh', handleAppRefresh)
     return () => window.removeEventListener('app:refresh', handleAppRefresh)
-  }, [page, filterStatus, filterPayment, debouncedSearch, sortField, sortDirection, selectedClientBook, adminTab, assignedStaffFilter, filterCreatedBy, filterSalesperson, isAdmin, fetchAssignedCount, fetchPendingJobOrders])
+  }, [page, filterStatus, filterPayment, debouncedSearch, sortField, sortDirection, selectedClientBook, adminTab, assignedStaffFilter, filterCreatedBy, filterSalesperson, isAdmin, fetchAssignedCount, fetchAssignedHistory])
 
   if (!hasJobsAccess && !hasPlanningAccess) {
     return <AccessDenied currentUser={currentUser} requiredPermission="jobs" />
@@ -1940,8 +1816,8 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
           </h2>
           {activeSection !== 'planning' && (
             <p style={{ color: 'var(--text-muted, #8C8C8C)', fontSize: '13px', margin: '4px 0 0' }}>
-              {activeSection === 'pending'
-                ? 'Review and formalize rough job order entries recorded from Cash In / Quick Log'
+              {activeSection === 'assigned_history'
+                ? 'Audit trail of delegated job orders, acceptances, cancellations, and current progress'
                 : 'Manage service delivery, operational milestones, and customer invoicing'}
             </p>
           )}
@@ -1952,7 +1828,7 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
               Create Project Plan
             </PageHeaderButton>
           </div>
-        ) : (activeSection === 'orders' || activeSection === 'pending') && (
+        ) : (activeSection === 'orders' || activeSection === 'assigned_history') && (
           <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
             <PageHeaderButton onClick={() => handleOpenModal()}>
               New Job Order
@@ -1967,14 +1843,14 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
           <CredAnimatedTabs
             className="cred-jobs-tabs"
             tabs={[
-              { id: 'orders', label: 'Job Orders', count: jobs.length },
-              { 
-                id: 'pending', 
-                label: 'Pending Job Order Entries', 
-                count: pendingJobOrders.filter(p => p.status === 'pending').length || undefined 
+              { id: 'orders', label: 'Job Orders', count: totalJobsCount || jobs.length },
+              {
+                id: 'assigned_history',
+                label: 'Assigned Job Orders History',
+                count: assignedHistoryTotal > 0 ? assignedHistoryTotal : undefined
               }
             ]}
-            value={activeSection === 'pending' ? 'pending' : 'orders'}
+            value={activeSection === 'assigned_history' ? 'assigned_history' : 'orders'}
             onChange={(tabId) => handleTabSwitch(tabId)}
             layoutId="job-orders-top-tabs"
           />
@@ -1983,277 +1859,299 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
 
       {activeSection === 'planning' ? (
         <ProjectPlanning ref={projectPlanningRef} jobOrders={jobs} onRefreshJobs={fetchJobs} />
-      ) : activeSection === 'pending' ? (
-        /* ── PART 4: PENDING JOB ORDER ENTRIES ── */
+      ) : activeSection === 'assigned_history' ? (
+        /* ── PART 4: ASSIGNED JOB ORDERS HISTORY ── */
         <div style={{ width: '100%', position: 'relative', marginBottom: '2.5rem' }}>
-          {/* Top Bar for Pending Entries: Search on Left, Filter Tabs on Right */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px', marginBottom: '20px' }}>
-            <div style={{ flex: '1 1 300px', maxWidth: '420px' }}>
+          {/* Top Bar: Search & Filters */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '20px' }}>
+            <div style={{ flex: '1 1 280px', maxWidth: '400px' }}>
               <CredSearchInput
-                value={pendingSearchQuery}
-                onChange={(e) => setPendingSearchQuery(e.target.value)}
-                onClear={() => setPendingSearchQuery('')}
-                placeholder="Search pending entries..."
+                value={historySearchQuery}
+                onChange={(e) => setHistorySearchQuery(e.target.value)}
+                onClear={() => setHistorySearchQuery('')}
+                placeholder="Search contract ID, title, client, staff..."
               />
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              {isAdmin && staffOptions.length > 0 && (
+                <PlainFilterDropdown
+                  value={historyStaffFilter}
+                  onChange={(val) => setHistoryStaffFilter(val)}
+                  options={createdByDropdownOptions}
+                  minWidth={160}
+                  ariaLabel="Filter by assigned by staff"
+                />
+              )}
               <CredAnimatedTabs
                 className="cred-jobs-tabs"
                 tabs={[
-                  { id: 'pending', label: 'Pending', count: pendingJobOrders.filter(p => p.status === 'pending').length },
-                  { id: 'converted', label: 'Converted' },
-                  { id: 'all', label: 'All' }
+                  { id: 'all', label: 'All' },
+                  { id: 'pending', label: 'Pending Acceptance' },
+                  { id: 'accepted', label: 'Accepted' },
+                  { id: 'cancelled', label: 'Cancelled' },
+                  { id: 'rejected', label: 'Rejected' }
                 ]}
-                value={pendingFilterStatus}
-                onChange={(st) => setPendingFilterStatus(st)}
-                layoutId="pending-jobs-filter-tabs"
+                value={historyAssignmentFilter}
+                onChange={(st) => setHistoryAssignmentFilter(st)}
+                layoutId="assigned-history-filter-tabs"
               />
             </div>
           </div>
 
-          {/* Pending Table / List */}
-          {pendingJobsLoading && pendingJobOrders.length === 0 ? (
+          {assignedHistoryLoading && assignedHistoryJobs.length === 0 ? (
             <div style={{ padding: '1.5rem 0' }}>
               <SkeletonLoader type="table" />
             </div>
-          ) : (() => {
-            const filteredPending = pendingJobOrders.filter(p => {
-              if (pendingFilterStatus !== 'all' && p.status !== pendingFilterStatus) return false
-              if (!pendingSearchQuery.trim()) return true
-              const q = pendingSearchQuery.toLowerCase()
-              return (
-                p.title?.toLowerCase().includes(q) ||
-                p.customer_name?.toLowerCase().includes(q) ||
-                p.description?.toLowerCase().includes(q)
-              )
-            })
-
-            return filteredPending.length === 0 ? (
-              <div style={{ padding: '3.5rem 1rem', textAlign: 'center' }}>
-                <Clock size={22} strokeWidth={1.6} style={{ color: 'var(--text-muted, #8C8C8C)', opacity: 0.6, marginBottom: '8px' }} />
-                <p style={{ margin: 0, fontSize: '13px', fontWeight: 400, color: 'var(--text-muted, #8C8C8C)' }}>
-                  {pendingSearchQuery
-                    ? `No entries matching "${pendingSearchQuery}".`
-                    : pendingFilterStatus === 'converted'
-                    ? 'No converted entries.'
-                    : pendingFilterStatus === 'pending'
-                    ? 'No pending entries.'
-                    : 'No job order entries.'}
-                </p>
-              </div>
-            ) : (
+          ) : assignedHistoryJobs.length === 0 ? (
+            <div style={{ padding: '3.5rem 1rem', textAlign: 'center' }}>
+              <Clock size={22} strokeWidth={1.6} style={{ color: 'var(--text-muted, #8C8C8C)', opacity: 0.6, marginBottom: '8px' }} />
+              <p style={{ margin: 0, fontSize: '13px', fontWeight: 400, color: 'var(--text-muted, #8C8C8C)' }}>
+                {historySearchQuery
+                  ? `No assigned job orders matching "${historySearchQuery}".`
+                  : historyAssignmentFilter !== 'all'
+                  ? `No ${historyAssignmentFilter} assigned job orders found.`
+                  : 'No assigned job order history found.'}
+              </p>
+            </div>
+          ) : (
+            <>
               <div className="desktop-only-table" style={{ width: '100%', overflow: 'hidden' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse', tableLayout: 'fixed' }}>
                   <thead>
                     <tr style={{ borderBottom: '1px solid var(--border, #E4E4E4)' }}>
-                      <th style={{ width: '10%', padding: '10px 12px', fontSize: '12px', fontWeight: 500, color: 'var(--text-muted, #8C8C8C)', textAlign: 'left', textTransform: 'none', whiteSpace: 'nowrap' }}>Created</th>
-                      <th style={{ width: '16%', padding: '10px 12px', fontSize: '12px', fontWeight: 500, color: 'var(--text-muted, #8C8C8C)', textAlign: 'left', textTransform: 'none', whiteSpace: 'nowrap' }}>Customer</th>
-                      <th style={{ width: '14%', padding: '10px 12px', fontSize: '12px', fontWeight: 500, color: 'var(--text-muted, #8C8C8C)', textAlign: 'left', textTransform: 'none', whiteSpace: 'nowrap' }}>Job Name</th>
-                      <th style={{ width: '18%', padding: '10px 12px', fontSize: '12px', fontWeight: 500, color: 'var(--text-muted, #8C8C8C)', textAlign: 'left', textTransform: 'none', whiteSpace: 'nowrap' }}>Description</th>
-                      <th style={{ width: '12%', padding: '10px 12px', fontSize: '12px', fontWeight: 500, color: 'var(--text-muted, #8C8C8C)', textAlign: 'right', textTransform: 'none', whiteSpace: 'nowrap' }}>Deposit Received</th>
-                      <th style={{ width: '12%', padding: '10px 12px 10px 24px', fontSize: '12px', fontWeight: 500, color: 'var(--text-muted, #8C8C8C)', textAlign: 'left', textTransform: 'none', whiteSpace: 'nowrap' }}>Status</th>
-                      <th style={{ width: '8%', padding: '10px 12px', fontSize: '12px', fontWeight: 500, color: 'var(--text-muted, #8C8C8C)', textAlign: 'left', textTransform: 'none', whiteSpace: 'nowrap' }}>Logged By</th>
-                      <th style={{ width: '10%', padding: '10px 12px', fontSize: '12px', fontWeight: 500, color: 'var(--text-muted, #8C8C8C)', textAlign: 'right', textTransform: 'none', whiteSpace: 'nowrap' }}>Actions</th>
+                      <th style={{ width: '12%', padding: '10px 12px', fontSize: '12px', fontWeight: 500, color: 'var(--text-muted, #8C8C8C)', textAlign: 'left', whiteSpace: 'nowrap' }}>Contract ID</th>
+                      <th style={{ width: '21%', padding: '10px 12px', fontSize: '12px', fontWeight: 500, color: 'var(--text-muted, #8C8C8C)', textAlign: 'left', whiteSpace: 'nowrap' }}>Job & Client</th>
+                      <th style={{ width: '22%', padding: '10px 12px', fontSize: '12px', fontWeight: 500, color: 'var(--text-muted, #8C8C8C)', textAlign: 'left', whiteSpace: 'nowrap' }}>Assigned By → To</th>
+                      <th style={{ width: '15%', padding: '10px 12px', fontSize: '12px', fontWeight: 500, color: 'var(--text-muted, #8C8C8C)', textAlign: 'left', whiteSpace: 'nowrap' }}>Assignment</th>
+                      <th style={{ width: '12%', padding: '10px 12px', fontSize: '12px', fontWeight: 500, color: 'var(--text-muted, #8C8C8C)', textAlign: 'left', whiteSpace: 'nowrap' }}>Job Status</th>
+                      <th style={{ width: '10%', padding: '10px 12px', fontSize: '12px', fontWeight: 500, color: 'var(--text-muted, #8C8C8C)', textAlign: 'right', whiteSpace: 'nowrap' }}>Total Val.</th>
+                      <th style={{ width: '8%', padding: '10px 12px', fontSize: '12px', fontWeight: 500, color: 'var(--text-muted, #8C8C8C)', textAlign: 'right', whiteSpace: 'nowrap' }}>Actions</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredPending.map((item) => (
-                      <tr 
-                        key={item.id}
-                        className="cred-table-row"
-                        style={{ borderBottom: '1px solid var(--border, #E4E4E4)', transition: 'background-color 0.15s ease' }}
-                      >
-                        {/* Created Date */}
-                        <td style={{ padding: '10px 12px', verticalAlign: 'middle', fontSize: '12.5px', color: 'var(--text-muted, #8C8C8C)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-                          {item.created_at ? new Date(item.created_at).toLocaleDateString('en-GB') : '—'}
-                        </td>
-
-                        {/* Customer (name only, phone below, '-' if missing) */}
-                        <td style={{ padding: '10px 12px', verticalAlign: 'middle', overflow: 'hidden' }}>
-                          <div style={{ fontWeight: 500, fontSize: '13px', color: 'var(--text, #111111)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {item.customer_name || (item.customer ? `Customer #${item.customer}` : '—')}
-                          </div>
-                          {item.customer_phone && (
-                            <div style={{ fontSize: '12px', color: 'var(--text-muted, #8C8C8C)', marginTop: '2px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
-                              {item.customer_phone}
+                    {assignedHistoryJobs.map((job) => {
+                      const assigner = job.assigned_by_name || job.original_creator_name || job.created_by_name || '—'
+                      const assignee = job.assigned_to_name || '—'
+                      return (
+                        <tr
+                          key={job.id}
+                          className="cred-table-row"
+                          onClick={() => setSelectedJobForDetail(job)}
+                          style={{ borderBottom: '1px solid var(--border, #E4E4E4)', cursor: 'pointer', transition: 'background-color 0.15s ease' }}
+                        >
+                          <td style={{ padding: '10px 12px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+                            <div style={{ fontWeight: 500, fontSize: '13px', color: 'var(--text, #111111)', fontVariantNumeric: 'tabular-nums' }}>
+                              {job.order_id || `JOB${job.id.toString().padStart(4, '0')}`}
                             </div>
-                          )}
-                        </td>
+                            <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)', marginTop: '2px' }}>
+                              {formatHistoryDate(job.assigned_at || job.created_at)}
+                            </div>
+                          </td>
 
-                        {/* Job Name */}
-                        <td style={{ padding: '10px 12px', verticalAlign: 'middle', overflow: 'hidden' }}>
-                          <div style={{ fontWeight: 500, fontSize: '13px', color: 'var(--text, #111111)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={item.title}>
-                            {item.title}
-                          </div>
-                        </td>
+                          <td style={{ padding: '10px 12px', verticalAlign: 'middle', overflow: 'hidden' }}>
+                            <div style={{ fontWeight: 500, fontSize: '13px', color: 'var(--text, #111111)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={job.title}>
+                              {job.title}
+                            </div>
+                            <div style={{ fontSize: '12px', color: 'var(--text-muted, #8C8C8C)', marginTop: '2px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {job.customer_name || '—'}
+                            </div>
+                          </td>
 
-                        {/* Description */}
-                        <td style={{ padding: '10px 12px', verticalAlign: 'middle', overflow: 'hidden' }}>
-                          <div 
-                            style={{ fontSize: '12.5px', color: 'var(--text-muted, #8C8C8C)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-                            title={item.description}
+                          <td style={{ padding: '10px 12px', verticalAlign: 'middle', overflow: 'hidden' }}>
+                            <div style={{ fontSize: '12.5px', color: 'var(--text, #111111)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={`${assigner} → ${assignee}`}>
+                              <span style={{ fontWeight: 500 }}>{assigner}</span>
+                              <span style={{ color: 'var(--text-muted, #8C8C8C)', margin: '0 5px' }}>→</span>
+                              <span>{assignee}</span>
+                            </div>
+                            {job.accepted_at && (
+                              <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)', marginTop: '2px' }}>
+                                Accepted {formatHistoryDate(job.accepted_at)}
+                              </div>
+                            )}
+                          </td>
+
+                          <td style={{ padding: '10px 12px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', alignItems: 'flex-start' }}>
+                              {renderAssignmentStatus(job.assignment_status)}
+                              {isCancellationPending(job) && (
+                                <span style={{
+                                  fontSize: '10.5px',
+                                  fontWeight: 600,
+                                  padding: '1px 6px',
+                                  borderRadius: '999px',
+                                  backgroundColor: '#fef3c7',
+                                  color: '#b45309',
+                                  border: '1px solid #fde68a'
+                                }}>
+                                  Cancel Requested
+                                </span>
+                              )}
+                            </div>
+                          </td>
+
+                          <td
+                            onClick={(e) => e.stopPropagation()}
+                            style={{ padding: '10px 12px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}
                           >
-                            {item.description || '—'}
-                          </div>
-                          {(() => {
-                            const att = item.attachment || item.custom_fields?.attachment
-                            const attName = item.attachment_name || item.custom_fields?.attachment_name || ''
-                            const attType = item.attachment_type || item.custom_fields?.attachment_type || ''
-                            if (!att) return null
-                            const isImg = att.startsWith('data:image/') || attType.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg)$/i.test(attName)
-                            return (
-                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', marginTop: '4px' }}>
-                                {isImg && (
-                                  <img
-                                    src={att}
-                                    alt=""
-                                    onClick={() => handleOpenAttachmentPreview(att, attName, attType)}
-                                    style={{
-                                      width: '24px',
-                                      height: '24px',
-                                      objectFit: 'cover',
-                                      borderRadius: '4px',
-                                      border: '1px solid var(--border, #E4E4E4)',
-                                      cursor: 'pointer'
-                                    }}
-                                  />
-                                )}
+                            {renderInlineStatusSelect(job)}
+                          </td>
+
+                          <td style={{ textAlign: 'right', padding: '10px 12px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+                            {renderCashbookAmount(job.total_amount)}
+                          </td>
+
+                          <td style={{ textAlign: 'right', padding: '10px 12px', verticalAlign: 'middle', whiteSpace: 'nowrap' }} onClick={(e) => e.stopPropagation()}>
+                            <div style={{ display: 'inline-flex', gap: '4px', alignItems: 'center', justifyContent: 'flex-end' }}>
+                              <button
+                                type="button"
+                                className="cred-icon-action-btn"
+                                onClick={() => setSelectedJobForDetail(job)}
+                                title="View Details"
+                                aria-label="View Details"
+                                style={{ background: 'none', border: 'none', width: '28px', height: '28px', padding: 0, color: 'var(--text-muted, #8C8C8C)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '6px' }}
+                              >
+                                <LucideEye size={15} strokeWidth={1.8} />
+                              </button>
+                              {isAdmin && job.assignment_status === 'pending' && (
                                 <button
                                   type="button"
-                                  onClick={() => handleOpenAttachmentPreview(att, attName, attType)}
-                                  style={{
-                                    background: 'none',
-                                    border: 'none',
-                                    padding: 0,
-                                    fontSize: '11px',
-                                    color: 'var(--text-muted, #8C8C8C)',
-                                    cursor: 'pointer',
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    gap: '3px',
-                                    textDecoration: 'underline'
-                                  }}
-                                  title={attName || 'View file'}
+                                  className="cred-text-action-btn"
+                                  onClick={() => handleAcceptJob(job)}
+                                  title="Accept Job Order"
+                                  style={{ background: 'none', border: 'none', color: 'var(--text, #0A0A0A)', fontSize: '12px', fontWeight: 500, cursor: 'pointer', padding: '4px 6px', borderRadius: '6px' }}
                                 >
-                                  <Paperclip size={11} /> {attName || 'View Attachment'}
+                                  Accept
                                 </button>
-                              </div>
-                            )
-                          })()}
-                        </td>
-
-                        {/* Deposit Received (Right aligned, Cashbook amount) */}
-                        <td style={{ textAlign: 'right', padding: '10px 12px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
-                          {renderCashbookAmount(item.initial_deposit)}
-                        </td>
-
-                        {/* Status (Extra left padding so clearly separated from Deposit Received) */}
-                        <td style={{ padding: '10px 12px 10px 24px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
-                          {renderPendingStatus(item.status)}
-                        </td>
-
-                        {/* Logged By (Plain muted text, truncated with ellipsis) */}
-                        <td style={{ padding: '10px 12px', verticalAlign: 'middle', fontSize: '12.5px', color: 'var(--text-muted, #8C8C8C)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={item.created_by_name || 'System'}>
-                          {item.created_by_name || 'System'}
-                        </td>
-
-                        {/* Actions (Icon-only buttons with 8px gap) */}
-                        <td style={{ textAlign: 'right', padding: '10px 12px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
-                          {item.status === 'pending' ? (
-                            <div style={{ display: 'inline-flex', gap: '12px', alignItems: 'center', justifyContent: 'flex-end', width: '100%' }}>
-                              <button
-                                type="button"
-                                className="cred-pending-icon-btn"
-                                onClick={() => handleCreateFromPending(item)}
-                                title="Create job order"
-                                aria-label="Create job order"
-                                style={{
-                                  background: 'none',
-                                  border: 'none',
-                                  padding: '6px',
-                                  borderRadius: '50%',
-                                  color: 'var(--text-muted, #8C8C8C)',
-                                  cursor: 'pointer',
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  transition: 'color 0.15s ease, background-color 0.15s ease'
-                                }}
-                                onMouseEnter={(e) => {
-                                  e.currentTarget.style.color = 'var(--text, #0A0A0A)'
-                                  e.currentTarget.style.backgroundColor = 'var(--fill-ghost-hover, #F4F4F4)'
-                                }}
-                                onMouseLeave={(e) => {
-                                  e.currentTarget.style.color = 'var(--text-muted, #8C8C8C)'
-                                  e.currentTarget.style.backgroundColor = 'transparent'
-                                }}
-                              >
-                                <FilePlus size={16} strokeWidth={1.8} />
-                              </button>
-                              <button
-                                type="button"
-                                className="cred-pending-icon-btn"
-                                onClick={() => handleDismissPending(item.id)}
-                                title="Dismiss"
-                                aria-label="Dismiss"
-                                style={{
-                                  background: 'none',
-                                  border: 'none',
-                                  padding: '6px',
-                                  borderRadius: '50%',
-                                  color: 'var(--text-muted, #8C8C8C)',
-                                  cursor: 'pointer',
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  transition: 'color 0.15s ease, background-color 0.15s ease'
-                                }}
-                                onMouseEnter={(e) => {
-                                  e.currentTarget.style.color = 'var(--danger, #DC2626)'
-                                  e.currentTarget.style.backgroundColor = 'var(--fill-ghost-hover, #F4F4F4)'
-                                }}
-                                onMouseLeave={(e) => {
-                                  e.currentTarget.style.color = 'var(--text-muted, #8C8C8C)'
-                                  e.currentTarget.style.backgroundColor = 'transparent'
-                                }}
-                              >
-                                <X size={16} strokeWidth={1.8} />
-                              </button>
+                              )}
+                              {canRespondToCancellation(job, currentUser) && (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="cred-icon-action-btn"
+                                    onClick={() => handleApproveCancellation(job)}
+                                    title="Accept cancellation request"
+                                    aria-label="Accept cancellation request"
+                                    style={{ background: 'none', border: 'none', width: '28px', height: '28px', padding: 0, color: '#10b981', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '6px' }}
+                                  >
+                                    <Check size={15} strokeWidth={2.2} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="cred-icon-action-btn"
+                                    onClick={() => handleRejectCancellation(job)}
+                                    title="Reject cancellation request"
+                                    aria-label="Reject cancellation request"
+                                    style={{ background: 'none', border: 'none', width: '28px', height: '28px', padding: 0, color: '#ef4444', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '6px' }}
+                                  >
+                                    <X size={15} strokeWidth={2} />
+                                  </button>
+                                </>
+                              )}
                             </div>
-                          ) : item.status === 'converted' && item.converted_job ? (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const j = jobs.find(job => job.id === item.converted_job)
-                                if (j) handleOpenModal(j)
-                                else handleTabSwitch('orders')
-                              }}
-                              style={{
-                                background: 'none',
-                                border: 'none',
-                                color: 'var(--text, #0A0A0A)',
-                                fontSize: '12px',
-                                fontWeight: 500,
-                                cursor: 'pointer',
-                                padding: '4px 6px',
-                                borderRadius: '6px',
-                                textDecoration: 'underline'
-                              }}
-                            >
-                              View #{item.converted_job_order_id || item.converted_job}
-                            </button>
-                          ) : (
-                            <span style={{ color: 'var(--text-muted, #8C8C8C)', fontSize: '12.5px' }}>—</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
+                          </td>
+                        </tr>
+                      )
+                    })}
                   </tbody>
                 </table>
               </div>
-            )
-          })()}
+
+              {/* Mobile Cards for Assigned History */}
+              <div className="mobile-only-cards" style={{ padding: '0.5rem 0' }}>
+                {assignedHistoryJobs.map((job) => {
+                  const assigner = job.assigned_by_name || job.original_creator_name || job.created_by_name || '—'
+                  const assignee = job.assigned_to_name || '—'
+                  const orderId = job.order_id || `JOB${job.id.toString().padStart(4, '0')}`
+                  return (
+                    <div
+                      key={job.id}
+                      className="mobile-entity-card clickable-card"
+                      onClick={() => setSelectedJobForDetail(job)}
+                      style={{ marginBottom: '0.75rem', cursor: 'pointer' }}
+                    >
+                      <div className="mobile-card-header">
+                        <div className="mobile-card-title-group" style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{ fontWeight: 500, fontSize: '0.82rem', color: 'var(--text, #111111)', fontVariantNumeric: 'tabular-nums' }}>
+                            {orderId}
+                          </div>
+                          <div className="mobile-card-title" style={{ fontSize: '0.95rem', fontWeight: 500 }}>
+                            {job.title}
+                          </div>
+                          <div className="mobile-card-sub">
+                            {job.customer_name || '—'} · {assigner} → {assignee}
+                          </div>
+                        </div>
+                        <div onClick={(e) => e.stopPropagation()}>
+                          {renderInlineStatusSelect(job)}
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.5rem 0', fontSize: '0.8rem', gap: '8px', flexWrap: 'wrap' }}>
+                        <div>{renderAssignmentStatus(job.assignment_status)}</div>
+                        <div style={{ color: 'var(--text-muted, #8C8C8C)', fontSize: '12px' }}>
+                          Assigned {formatHistoryDate(job.assigned_at || job.created_at)}
+                        </div>
+                        <div>{renderCashbookAmount(job.total_amount)}</div>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+
+              {/* Assigned History Footer / Pagination */}
+              <div style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '14px 4px 4px',
+                fontSize: '12px',
+                color: 'var(--text-muted, #8C8C8C)',
+                flexWrap: 'wrap',
+                gap: '12px'
+              }}>
+                <span>Showing {assignedHistoryJobs.length} of {Math.max(assignedHistoryJobs.length, assignedHistoryTotal)} assigned job orders</span>
+                {historyTotalPages > 1 && (
+                  <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '8px' }}>
+                    <button
+                      type="button"
+                      disabled={historyPage === 1}
+                      onClick={() => setHistoryPage(prev => Math.max(1, prev - 1))}
+                      style={{
+                        padding: '4px 12px',
+                        fontSize: '12px',
+                        borderRadius: '9999px',
+                        border: '1px solid var(--border, #E4E4E4)',
+                        background: 'var(--card-bg, #FFFFFF)',
+                        color: 'var(--text, #111111)',
+                        cursor: historyPage === 1 ? 'not-allowed' : 'pointer',
+                        opacity: historyPage === 1 ? 0.5 : 1
+                      }}
+                    >
+                      Previous
+                    </button>
+                    <span>Page {historyPage} of {historyTotalPages}</span>
+                    <button
+                      type="button"
+                      disabled={historyPage === historyTotalPages}
+                      onClick={() => setHistoryPage(prev => Math.min(historyTotalPages, prev + 1))}
+                      style={{
+                        padding: '4px 12px',
+                        fontSize: '12px',
+                        borderRadius: '9999px',
+                        border: '1px solid var(--border, #E4E4E4)',
+                        background: 'var(--card-bg, #FFFFFF)',
+                        color: 'var(--text, #111111)',
+                        cursor: historyPage === historyTotalPages ? 'not-allowed' : 'pointer',
+                        opacity: historyPage === historyTotalPages ? 0.5 : 1
+                      }}
+                    >
+                      Next
+                    </button>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
         </div>
       ) : (
         /* ── PART 2 & PART 3: ORDERS VIEW (MY JOB ORDERS & ASSIGNED JOB ORDERS) ── */
@@ -3332,8 +3230,8 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
       {/* ── JOB ORDER MODAL (Create & Edit) ── */}
       <ModalShell
         isOpen={isModalOpen}
-        onClose={() => { setIsModalOpen(false); setSubmitting(false); setSelectedPendingForCreation(null); }}
-        title={editingJob ? 'Edit Job Order' : (selectedPendingForCreation ? `Convert Pending Entry: ${selectedPendingForCreation.title || ''}` : 'New Job Order')}
+        onClose={() => { setIsModalOpen(false); setSubmitting(false); }}
+        title={editingJob ? 'Edit Job Order' : 'New Job Order'}
         maxWidth="720px"
         formId="job-order-form"
         submitLabel={editingJob ? 'Save Changes' : 'Create Job Order'}
@@ -3372,7 +3270,7 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
             <button
               type="button"
               className="cred-modal-cancel-btn"
-              onClick={() => { setIsModalOpen(false); setSubmitting(false); setSelectedPendingForCreation(null); }}
+              onClick={() => { setIsModalOpen(false); setSubmitting(false); }}
               disabled={submitting}
             >
               Cancel
@@ -3407,46 +3305,18 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
             </div>
           )}
 
-          {selectedPendingForCreation && (
-            <div style={{
-              background: 'var(--fill-ghost-hover, #F4F4F4)',
-              border: '1px solid var(--border, #E4E4E4)',
-              borderRadius: '10px',
-              padding: '10px 14px',
-              fontSize: '12.5px',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              color: 'var(--text, #111111)',
-              marginBottom: '16px'
-            }}>
-              <Clock size={16} style={{ color: 'var(--text-muted, #8C8C8C)', flexShrink: 0 }} />
-              <span>
-                Converting rough entry <strong>{selectedPendingForCreation.title}</strong> into an official Job Order.
-                {(parseFloat(selectedPendingForCreation.initial_deposit) || 0) > 0 && (
-                  <> Initial deposit of <strong>{(parseFloat(selectedPendingForCreation.initial_deposit)).toLocaleString()} SAR</strong> is pre-filled as Advance.</>
-                )}
-              </span>
-            </div>
-          )}
-
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '16px 20px', padding: '4px 0' }}>
             {/* 1. Job Title (required, full width) */}
             <div style={{ gridColumn: '1 / -1' }}>
               <Field label="Job Title" required>
-                <CreatableSelect
-                  isClearable
-                  options={jobTitles.map(t => ({ label: t, value: t }))}
-                  value={formData.title ? { label: formData.title, value: formData.title } : null}
-                  onChange={(selected) => setFormData({ ...formData, title: selected ? selected.value : '' })}
-                  onInputChange={(val) => { if (val) setFormData(prev => ({ ...prev, title: val })) }}
-                  noOptionsMessage={({ inputValue }) => inputValue ? `Press Enter to use "${inputValue}"` : 'Type to add a title'}
-                  formatCreateLabel={(val) => `+ Use "${val}"`}
-                  components={{ Option: CustomTitleOption }}
-                  styles={credSelectStyles}
-                  classNamePrefix="cred-react-select"
-                  menuPosition="fixed"
-                  menuPortalTarget={typeof document !== 'undefined' ? document.body : null}
+                <EditableCombobox
+                  ariaLabel="Job Title"
+                  required
+                  value={formData.title}
+                  onChange={(val) => setFormData(prev => ({ ...prev, title: val }))}
+                  options={jobTitles}
+                  onDeleteOption={handleDeleteTitle}
+                  emptyHint="Type to add a title"
                   placeholder="Select or type job title..."
                 />
               </Field>
@@ -3455,18 +3325,12 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
             {/* 2. Linked Project (full width) */}
             <div style={{ gridColumn: '1 / -1' }}>
               <Field label="Linked Project">
-                <CreatableSelect
-                  isClearable
-                  options={projectOptions.map(p => ({ label: p, value: p }))}
-                  value={formData.project_name ? { label: formData.project_name, value: formData.project_name } : null}
-                  onChange={(selected) => setFormData({ ...formData, project_name: selected ? selected.value : '' })}
-                  onInputChange={(val) => { if (val) setFormData(prev => ({ ...prev, project_name: val })) }}
-                  formatCreateLabel={(val) => `+ Link to Project "${val}"`}
-                  components={{ Option: CredOption }}
-                  styles={credSelectStyles}
-                  classNamePrefix="cred-react-select"
-                  menuPosition="fixed"
-                  menuPortalTarget={typeof document !== 'undefined' ? document.body : null}
+                <EditableCombobox
+                  ariaLabel="Linked Project"
+                  value={formData.project_name}
+                  onChange={(val) => setFormData(prev => ({ ...prev, project_name: val }))}
+                  options={projectOptions}
+                  emptyHint="Type to link a project"
                   placeholder="Select or link a project..."
                 />
               </Field>

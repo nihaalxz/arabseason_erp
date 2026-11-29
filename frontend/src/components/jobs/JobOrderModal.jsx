@@ -1,11 +1,9 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import Select from 'react-select'
-import CreatableSelect from 'react-select/creatable'
+import EditableCombobox from '../common/EditableCombobox'
 import {
   AlertCircle,
   Clock,
-  Trash2,
-  Check,
   Download,
   Eye,
   FileText,
@@ -232,82 +230,6 @@ export default function JobOrderModal({
       console.error('Failed to remove job title suggestion', err)
       showError('Action Failed', 'Failed to remove job title suggestion.')
     }
-  }
-
-  // Custom option for Job Title creatable select with suggestion delete button
-  const CustomTitleOption = (props) => {
-    const { data, innerProps, isFocused, isSelected } = props
-    if (data.__isNew__) {
-      return (
-        <div
-          {...innerProps}
-          style={{
-            padding: '9px 12px',
-            cursor: 'pointer',
-            backgroundColor: isFocused ? 'var(--fill-ghost-hover, #F4F4F4)' : 'transparent',
-            color: 'var(--text, #111111)',
-            fontWeight: 500,
-            fontSize: '13px',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px'
-          }}
-        >
-          <span>+ Use "{data.label}"</span>
-        </div>
-      )
-    }
-
-    return (
-      <div
-        {...innerProps}
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '8px 12px',
-          cursor: 'pointer',
-          backgroundColor: isSelected
-            ? 'var(--fill-ghost-hover, #F4F4F4)'
-            : (isFocused ? 'var(--fill-ghost-hover, #F4F4F4)' : 'transparent'),
-          color: 'var(--text, #111111)',
-          fontSize: '13px',
-          borderRadius: '8px'
-        }}
-      >
-        <span style={{ flex: 1, fontWeight: isSelected ? 500 : 400, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {data.label}
-        </span>
-        {isSelected && (
-          <Check size={14} style={{ color: 'var(--text, #111111)', marginRight: '6px', flexShrink: 0 }} />
-        )}
-        <button
-          type="button"
-          title={`Remove "${data.label}" from suggestions`}
-          onClick={(e) => {
-            e.preventDefault()
-            e.stopPropagation()
-            handleDeleteTitle(data.value)
-          }}
-          style={{
-            background: 'transparent',
-            border: 'none',
-            color: 'var(--text-muted, #8C8C8C)',
-            cursor: 'pointer',
-            padding: '3px 6px',
-            borderRadius: '4px',
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '3px',
-            fontSize: '12px'
-          }}
-          onMouseEnter={(e) => { e.currentTarget.style.color = 'var(--danger, #DC2626)' }}
-          onMouseLeave={(e) => { e.currentTarget.style.color = 'var(--text-muted, #8C8C8C)' }}
-        >
-          <Trash2 size={12} />
-        </button>
-      </div>
-    )
   }
 
   // Populate form on open / edit
@@ -931,19 +853,14 @@ export default function JobOrderModal({
             {/* 1. Job Title (required, full width) */}
             <div style={{ gridColumn: '1 / -1' }}>
               <Field label="Job Title" required>
-                <CreatableSelect
-                  isClearable
-                  options={jobTitles.map(t => ({ label: t, value: t }))}
-                  value={formData.title ? { label: formData.title, value: formData.title } : null}
-                  onChange={(selected) => setFormData({ ...formData, title: selected ? selected.value : '' })}
-                  onInputChange={(val) => { if (val) setFormData(prev => ({ ...prev, title: val })) }}
-                  noOptionsMessage={({ inputValue }) => inputValue ? `Press Enter to use "${inputValue}"` : 'Type to add a title'}
-                  formatCreateLabel={(val) => `+ Use "${val}"`}
-                  components={{ Option: CustomTitleOption }}
-                  styles={credSelectStyles}
-                  classNamePrefix="cred-react-select"
-                  menuPosition="fixed"
-                  menuPortalTarget={typeof document !== 'undefined' ? document.body : null}
+                <EditableCombobox
+                  ariaLabel="Job Title"
+                  required
+                  value={formData.title}
+                  onChange={(val) => setFormData(prev => ({ ...prev, title: val }))}
+                  options={jobTitles}
+                  onDeleteOption={handleDeleteTitle}
+                  emptyHint="Type to add a title"
                   placeholder="Select or type job title..."
                 />
               </Field>
@@ -952,18 +869,12 @@ export default function JobOrderModal({
             {/* 2. Linked Project (full width) */}
             <div style={{ gridColumn: '1 / -1' }}>
               <Field label="Linked Project">
-                <CreatableSelect
-                  isClearable
-                  options={projectOptions.map(p => ({ label: p, value: p }))}
-                  value={formData.project_name ? { label: formData.project_name, value: formData.project_name } : null}
-                  onChange={(selected) => setFormData({ ...formData, project_name: selected ? selected.value : '' })}
-                  onInputChange={(val) => { if (val) setFormData(prev => ({ ...prev, project_name: val })) }}
-                  formatCreateLabel={(val) => `+ Link to Project "${val}"`}
-                  components={{ Option: CredOption }}
-                  styles={credSelectStyles}
-                  classNamePrefix="cred-react-select"
-                  menuPosition="fixed"
-                  menuPortalTarget={typeof document !== 'undefined' ? document.body : null}
+                <EditableCombobox
+                  ariaLabel="Linked Project"
+                  value={formData.project_name}
+                  onChange={(val) => setFormData(prev => ({ ...prev, project_name: val }))}
+                  options={projectOptions}
+                  emptyHint="Type to link a project"
                   placeholder="Select or link a project..."
                 />
               </Field>

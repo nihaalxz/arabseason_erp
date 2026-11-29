@@ -414,7 +414,34 @@ class JobOrderViewSet(viewsets.ModelViewSet):
                 )
             return queryset
 
-        if not is_admin_user(user):
+        view_scope = self.request.query_params.get('view_scope')
+        if view_scope == 'assigned_history':
+            queryset = queryset.filter(
+                Q(assigned_to__isnull=False) |
+                Q(assigned_by__isnull=False) |
+                ~Q(assignment_status='unassigned')
+            )
+            if not is_admin_user(user):
+                queryset = queryset.filter(
+                    Q(created_by=user) | Q(assigned_by=user) | Q(assigned_to=user)
+                )
+            assign_status_filter = self.request.query_params.get('assignment_status')
+            if assign_status_filter and assign_status_filter != 'all':
+                queryset = queryset.filter(assignment_status=assign_status_filter)
+            staff_filter = self.request.query_params.get('assigned_by_staff')
+            if staff_filter and staff_filter != 'all':
+                if str(staff_filter).isdigit():
+                    queryset = queryset.filter(assigned_by_id=staff_filter)
+                else:
+                    queryset = queryset.filter(
+                        Q(assigned_by__username__iexact=staff_filter) |
+                        Q(original_creator_name__icontains=staff_filter)
+                    )
+            assigned_to_filter = self.request.query_params.get('assigned_to_staff')
+            if assigned_to_filter and assigned_to_filter != 'all':
+                if str(assigned_to_filter).isdigit():
+                    queryset = queryset.filter(assigned_to_id=assigned_to_filter)
+        elif not is_admin_user(user):
             # Staff member: sees unaccepted jobs they created, plus jobs they assigned that have a pending cancellation request
             queryset = queryset.filter(
                 (Q(created_by=user) & ~Q(assignment_status='accepted')) |
@@ -422,7 +449,6 @@ class JobOrderViewSet(viewsets.ModelViewSet):
             )
         else:
             # Administrator: can view 'assigned' (delegated pending from staff), or common job orders
-            view_scope = self.request.query_params.get('view_scope')
             if view_scope == 'assigned':
                 queryset = queryset.filter(assignment_status='pending')
                 staff_filter = self.request.query_params.get('assigned_by_staff')
@@ -508,7 +534,12 @@ class JobOrderViewSet(viewsets.ModelViewSet):
                 Q(customer__name__icontains=search_query) |
                 Q(vendor__name__icontains=search_query) |
                 Q(salesperson__name__icontains=search_query) |
-                Q(salesperson_name__icontains=search_query)
+                Q(salesperson_name__icontains=search_query) |
+                Q(assigned_to__username__icontains=search_query) |
+                Q(assigned_to__first_name__icontains=search_query) |
+                Q(assigned_by__username__icontains=search_query) |
+                Q(assigned_by__first_name__icontains=search_query) |
+                Q(original_creator_name__icontains=search_query)
             )
             
         payment_status = self.request.query_params.get('payment_status')
@@ -522,6 +553,7 @@ class JobOrderViewSet(viewsets.ModelViewSet):
                 queryset = queryset.filter(total_amount__gt=F('total_paid'))
 
         ordering = self.request.query_params.get('ordering')
+        default_order = ('-assigned_at', '-created_at') if view_scope == 'assigned_history' else ('-created_at',)
         if ordering:
             valid_orderings = {
                 'order_id': 'order_id',
@@ -540,13 +572,15 @@ class JobOrderViewSet(viewsets.ModelViewSet):
                 '-customer__name': '-customer__name',
                 'created_at': 'created_at',
                 '-created_at': '-created_at',
+                'assigned_at': 'assigned_at',
+                '-assigned_at': '-assigned_at',
             }
             if ordering in valid_orderings:
                 queryset = queryset.order_by(valid_orderings[ordering])
             else:
-                queryset = queryset.order_by('-created_at')
+                queryset = queryset.order_by(*default_order)
         else:
-            queryset = queryset.order_by('-created_at')
+            queryset = queryset.order_by(*default_order)
                 
         return queryset.distinct()
 
@@ -2422,19 +2456,213 @@ class ReportAPIView(views.APIView):
                 else:
                     trf_cat = 'cash_to_bank'
 
+                cf = e.custom_fields if isinstance(e.custom_fields, dict) else {}
                 fund_transfer_entries.append({
                     'id': e.id,
+                    'paired_entry_id': cf.get('paired_entry_id'),
                     'date': str(e.date),
                     'time': str(e.time)[:5] if e.time else '',
                     'from_account': from_acc,
                     'to_account': to_acc,
                     'transfer_category': trf_cat,
                     'transfer_type': e.transaction_type or e.payment_mode or 'Internal Transfer',
+                    'payment_mode': e.payment_mode or 'Bank Transfer',
                     'remark': e.remark or p_name or 'Fund Transfer',
                     'reference_number': e.reference_number or f"TRF-{e.id}",
                     'amount': float(e.amount or 0),
                     'created_by_name': e.created_by.username if e.created_by else 'System',
                 })
+
+            # 8. Edited Entries Audit Trail (from AuditLog + fallback for entries modified before audit logging)
+            from django.utils import timezone as dj_timezone
+
+            def _fmt_ts(dt):
+                if not dt:
+                    return ''
+                try:
+                    return dj_timezone.localtime(dt).strftime('%Y-%m-%d %H:%M')
+                except Exception:
+                    return dt.strftime('%Y-%m-%d %H:%M')
+
+            audit_qs = AuditLog.objects.filter(
+                model_name='CashBookEntry',
+                action__in=['ENTRY_EDIT', 'TRANSFER_EDIT'],
+            ).select_related('user').order_by('-created_at', '-id')
+
+            if not is_admin:
+                allowed_cb_ids = list(
+                    CashBookEntry.objects.filter(
+                        Q(created_by=request.user) |
+                        Q(staff_user=request.user) |
+                        Q(petty_cash_account__owner=request.user) |
+                        Q(petty_cash_account__primary_user=request.user)
+                    ).values_list('id', flat=True)
+                )
+                audit_qs = audit_qs.filter(Q(user=request.user) | Q(record_id__in=[str(x) for x in allowed_cb_ids]))
+
+            raw_logs = list(audit_qs[:500])
+            log_cb_ids = [int(lg.record_id) for lg in raw_logs if lg.record_id and str(lg.record_id).isdigit()]
+            log_cb_map = {
+                c.id: c
+                for c in CashBookEntry.objects.filter(id__in=log_cb_ids).select_related('bank_account', 'petty_cash_account')
+            }
+
+            edited_entries = []
+            edited_entry_ids = set()
+            for lg in raw_logs:
+                old_v = lg.old_value if isinstance(lg.old_value, dict) else {}
+                new_v = lg.new_value if isinstance(lg.new_value, dict) else {}
+                entry_date = str(new_v.get('date') or old_v.get('date') or '')
+                edited_date = _fmt_ts(lg.created_at)[:10]
+                filter_date = entry_date or edited_date
+                if start_date_str and filter_date and filter_date < start_date_str:
+                    continue
+                if end_date_str and filter_date and filter_date > end_date_str:
+                    continue
+
+                rec_id = int(lg.record_id) if (lg.record_id and str(lg.record_id).isdigit()) else None
+                if rec_id:
+                    edited_entry_ids.add(rec_id)
+                    cb_obj = log_cb_map.get(rec_id)
+                    if cb_obj and isinstance(cb_obj.custom_fields, dict) and cb_obj.custom_fields.get('paired_entry_id'):
+                        try:
+                            edited_entry_ids.add(int(cb_obj.custom_fields['paired_entry_id']))
+                        except (TypeError, ValueError):
+                            pass
+
+                is_trf_log = lg.action == 'TRANSFER_EDIT' or bool(new_v.get('is_transfer'))
+                if is_trf_log:
+                    f_acc = new_v.get('from_account') or old_v.get('from_account') or '-'
+                    t_acc = new_v.get('to_account') or old_v.get('to_account') or '-'
+                    acc_label = f"{f_acc} -> {t_acc}"
+                else:
+                    acc_label = new_v.get('account_name') or old_v.get('account_name') or new_v.get('payment_mode') or '-'
+
+                party_lbl = new_v.get('party_name') or old_v.get('party_name') or ''
+                remark_lbl = new_v.get('remark') or old_v.get('remark') or ''
+                party_or_desc = party_lbl if not remark_lbl or party_lbl == remark_lbl else f"{party_lbl} — {remark_lbl}" if party_lbl else remark_lbl
+                if not party_or_desc:
+                    party_or_desc = 'Cashbook Transfer' if is_trf_log else 'Cashbook Entry'
+
+                edited_entries.append({
+                    'id': f"log-{lg.id}",
+                    'entry_id': rec_id,
+                    'action': lg.action,
+                    'edit_type_label': 'Transfer Edit' if is_trf_log else 'Entry Edit',
+                    'edited_at': _fmt_ts(lg.created_at),
+                    'entry_date': entry_date or edited_date,
+                    'payment_mode': new_v.get('payment_mode') or ('Bank Transfer' if is_trf_log else 'Petty Cash'),
+                    'account_label': acc_label,
+                    'party_or_desc': party_or_desc,
+                    'reference_number': new_v.get('reference_number') or old_v.get('reference_number') or '',
+                    'changes_summary': lg.note or 'Updated',
+                    'old_amount': float(old_v['amount']) if old_v.get('amount') is not None else None,
+                    'new_amount': float(new_v['amount']) if new_v.get('amount') is not None else 0.0,
+                    'edited_by_name': lg.user.username if lg.user else 'System',
+                    'is_legacy': False,
+                })
+
+            legacy_seen_ids = set(edited_entry_ids)
+            for e in cb_base.order_by('-updated_at', '-id'):
+                if not (e.updated_at and e.created_at):
+                    continue
+                if (e.updated_at - e.created_at).total_seconds() <= 5:
+                    continue
+                cf = e.custom_fields if isinstance(e.custom_fields, dict) else {}
+                paired_id = cf.get('paired_entry_id')
+                try:
+                    paired_int = int(paired_id) if paired_id is not None else None
+                except (TypeError, ValueError):
+                    paired_int = None
+                if e.id in legacy_seen_ids or (paired_int and paired_int in legacy_seen_ids):
+                    edited_entry_ids.add(e.id)
+                    if paired_int:
+                        edited_entry_ids.add(paired_int)
+                    continue
+                legacy_seen_ids.add(e.id)
+                edited_entry_ids.add(e.id)
+                if paired_int:
+                    legacy_seen_ids.add(paired_int)
+                    edited_entry_ids.add(paired_int)
+
+                is_trf = bool(cf.get('is_internal_transfer') or (e.category or '').lower() == 'transfer' or (e.debit_type or '').lower() == 'transfer')
+                acc_lbl = (
+                    e.bank_account_name or
+                    (e.bank_account.bank_name if e.bank_account else '') or
+                    e.petty_cash_account_name or
+                    (e.petty_cash_account.name if e.petty_cash_account else '') or
+                    e.payment_mode or '-'
+                )
+                party_lbl = e.party_name or (e.customer.name if e.customer else '') or (e.vendor.name if e.vendor else '') or 'Cashbook Entry'
+                edited_entries.append({
+                    'id': f"legacy-{e.id}",
+                    'entry_id': e.id,
+                    'action': 'TRANSFER_EDIT' if is_trf else 'ENTRY_EDIT',
+                    'edit_type_label': 'Transfer Edit' if is_trf else 'Entry Edit',
+                    'edited_at': _fmt_ts(e.updated_at),
+                    'entry_date': str(e.date),
+                    'payment_mode': e.payment_mode or 'Petty Cash',
+                    'account_label': acc_lbl,
+                    'party_or_desc': f"{party_lbl} — {e.remark}" if (e.remark and e.remark != party_lbl) else party_lbl,
+                    'reference_number': e.reference_number or '',
+                    'changes_summary': 'Edited entry (recorded before detailed diff tracking)',
+                    'old_amount': None,
+                    'new_amount': float(e.amount or 0),
+                    'edited_by_name': e.created_by.username if e.created_by else 'System',
+                    'is_legacy': True,
+                })
+
+            edited_entries.sort(key=lambda r: (r.get('edited_at') or '', str(r.get('id') or '')), reverse=True)
+
+            # 9. Unified All Cashbook & Bank Entries (sorted newest first)
+            all_entries = []
+            for r in cash_in_entries:
+                all_entries.append({
+                    **r,
+                    'type_label': 'Cash In',
+                    'flow': 'in',
+                    'party_or_desc': r['party_name'],
+                    'account_label': f"{r['payment_mode']} ({r['account_name']})" if r.get('account_name') else r['payment_mode'],
+                    'is_edited': r['id'] in edited_entry_ids,
+                })
+            for r in cash_out_entries:
+                all_entries.append({
+                    **r,
+                    'type_label': 'Cash Out',
+                    'flow': 'out',
+                    'party_or_desc': r['party_name'],
+                    'account_label': f"{r['payment_mode']} ({r['account_name']})" if r.get('account_name') else r['payment_mode'],
+                    'is_edited': r['id'] in edited_entry_ids,
+                })
+            for r in fund_transfer_entries:
+                paired_int = None
+                try:
+                    if r.get('paired_entry_id') is not None:
+                        paired_int = int(r['paired_entry_id'])
+                except (TypeError, ValueError):
+                    paired_int = None
+                is_trf_edited = (r['id'] in edited_entry_ids) or (paired_int in edited_entry_ids if paired_int else False)
+                all_entries.append({
+                    'id': r['id'],
+                    'date': r['date'],
+                    'time': r.get('time') or '',
+                    'entry_type': 'transfer',
+                    'debit_type': 'Transfer',
+                    'type_label': 'Fund Transfer',
+                    'flow': 'transfer',
+                    'party_or_desc': r.get('remark') or r.get('transfer_type') or 'Fund Transfer',
+                    'category': 'Transfer',
+                    'payment_mode': r.get('payment_mode') or 'Bank Transfer',
+                    'account_label': f"{r['from_account']} -> {r['to_account']}",
+                    'job_order_number': '',
+                    'job_order_title': '',
+                    'remark': r.get('remark') or '',
+                    'reference_number': r.get('reference_number') or '',
+                    'amount': r['amount'],
+                    'created_by_name': r.get('created_by_name') or 'System',
+                    'is_edited': is_trf_edited,
+                })
+            all_entries.sort(key=lambda r: (r.get('date') or '', r.get('time') or '', int(r.get('id') or 0)), reverse=True)
 
             # Safe date formatting helper
             def fmt_month(dt):
@@ -2460,6 +2688,8 @@ class ReportAPIView(views.APIView):
                 'cash_in_entries': cash_in_entries,
                 'cash_out_entries': cash_out_entries,
                 'fund_transfer_entries': fund_transfer_entries,
+                'all_entries': all_entries,
+                'edited_entries': edited_entries,
             }
 
             if request.query_params.get('export_format') == 'pdf' or request.query_params.get('format') == 'pdf' or request.query_params.get('pdf') == 'true':
@@ -2473,7 +2703,52 @@ class ReportAPIView(views.APIView):
                 }
 
                 pdf_data = {'kpis': [], 'records': []}
-                if tab == 'cash_in':
+                if tab == 'all':
+                    tot_in = sum(r['amount'] for r in all_entries if r['flow'] == 'in')
+                    tot_out = sum(r['amount'] for r in all_entries if r['flow'] == 'out')
+                    tot_trf = sum(r['amount'] for r in all_entries if r['flow'] == 'transfer')
+                    pdf_data = {
+                        'kpis': [
+                            {'label': 'Total Entries', 'value': str(len(all_entries))},
+                            {'label': 'Cash In', 'value': f"SAR {tot_in:,.2f}"},
+                            {'label': 'Cash Out', 'value': f"SAR {tot_out:,.2f}"},
+                            {'label': 'Transfers', 'value': f"SAR {tot_trf:,.2f}"},
+                            {'label': 'Edited Entries', 'value': str(len(edited_entries))},
+                        ],
+                        'records': [
+                            {
+                                'Date': r['date'],
+                                'Type': f"{r['type_label']} (Edited)" if r.get('is_edited') else r['type_label'],
+                                'Party / Desc': r['party_or_desc'],
+                                'Account / Route': r['account_label'],
+                                'Ref #': r['reference_number'] or '-',
+                                'Remark': r['remark'] or '-',
+                                'Amount (SAR)': f"{r['amount']:,.2f}",
+                            }
+                            for r in all_entries
+                        ]
+                    }
+                elif tab == 'edited_entries':
+                    pdf_data = {
+                        'kpis': [
+                            {'label': 'Total Edits', 'value': str(len(edited_entries))},
+                            {'label': 'Transfer Edits', 'value': str(sum(1 for r in edited_entries if r['action'] == 'TRANSFER_EDIT'))},
+                            {'label': 'Entry Edits', 'value': str(sum(1 for r in edited_entries if r['action'] == 'ENTRY_EDIT'))},
+                        ],
+                        'records': [
+                            {
+                                'Edited At': r['edited_at'],
+                                'Action': r['edit_type_label'],
+                                'Entry Date': r['entry_date'],
+                                'Account / Route': r['account_label'],
+                                'Changes': r['changes_summary'],
+                                'Edited By': r['edited_by_name'],
+                                'New Amount (SAR)': f"{r['new_amount']:,.2f}",
+                            }
+                            for r in edited_entries
+                        ]
+                    }
+                elif tab == 'cash_in':
                     tot_in = sum(r['amount'] for r in cash_in_entries)
                     pdf_data = {
                         'kpis': [
@@ -4162,6 +4437,7 @@ class CashBookEntryViewSet(viewsets.ModelViewSet):
         with transaction.atomic():
             # Step 1: Capture old DB snapshot with row lock before save
             self._old_entry = CashBookEntry.objects.select_for_update().get(pk=serializer.instance.pk)
+            old_audit_snap = self._snapshot_entry_for_audit(self._old_entry)
 
             # Step 2: Security check on debit_type changes using serializer.validated_data
             new_debit_type = (serializer.validated_data.get('debit_type') or '').strip().upper()
@@ -4252,27 +4528,427 @@ class CashBookEntryViewSet(viewsets.ModelViewSet):
                         balance=Coalesce(F('balance'), Decimal('0.00'), output_field=DecimalField()) - amt
                     )
 
-            # Keep paired allowance leg synchronized if this entry was edited
-            if new_instance.custom_fields and new_instance.custom_fields.get('paired_entry_id'):
-                p_id = new_instance.custom_fields.get('paired_entry_id')
-                paired_entry = CashBookEntry.objects.filter(id=p_id).first()
-                if paired_entry:
-                    old_p_amt = Decimal(str(paired_entry.amount))
-                    new_p_amt = Decimal(str(new_instance.amount))
-                    if old_p_amt != new_p_amt:
-                        diff = new_p_amt - old_p_amt
-                        paired_entry.amount = new_instance.amount
-                        paired_entry.date = new_instance.date
-                        paired_entry.save(update_fields=['amount', 'date'])
-                        if paired_entry.petty_cash_account_id:
-                            if paired_entry.entry_type == 'out':
-                                PettyCashAccount.objects.filter(id=paired_entry.petty_cash_account_id).update(
-                                    balance=Coalesce(F('balance'), Decimal('0.00'), output_field=DecimalField()) - diff
-                                )
-                            elif paired_entry.entry_type == 'in':
-                                PettyCashAccount.objects.filter(id=paired_entry.petty_cash_account_id).update(
-                                    balance=Coalesce(F('balance'), Decimal('0.00'), output_field=DecimalField()) + diff
-                                )
+            # Keep paired transfer / allowance leg synchronized if this entry was edited
+            paired_entry = self._resolve_paired_transfer_entry(new_instance)
+            if paired_entry:
+                old_p_amt = Decimal(str(paired_entry.amount))
+                new_p_amt = Decimal(str(new_instance.amount))
+                self._apply_entry_balance_delta(paired_entry, sign=-1)
+                paired_entry.amount = new_p_amt
+                paired_entry.date = new_instance.date
+                paired_entry.time = new_instance.time
+                paired_entry.reference_number = new_instance.reference_number
+                if paired_entry.entry_type == 'in':
+                    paired_entry.approval_status = 'approved'
+                paired_entry.save(update_fields=['amount', 'date', 'time', 'reference_number', 'approval_status'])
+                self._apply_entry_balance_delta(paired_entry, sign=1)
+
+            self._record_cashbook_edit_audit(
+                user=self.request.user,
+                old_snap=old_audit_snap,
+                new_entry=new_instance,
+                is_transfer=self._is_internal_transfer_entry(new_instance),
+                paired_entry=paired_entry,
+            )
+
+    @staticmethod
+    def _snapshot_entry_for_audit(entry, paired_entry=None):
+        if not entry:
+            return {}
+        cf = entry.custom_fields if isinstance(entry.custom_fields, dict) else {}
+        acc_name = (
+            entry.bank_account_name or
+            (entry.bank_account.bank_name if entry.bank_account else '') or
+            entry.petty_cash_account_name or
+            (entry.petty_cash_account.name if entry.petty_cash_account else '') or
+            entry.payment_mode or ''
+        )
+        out_leg = entry if entry.entry_type == 'out' else paired_entry
+        in_leg = entry if entry.entry_type == 'in' else paired_entry
+        from_acc = (
+            (out_leg.bank_account_name or (out_leg.bank_account.bank_name if out_leg.bank_account else '') or out_leg.petty_cash_account_name or (out_leg.petty_cash_account.name if out_leg.petty_cash_account else ''))
+            if out_leg else ''
+        )
+        to_acc = (
+            (in_leg.bank_account_name or (in_leg.bank_account.bank_name if in_leg.bank_account else '') or in_leg.petty_cash_account_name or (in_leg.petty_cash_account.name if in_leg.petty_cash_account else ''))
+            if in_leg else ''
+        )
+        return {
+            'amount': float(entry.amount or 0),
+            'date': str(entry.date),
+            'time': str(entry.time)[:5] if entry.time else '',
+            'entry_type': entry.entry_type,
+            'debit_type': entry.debit_type or '',
+            'category': entry.category or 'General',
+            'payment_mode': entry.payment_mode or '',
+            'account_name': acc_name,
+            'from_account': from_acc,
+            'to_account': to_acc,
+            'party_name': entry.party_name or '',
+            'remark': entry.remark or '',
+            'reference_number': entry.reference_number or '',
+            'is_transfer': bool(cf.get('is_internal_transfer') or (entry.category or '').lower() == 'transfer'),
+        }
+
+    def _record_cashbook_edit_audit(self, user, old_snap, new_entry, is_transfer=False, paired_entry=None):
+        if not new_entry or not old_snap:
+            return
+        new_snap = self._snapshot_entry_for_audit(new_entry, paired_entry=paired_entry)
+        diffs = []
+        check_fields = [
+            ('amount', 'Amount'),
+            ('date', 'Date'),
+            ('from_account', 'From'),
+            ('to_account', 'To'),
+            ('account_name', 'Account'),
+            ('party_name', 'Party'),
+            ('category', 'Category'),
+            ('remark', 'Remark'),
+            ('reference_number', 'Ref #'),
+        ]
+        for key, label in check_fields:
+            o_val = old_snap.get(key)
+            n_val = new_snap.get(key)
+            if o_val != n_val:
+                if key == 'amount':
+                    diffs.append(f"{label}: {float(o_val or 0):,.2f} -> {float(n_val or 0):,.2f}")
+                else:
+                    diffs.append(f"{label}: {o_val or '-'} -> {n_val or '-'}")
+        if not diffs:
+            return
+        AuditLog.objects.create(
+            action='TRANSFER_EDIT' if is_transfer else 'ENTRY_EDIT',
+            model_name='CashBookEntry',
+            record_id=str(new_entry.id),
+            user=user if (user and user.is_authenticated) else None,
+            old_value=old_snap,
+            new_value=new_snap,
+            note='; '.join(diffs),
+        )
+
+    def _apply_entry_balance_delta(self, entry, sign=1):
+        """Apply (sign=1) or reverse (sign=-1) account balance impact for a CashBookEntry."""
+        if not entry:
+            return
+        amt = Decimal(str(entry.amount or '0.00'))
+        if entry.bank_account_id:
+            delta = compute_bank_delta(entry) * sign
+            BankAccount.objects.filter(id=entry.bank_account_id).update(
+                balance=Coalesce(F('balance'), Decimal('0.00'), output_field=DecimalField()) + delta
+            )
+        if entry.petty_cash_account_id:
+            pca_delta = Decimal('0.00')
+            if entry.entry_type == 'in':
+                if entry.approval_status == 'approved':
+                    pca_delta = amt * sign
+            elif entry.entry_type == 'out':
+                pca_delta = (-amt) * sign
+            if pca_delta != Decimal('0.00'):
+                PettyCashAccount.objects.filter(id=entry.petty_cash_account_id).update(
+                    balance=Coalesce(F('balance'), Decimal('0.00'), output_field=DecimalField()) + pca_delta
+                )
+
+    def _is_internal_transfer_entry(self, entry):
+        if not entry:
+            return False
+        cat = (entry.category or '').strip().lower()
+        dtype = (entry.debit_type or '').strip().lower()
+        party = (entry.party_name or '').strip().lower()
+        remark = (entry.remark or '').strip().lower()
+        return bool(
+            cat == 'transfer' or
+            dtype == 'transfer' or
+            'internal transfer' in party or
+            'internal bank transfer' in party or
+            'internal petty cash transfer' in party or
+            remark.startswith('transfer from ') or
+            remark.startswith('petty cash transfer from ')
+        )
+
+    def _resolve_paired_transfer_entry(self, entry):
+        """Find paired transfer/allowance leg by custom_fields.paired_entry_id or legacy transfer signature."""
+        if not entry:
+            return None
+        cf = entry.custom_fields if isinstance(entry.custom_fields, dict) else {}
+        p_id = cf.get('paired_entry_id')
+        if p_id:
+            paired = CashBookEntry.objects.select_for_update().filter(id=p_id).first()
+            if paired:
+                return paired
+        if not self._is_internal_transfer_entry(entry):
+            return None
+
+        opposite_type = 'in' if entry.entry_type == 'out' else 'out'
+        candidates = CashBookEntry.objects.select_for_update().filter(
+            entry_type=opposite_type,
+            amount=entry.amount,
+            date=entry.date,
+            category='Transfer',
+        ).exclude(id=entry.id)
+        if entry.party_name:
+            candidates = candidates.filter(party_name=entry.party_name)
+        if entry.created_at:
+            window_start = entry.created_at - datetime.timedelta(seconds=120)
+            window_end = entry.created_at + datetime.timedelta(seconds=120)
+            candidates = candidates.filter(created_at__gte=window_start, created_at__lte=window_end)
+        return candidates.order_by('id').first()
+
+    @staticmethod
+    def _parse_account_key(account_key):
+        if not account_key or '_' not in str(account_key):
+            return None, None
+        acc_type, acc_id = str(account_key).split('_', 1)
+        if acc_type not in ('bank', 'pca') or not str(acc_id).isdigit():
+            return None, None
+        return acc_type, int(acc_id)
+
+    @staticmethod
+    def _build_transfer_leg_fields(from_type, from_bank, from_pca, to_type, to_bank, to_pca, notes, role):
+        from_name = (from_bank.bank_name if from_bank else (from_pca.name if from_pca else 'Account'))
+        to_name = (to_bank.bank_name if to_bank else (to_pca.name if to_pca else 'Account'))
+        if from_type == 'pca' and to_type == 'bank':
+            party = f"Internal Transfer ({from_name} ➔ {to_name})"
+            tx_type = 'Bank Deposit'
+            default_remark = f"Transfer from {from_name} to {to_name}" if role == 'out' else f"Deposit from {from_name}"
+        elif from_type == 'bank' and to_type == 'pca':
+            party = f"Internal Transfer ({from_name} ➔ {to_name})"
+            tx_type = 'Bank Withdrawal'
+            default_remark = f"Withdrawal from {from_name} to {to_name}" if role == 'out' else f"Petty cash deposit from {from_name}"
+        elif from_type == 'bank' and to_type == 'bank':
+            party = f"Internal Bank Transfer ({from_name} ➔ {to_name})"
+            tx_type = 'Bank Transfer' if role == 'out' else 'Bank Deposit'
+            default_remark = f"Transfer from {from_name} to {to_name}" if role == 'out' else f"Deposit from {from_name}"
+        else:
+            party = f"Internal Petty Cash Transfer ({from_name} ➔ {to_name})"
+            tx_type = 'Petty Cash'
+            default_remark = f"Petty Cash transfer from {from_name} to {to_name}" if role == 'out' else f"Petty Cash deposit from {from_name}"
+
+        is_bank_leg = (from_type == 'bank') if role == 'out' else (to_type == 'bank')
+        return {
+            'payment_mode': 'Bank Transfer' if is_bank_leg else 'Petty Cash',
+            'transaction_type': tx_type,
+            'party_name': party,
+            'remark': (notes or '').strip() or default_remark,
+        }
+
+    @action(detail=False, methods=['post'], url_path='transfer')
+    def create_transfer(self, request):
+        from django.db import transaction
+        from rest_framework.exceptions import ValidationError
+
+        data = request.data
+        try:
+            amt = Decimal(str(data.get('amount') or '0'))
+        except Exception:
+            amt = Decimal('0')
+        if amt <= Decimal('0.00'):
+            raise ValidationError({'amount': 'Please enter a valid amount greater than 0.'})
+
+        from_type, from_id = self._parse_account_key(data.get('from_account'))
+        to_type, to_id = self._parse_account_key(data.get('to_account'))
+        if not from_type or not to_type:
+            raise ValidationError({'detail': 'Valid source and destination accounts are required.'})
+        if (from_type, from_id) == (to_type, to_id):
+            raise ValidationError({'detail': 'Source and destination accounts cannot be the same.'})
+
+        tx_date = data.get('date') or timezone.localdate().isoformat()
+        tx_time = data.get('time') or '12:00:00'
+        ref_no = (data.get('reference_number') or '').strip()
+        notes = (data.get('notes') or '').strip()
+
+        with transaction.atomic():
+            from_bank = BankAccount.objects.select_for_update().filter(id=from_id).first() if from_type == 'bank' else None
+            from_pca = PettyCashAccount.objects.select_for_update().filter(id=from_id).first() if from_type == 'pca' else None
+            to_bank = BankAccount.objects.select_for_update().filter(id=to_id).first() if to_type == 'bank' else None
+            to_pca = PettyCashAccount.objects.select_for_update().filter(id=to_id).first() if to_type == 'pca' else None
+
+            if (from_type == 'bank' and not from_bank) or (from_type == 'pca' and not from_pca):
+                raise ValidationError({'from_account': 'Source account not found.'})
+            if (to_type == 'bank' and not to_bank) or (to_type == 'pca' and not to_pca):
+                raise ValidationError({'to_account': 'Destination account not found.'})
+
+            src_bal = Decimal(str((from_bank.balance if from_bank else from_pca.balance) or '0.00'))
+            if src_bal < amt:
+                src_name = from_bank.bank_name if from_bank else from_pca.name
+                raise ValidationError({'amount': f"Insufficient balance in '{src_name}'. Available: {src_bal}, requested: {amt}."})
+
+            out_meta = self._build_transfer_leg_fields(from_type, from_bank, from_pca, to_type, to_bank, to_pca, notes, 'out')
+            in_meta = self._build_transfer_leg_fields(from_type, from_bank, from_pca, to_type, to_bank, to_pca, notes, 'in')
+
+            base_cf = {
+                'is_internal_transfer': True,
+                'from_account': f"{from_type}_{from_id}",
+                'to_account': f"{to_type}_{to_id}",
+            }
+
+            out_entry = CashBookEntry.objects.create(
+                entry_type='out',
+                debit_type='Transfer',
+                category='Transfer',
+                cashbook=None,
+                amount=amt,
+                date=tx_date,
+                time=tx_time,
+                reference_number=ref_no,
+                bank_account=from_bank,
+                bank_account_name=from_bank.bank_name if from_bank else '',
+                petty_cash_account=from_pca,
+                petty_cash_account_name=from_pca.name if from_pca else '',
+                approval_status='approved',
+                approved_by=request.user,
+                approved_at=timezone.now(),
+                created_by=request.user,
+                custom_fields={**base_cf, 'transfer_role': 'out'},
+                **out_meta,
+            )
+
+            in_entry = CashBookEntry.objects.create(
+                entry_type='in',
+                debit_type='Transfer',
+                category='Transfer',
+                cashbook=None,
+                amount=amt,
+                date=tx_date,
+                time=tx_time,
+                reference_number=ref_no,
+                bank_account=to_bank,
+                bank_account_name=to_bank.bank_name if to_bank else '',
+                petty_cash_account=to_pca,
+                petty_cash_account_name=to_pca.name if to_pca else '',
+                approval_status='approved',
+                approved_by=request.user,
+                approved_at=timezone.now(),
+                created_by=request.user,
+                custom_fields={**base_cf, 'transfer_role': 'in', 'paired_entry_id': out_entry.id},
+                **in_meta,
+            )
+
+            out_cf = dict(out_entry.custom_fields or {})
+            out_cf['paired_entry_id'] = in_entry.id
+            out_entry.custom_fields = out_cf
+            out_entry.save(update_fields=['custom_fields'])
+
+            self._apply_entry_balance_delta(out_entry, sign=1)
+            self._apply_entry_balance_delta(in_entry, sign=1)
+
+        return Response({
+            'out_entry': CashBookEntrySerializer(out_entry, context={'request': request}).data,
+            'in_entry': CashBookEntrySerializer(in_entry, context={'request': request}).data,
+        }, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=['put', 'patch'], url_path='update-transfer')
+    def update_transfer(self, request, pk=None):
+        from django.db import transaction
+        from rest_framework.exceptions import ValidationError
+
+        data = request.data
+        try:
+            amt = Decimal(str(data.get('amount') or '0'))
+        except Exception:
+            amt = Decimal('0')
+        if amt <= Decimal('0.00'):
+            raise ValidationError({'amount': 'Please enter a valid amount greater than 0.'})
+
+        from_type, from_id = self._parse_account_key(data.get('from_account'))
+        to_type, to_id = self._parse_account_key(data.get('to_account'))
+        if not from_type or not to_type:
+            raise ValidationError({'detail': 'Valid source and destination accounts are required.'})
+        if (from_type, from_id) == (to_type, to_id):
+            raise ValidationError({'detail': 'Source and destination accounts cannot be the same.'})
+
+        with transaction.atomic():
+            entry = CashBookEntry.objects.select_for_update().filter(pk=pk).first()
+            if not entry:
+                return Response({'detail': 'Transaction not found.'}, status=status.HTTP_404_NOT_FOUND)
+            self._ensure_staff_can_mutate(request.user, entry, verb='edit')
+
+            paired = self._resolve_paired_transfer_entry(entry)
+            out_entry = entry if entry.entry_type == 'out' else paired
+            in_entry = entry if entry.entry_type == 'in' else paired
+            old_trf_snap = self._snapshot_entry_for_audit(
+                out_entry or in_entry,
+                paired_entry=in_entry if out_entry else None,
+            )
+
+            if out_entry:
+                self._apply_entry_balance_delta(out_entry, sign=-1)
+            if in_entry:
+                self._apply_entry_balance_delta(in_entry, sign=-1)
+
+            from_bank = BankAccount.objects.select_for_update().filter(id=from_id).first() if from_type == 'bank' else None
+            from_pca = PettyCashAccount.objects.select_for_update().filter(id=from_id).first() if from_type == 'pca' else None
+            to_bank = BankAccount.objects.select_for_update().filter(id=to_id).first() if to_type == 'bank' else None
+            to_pca = PettyCashAccount.objects.select_for_update().filter(id=to_id).first() if to_type == 'pca' else None
+
+            if (from_type == 'bank' and not from_bank) or (from_type == 'pca' and not from_pca):
+                raise ValidationError({'from_account': 'Source account not found.'})
+            if (to_type == 'bank' and not to_bank) or (to_type == 'pca' and not to_pca):
+                raise ValidationError({'to_account': 'Destination account not found.'})
+
+            src_bal = Decimal(str((from_bank.balance if from_bank else from_pca.balance) or '0.00'))
+            if src_bal < amt:
+                src_name = from_bank.bank_name if from_bank else from_pca.name
+                raise ValidationError({'amount': f"Insufficient balance in '{src_name}'. Available: {src_bal}, requested: {amt}."})
+
+            tx_date = data.get('date') or entry.date
+            tx_time = data.get('time') or entry.time or '12:00:00'
+            ref_no = (data.get('reference_number') if 'reference_number' in data else entry.reference_number) or ''
+            notes = (data.get('notes') if 'notes' in data else '').strip()
+
+            out_meta = self._build_transfer_leg_fields(from_type, from_bank, from_pca, to_type, to_bank, to_pca, notes, 'out')
+            in_meta = self._build_transfer_leg_fields(from_type, from_bank, from_pca, to_type, to_bank, to_pca, notes, 'in')
+            base_cf = {
+                'is_internal_transfer': True,
+                'from_account': f"{from_type}_{from_id}",
+                'to_account': f"{to_type}_{to_id}",
+            }
+
+            if out_entry:
+                out_entry.amount = amt
+                out_entry.date = tx_date
+                out_entry.time = tx_time
+                out_entry.reference_number = ref_no.strip()
+                out_entry.bank_account = from_bank
+                out_entry.bank_account_name = from_bank.bank_name if from_bank else ''
+                out_entry.petty_cash_account = from_pca
+                out_entry.petty_cash_account_name = from_pca.name if from_pca else ''
+                for k, v in out_meta.items():
+                    setattr(out_entry, k, v)
+                out_entry.custom_fields = {**base_cf, 'transfer_role': 'out', **({'paired_entry_id': in_entry.id} if in_entry else {})}
+                out_entry.save()
+
+            if in_entry:
+                in_entry.amount = amt
+                in_entry.date = tx_date
+                in_entry.time = tx_time
+                in_entry.reference_number = ref_no.strip()
+                in_entry.bank_account = to_bank
+                in_entry.bank_account_name = to_bank.bank_name if to_bank else ''
+                in_entry.petty_cash_account = to_pca
+                in_entry.petty_cash_account_name = to_pca.name if to_pca else ''
+                in_entry.approval_status = 'approved'
+                for k, v in in_meta.items():
+                    setattr(in_entry, k, v)
+                in_entry.custom_fields = {**base_cf, 'transfer_role': 'in', **({'paired_entry_id': out_entry.id} if out_entry else {})}
+                in_entry.save()
+
+            if out_entry:
+                self._apply_entry_balance_delta(out_entry, sign=1)
+            if in_entry:
+                self._apply_entry_balance_delta(in_entry, sign=1)
+
+            self._record_cashbook_edit_audit(
+                user=request.user,
+                old_snap=old_trf_snap,
+                new_entry=(out_entry or in_entry),
+                is_transfer=True,
+                paired_entry=(in_entry if out_entry else None),
+            )
+
+        return Response({
+            'out_entry': CashBookEntrySerializer(out_entry, context={'request': request}).data if out_entry else None,
+            'in_entry': CashBookEntrySerializer(in_entry, context={'request': request}).data if in_entry else None,
+        })
 
     def perform_destroy(self, instance):
         from django.db import transaction
@@ -4334,40 +5010,13 @@ class CashBookEntryViewSet(viewsets.ModelViewSet):
                 except Exception:
                     pass
 
-            if instance.bank_account_id:
-                delta = compute_bank_delta(instance)
-                BankAccount.objects.filter(id=instance.bank_account_id).update(
-                    balance=Coalesce(F('balance'), Decimal('0.00'), output_field=DecimalField()) - delta
-                )
+            self._apply_entry_balance_delta(instance, sign=-1)
 
-            if instance.petty_cash_account_id:
-                amt = Decimal(str(instance.amount))
-                if instance.entry_type == 'in':
-                    if instance.approval_status == 'approved':
-                        PettyCashAccount.objects.filter(id=instance.petty_cash_account_id).update(
-                            balance=Coalesce(F('balance'), Decimal('0.00'), output_field=DecimalField()) - amt
-                        )
-                elif instance.entry_type == 'out':
-                    PettyCashAccount.objects.filter(id=instance.petty_cash_account_id).update(
-                        balance=Coalesce(F('balance'), Decimal('0.00'), output_field=DecimalField()) + amt
-                    )
-
-            # If this entry is part of a paired allowance transfer, reverse and delete the paired entry as well
-            paired_id = instance.custom_fields.get('paired_entry_id') if instance.custom_fields else None
-            if paired_id:
-                paired_entry = CashBookEntry.objects.filter(id=paired_id).first()
-                if paired_entry:
-                    if paired_entry.petty_cash_account_id:
-                        p_amt = Decimal(str(paired_entry.amount))
-                        if paired_entry.entry_type == 'out':
-                            PettyCashAccount.objects.filter(id=paired_entry.petty_cash_account_id).update(
-                                balance=Coalesce(F('balance'), Decimal('0.00'), output_field=DecimalField()) + p_amt
-                            )
-                        elif paired_entry.entry_type == 'in':
-                            PettyCashAccount.objects.filter(id=paired_entry.petty_cash_account_id).update(
-                                balance=Coalesce(F('balance'), Decimal('0.00'), output_field=DecimalField()) - p_amt
-                            )
-                    paired_entry.delete()
+            # Reverse and delete paired transfer / allowance leg (BankAccount or PettyCashAccount)
+            paired_entry = self._resolve_paired_transfer_entry(instance)
+            if paired_entry:
+                self._apply_entry_balance_delta(paired_entry, sign=-1)
+                paired_entry.delete()
 
             instance.delete()
 
@@ -5818,6 +6467,104 @@ class StaffTimesheetViewSet(viewsets.ModelViewSet):
         }, status=status.HTTP_200_OK)
 
 
+def _build_account_statement_rows(period_entries, ref_prefix, account_obj, default_remark, period_opening_balance):
+    """Build running-balance statement rows with transfer/pairing metadata for Bank & Petty Cash accounts."""
+    entries_list = list(period_entries.select_related('cashbook', 'created_by'))
+    paired_ids = []
+    for e in entries_list:
+        cf = e.custom_fields if isinstance(e.custom_fields, dict) else {}
+        if cf.get('paired_entry_id'):
+            paired_ids.append(cf.get('paired_entry_id'))
+
+    paired_map = {
+        pe.id: pe for pe in CashBookEntry.objects.filter(id__in=paired_ids)
+    } if paired_ids else {}
+
+    def _account_key(entry_obj):
+        if not entry_obj:
+            return ''
+        if entry_obj.bank_account_id:
+            return f"bank_{entry_obj.bank_account_id}"
+        if entry_obj.petty_cash_account_id:
+            return f"pca_{entry_obj.petty_cash_account_id}"
+        return ''
+
+    running_bal = period_opening_balance
+    rows = []
+    for e in entries_list:
+        amt = Decimal(str(e.amount))
+        is_credit = (e.entry_type == 'in')
+        if is_credit:
+            if ref_prefix == 'TX-B' or e.approval_status == 'approved':
+                running_bal += amt
+            credit_val = amt
+            debit_val = Decimal('0.00')
+        else:
+            running_bal -= amt
+            credit_val = Decimal('0.00')
+            debit_val = amt
+
+        cf = e.custom_fields if isinstance(e.custom_fields, dict) else {}
+        paired_id = cf.get('paired_entry_id')
+        paired_obj = paired_map.get(paired_id) if paired_id else None
+        party_lower = (e.party_name or '').strip().lower()
+        cat_lower = (e.category or '').strip().lower()
+        dtype_lower = (e.debit_type or '').strip().lower()
+        is_transfer = bool(
+            cf.get('is_internal_transfer') or
+            cat_lower == 'transfer' or
+            dtype_lower == 'transfer' or
+            'internal transfer' in party_lower or
+            'internal bank transfer' in party_lower or
+            'internal petty cash transfer' in party_lower
+        )
+
+        if is_transfer and not paired_obj:
+            opposite_type = 'in' if e.entry_type == 'out' else 'out'
+            q = CashBookEntry.objects.filter(
+                entry_type=opposite_type,
+                amount=e.amount,
+                date=e.date,
+                category='Transfer',
+            ).exclude(id=e.id)
+            if e.party_name:
+                q = q.filter(party_name=e.party_name)
+            paired_obj = q.order_by('id').first()
+            if paired_obj:
+                paired_id = paired_obj.id
+
+        self_key = _account_key(e)
+        other_key = _account_key(paired_obj)
+        from_acc = cf.get('from_account') or (self_key if e.entry_type == 'out' else other_key)
+        to_acc = cf.get('to_account') or (self_key if e.entry_type == 'in' else other_key)
+
+        rows.append({
+            'id': e.id,
+            'date': str(e.date),
+            'time': str(e.time) if e.time else None,
+            'reference_number': e.reference_number or f"{ref_prefix}{account_obj.id}-{e.id:04d}",
+            'remark': e.remark or default_remark,
+            'party_name': e.party_name or 'Direct Transaction',
+            'category': e.category or 'General',
+            'debit_type': e.debit_type or '',
+            'payment_mode': e.payment_mode or ('Cash' if ref_prefix == 'TX-PC' else ''),
+            'transaction_type': e.transaction_type,
+            'entry_type': e.entry_type,
+            'approval_status': e.approval_status or 'approved',
+            'is_transfer': is_transfer,
+            'paired_entry_id': paired_id,
+            'from_account': from_acc,
+            'to_account': to_acc,
+            'credit': float(credit_val),
+            'debit': float(debit_val),
+            'running_balance': float(running_bal),
+            'cashbook_id': e.cashbook_id,
+            'cashbook_name': e.cashbook.name if e.cashbook else 'Cashbook',
+            'created_by_name': e.created_by.username if e.created_by else 'System'
+        })
+    return rows
+
+
 class BankAccountViewSet(viewsets.ModelViewSet):
     serializer_class = BankAccountSerializer
     permission_classes = [IsAuthenticated]
@@ -5947,38 +6694,13 @@ class BankAccountViewSet(viewsets.ModelViewSet):
         period_closing_balance = period_opening_balance + period_net
 
         # Compute running balances sequentially
-        running_bal = period_opening_balance
-        statement_transactions = []
-        for e in period_entries.select_related('cashbook', 'created_by'):
-            amt = Decimal(str(e.amount))
-            is_credit = (e.entry_type == 'in')
-            if is_credit:
-                running_bal += amt
-                credit_val = amt
-                debit_val = Decimal('0.00')
-            else:
-                running_bal -= amt
-                credit_val = Decimal('0.00')
-                debit_val = amt
-
-            statement_transactions.append({
-                'id': e.id,
-                'date': str(e.date),
-                'time': str(e.time) if e.time else None,
-                'reference_number': e.reference_number or f"TX-B{bank.id}-{e.id:04d}",
-                'remark': e.remark or 'Bank Settlement',
-                'party_name': e.party_name or 'Direct Transaction',
-                'category': e.category or 'General',
-                'payment_mode': e.payment_mode,
-                'transaction_type': e.transaction_type,
-                'entry_type': e.entry_type,
-                'credit': float(credit_val),
-                'debit': float(debit_val),
-                'running_balance': float(running_bal),
-                'cashbook_id': e.cashbook_id,
-                'cashbook_name': e.cashbook.name if e.cashbook else 'Cashbook',
-                'created_by_name': e.created_by.username if e.created_by else 'System'
-            })
+        statement_transactions = _build_account_statement_rows(
+            period_entries,
+            ref_prefix='TX-B',
+            account_obj=bank,
+            default_remark='Bank Settlement',
+            period_opening_balance=period_opening_balance,
+        )
 
         # Apply search and flow_type filters to displayed transactions
         filtered_list = []
@@ -6200,40 +6922,13 @@ class PettyCashAccountViewSet(viewsets.ModelViewSet):
         period_closing_balance = period_opening_balance + period_net
 
         # Compute running balances sequentially
-        running_bal = period_opening_balance
-        statement_transactions = []
-        for e in period_entries.select_related('cashbook', 'created_by'):
-            amt = Decimal(str(e.amount))
-            is_credit = (e.entry_type == 'in')
-            if is_credit:
-                if e.approval_status == 'approved':
-                    running_bal += amt
-                credit_val = amt
-                debit_val = Decimal('0.00')
-            else:
-                running_bal -= amt
-                credit_val = Decimal('0.00')
-                debit_val = amt
-
-
-            statement_transactions.append({
-                'id': e.id,
-                'date': str(e.date),
-                'time': str(e.time) if e.time else None,
-                'reference_number': e.reference_number or f"TX-PC{pca.id}-{e.id:04d}",
-                'remark': e.remark or 'Petty Cash Transaction',
-                'party_name': e.party_name or 'Direct Transaction',
-                'category': e.category or 'General',
-                'payment_mode': e.payment_mode or 'Cash',
-                'transaction_type': e.transaction_type,
-                'entry_type': e.entry_type,
-                'credit': float(credit_val),
-                'debit': float(debit_val),
-                'running_balance': float(running_bal),
-                'cashbook_id': e.cashbook_id,
-                'cashbook_name': e.cashbook.name if e.cashbook else 'Cashbook',
-                'created_by_name': e.created_by.username if e.created_by else 'System'
-            })
+        statement_transactions = _build_account_statement_rows(
+            period_entries,
+            ref_prefix='TX-PC',
+            account_obj=pca,
+            default_remark='Petty Cash Transaction',
+            period_opening_balance=period_opening_balance,
+        )
 
         # Apply search and flow_type filters to displayed transactions
         filtered_list = []

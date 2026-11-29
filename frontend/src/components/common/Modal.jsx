@@ -251,7 +251,7 @@ const Modal = ({
         className={`modal-container glass-panel ${isShaking ? "modal-shake-animate" : ""} ${className}`.trim()}
         style={{
           position: 'relative',
-          maxHeight: 'min(94vh, 850px)',
+          maxHeight: 'min(92dvh, 850px)',
           maxWidth: maxWidth,
           width: '100%',
           display: 'flex',
@@ -280,8 +280,8 @@ const Modal = ({
           style={{ 
             overflowY: 'auto', 
             overflowX: 'hidden', 
-            flex: 1, 
-            maxHeight: footer ? 'calc(94vh - 135px)' : 'calc(94vh - 65px)', 
+            flex: '1 1 auto',
+            minHeight: 0,
             width: '100%', 
             maxWidth: '100%', 
             boxSizing: 'border-box',

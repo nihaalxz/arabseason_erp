@@ -4535,7 +4535,8 @@ body[data-cashbook-active="true"] .modal-overlay.cred-modal-overlay {
 body[data-cashbook-active="true"] .modal-container.cred-modal-shell {
   display: flex !important;
   flex-direction: column !important;
-  max-height: min(94vh, 850px) !important;
+  max-height: min(92vh, 850px) !important;
+  max-height: min(92dvh, 850px) !important;
   border-radius: 24px !important;
   border: 1px solid var(--border, #E4E4E4) !important;
   box-shadow: 0 20px 48px rgba(0, 0, 0, 0.16) !important;
@@ -4556,7 +4557,8 @@ body[data-cashbook-active="true"] .modal-container.cred-modal-shell .modal-body 
   overflow-y: auto !important;
   overflow-x: hidden !important;
   flex: 1 1 auto !important;
-  max-height: calc(94vh - 135px) !important;
+  min-height: 0 !important;
+  max-height: none !important;
   box-sizing: border-box !important;
   touch-action: pan-y !important;
   overscroll-behavior: contain !important;
@@ -4570,6 +4572,27 @@ body[data-cashbook-active="true"] .modal-container.cred-modal-shell .modal-heade
 .modal-container.cred-modal-shell .modal-footer,
 body[data-cashbook-active="true"] .modal-container.cred-modal-shell .modal-footer {
   flex-shrink: 0 !important;
+}
+
+@media (max-width: 768px) {
+  .modal-overlay.cred-modal-overlay,
+  body[data-cashbook-active="true"] .modal-overlay.cred-modal-overlay {
+    align-items: flex-end !important;
+    padding: 8px 8px calc(8px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+
+  .modal-container.cred-modal-shell,
+  body[data-cashbook-active="true"] .modal-container.cred-modal-shell {
+    max-height: calc(100vh - 20px) !important;
+    max-height: calc(100dvh - 16px - env(safe-area-inset-bottom, 0px)) !important;
+    border-radius: 20px !important;
+    margin: 0 auto !important;
+  }
+
+  .modal-container.cred-modal-shell .modal-footer,
+  body[data-cashbook-active="true"] .modal-container.cred-modal-shell .modal-footer {
+    padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px)) !important;
+  }
 }
 .cred-select {
   width: 100%;

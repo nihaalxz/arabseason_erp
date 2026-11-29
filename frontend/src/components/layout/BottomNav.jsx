@@ -16,28 +16,6 @@ const BottomNav = ({ onOpenMore, currentUser }) => {
   const { activeModule } = useModule()
   const { isFeatureVisible, isMinimalist } = useWorkspace()
 
-  const [pendingJobCount, setPendingJobCount] = useState(0)
-
-  useEffect(() => {
-    let isMounted = true
-    const fetchPendingCount = async () => {
-      try {
-        const res = await api.get('pending-job-orders/pending-count/')
-        if (isMounted) {
-          setPendingJobCount(res.data?.pending_count || 0)
-        }
-      } catch (err) {
-        // quiet fallback
-      }
-    }
-    fetchPendingCount()
-    const timer = setInterval(fetchPendingCount, 15000)
-    return () => {
-      isMounted = false
-      clearInterval(timer)
-    }
-  }, [location.pathname])
-
   // Cashbook module uses native full-screen app views without bottom navigation
   // Also hide on document builder / editor pages so bottom action toolbars are never obscured
   const isBuilderPage = 
@@ -145,20 +123,6 @@ const BottomNav = ({ onOpenMore, currentUser }) => {
             >
               <div className="mobile-nav-icon-wrap" style={{ position: 'relative' }}>
                 <Icon size={20} strokeWidth={isActive ? 2.3 : 1.8} />
-                {item.path === '/jobs' && pendingJobCount > 0 && (
-                  <span
-                    style={{
-                      position: 'absolute',
-                      top: '0px',
-                      right: '-2px',
-                      width: '7px',
-                      height: '7px',
-                      borderRadius: '50%',
-                      background: '#ef4444',
-                      boxShadow: '0 0 5px rgba(239, 68, 68, 0.9)'
-                    }}
-                  />
-                )}
               </div>
               <span className="mobile-nav-label">{item.name}</span>
             </Link>

@@ -42,8 +42,7 @@ const Sidebar = ({ isOpen, isPinned, isMobile, onTogglePin, onClose, currentUser
   const { activeModule, setActiveModule } = useModule()
   const { isFeatureVisible } = useWorkspace()
 
-  // Track pending job order entries for red dot notification
-  const [pendingJobCount, setPendingJobCount] = useState(0)
+  // Track due enquiries count for badge notification
   const [dueEnquiriesCount, setDueEnquiriesCount] = useState(0)
   const [recycleCounts, setRecycleCounts] = useState({ erp: 0, accounting: 0, cashbook: 0 })
 
@@ -74,26 +73,18 @@ const Sidebar = ({ isOpen, isPinned, isMobile, onTogglePin, onClose, currentUser
 
   useEffect(() => {
     let isMounted = true
-    const fetchPendingCount = async () => {
+    const fetchDueEnquiries = async () => {
       try {
-        const [jobRes, enqRes] = await Promise.allSettled([
-          api.get('pending-job-orders/pending-count/'),
-          api.get('enquiries/metrics/')
-        ])
+        const res = await api.get('enquiries/metrics/')
         if (isMounted) {
-          if (jobRes.status === 'fulfilled') {
-            setPendingJobCount(jobRes.value?.data?.pending_count || 0)
-          }
-          if (enqRes.status === 'fulfilled') {
-            setDueEnquiriesCount(enqRes.value?.data?.due_today_count || 0)
-          }
+          setDueEnquiriesCount(res.data?.due_today_count || 0)
         }
       } catch (err) {
         // quiet fallback
       }
     }
-    fetchPendingCount()
-    const timer = setInterval(fetchPendingCount, 15000)
+    fetchDueEnquiries()
+    const timer = setInterval(fetchDueEnquiries, 15000)
     return () => {
       isMounted = false
       clearInterval(timer)
@@ -375,25 +366,6 @@ const Sidebar = ({ isOpen, isPinned, isMobile, onTogglePin, onClose, currentUser
                   }}>
                     {item.name}
                   </span>
-                )}
-                {item.path === '/jobs' && pendingJobCount > 0 && (
-                  <span
-                    className="pending-red-dot"
-                    title={`${pendingJobCount} pending job order ${pendingJobCount === 1 ? 'entry' : 'entries'}`}
-                    style={{
-                      width: '8px',
-                      height: '8px',
-                      borderRadius: '50%',
-                      background: '#ef4444',
-                      boxShadow: '0 0 6px rgba(239, 68, 68, 0.9)',
-                      position: isMini ? 'absolute' : 'static',
-                      top: isMini ? '7px' : undefined,
-                      right: isMini ? '12px' : undefined,
-                      marginLeft: isMini ? undefined : 'auto',
-                      flexShrink: 0,
-                      zIndex: 2
-                    }}
-                  />
                 )}
                 {!isMini && item.path === '/enquiries' && dueEnquiriesCount > 0 && (
                   <span

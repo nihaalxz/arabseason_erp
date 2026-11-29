@@ -133,6 +133,8 @@ const CredAccountsView = ({
   onAddPettyCash,
   onEditPettyCash,
   onDeletePettyCash,
+  onEditTransaction,
+  onDeleteTransaction,
   onExportStatementCSV,
   salariesList = [],
   salariesLoading = false,
@@ -1686,6 +1688,44 @@ const CredAccountsView = ({
                           title={`Print Voucher for ${tx.remark || tx.reference_number || 'Transaction'}`}
                           isDarkMode={isDarkMode}
                         />
+                        {onEditTransaction && (
+                          <button
+                            type="button"
+                            onClick={() => onEditTransaction(tx)}
+                            title={tx.is_transfer ? 'Edit Transfer' : 'Edit Transaction'}
+                            style={{
+                              background: 'none',
+                              border: 'none',
+                              padding: '4px',
+                              color: 'var(--text-muted, #8C8C8C)',
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center'
+                            }}
+                          >
+                            <Pencil size={13} />
+                          </button>
+                        )}
+                        {onDeleteTransaction && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteTransaction(tx)}
+                            title={tx.is_transfer ? 'Delete Transfer & Reverse Both Accounts' : 'Delete Transaction'}
+                            style={{
+                              background: 'none',
+                              border: 'none',
+                              padding: '4px',
+                              color: '#dc2626',
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center'
+                            }}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -1864,7 +1904,7 @@ const CredAccountsView = ({
                     <th style={{ padding: '10px 8px', fontSize: '11px', fontWeight: '700', color: '#dc2626', textTransform: 'uppercase', letterSpacing: '0.04em', textAlign: 'right', whiteSpace: 'nowrap', width: '9%' }}>MONEY OUT</th>
                     <th style={{ padding: '10px 8px', fontSize: '11px', fontWeight: '700', color: '#16a34a', textTransform: 'uppercase', letterSpacing: '0.04em', textAlign: 'right', whiteSpace: 'nowrap', width: '9%' }}>MONEY IN</th>
                     <th style={{ padding: '10px 8px', fontSize: '11px', fontWeight: '700', color: textPrimary, textTransform: 'uppercase', letterSpacing: '0.04em', textAlign: 'right', whiteSpace: 'nowrap', width: '9%' }}>RUNNING BALANCE</th>
-                    <th style={{ padding: '10px 8px', fontSize: '11px', fontWeight: '700', color: textMuted, textTransform: 'uppercase', letterSpacing: '0.04em', textAlign: 'center', whiteSpace: 'nowrap', width: '3%' }}>SLIP</th>
+                    <th style={{ padding: '10px 8px', fontSize: '11px', fontWeight: '700', color: textMuted, textTransform: 'uppercase', letterSpacing: '0.04em', textAlign: 'center', whiteSpace: 'nowrap', width: '7%' }}>ACTIONS</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1915,11 +1955,53 @@ const CredAccountsView = ({
                         {safeFormatAmount(tx.running_balance)} <span style={{ fontSize: '0.7rem', fontWeight: '600', color: textMuted }}>SAR</span>
                       </td>
                       <td style={{ padding: '8px 8px', textAlign: 'center', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
-                        <VoucherPrintBtn
-                          onClick={() => printPaymentVoucher(mapTxToVoucher(tx))}
-                          title={`Print Voucher for ${tx.remark || tx.reference_number || 'Transaction'}`}
-                          isDarkMode={isDarkMode}
-                        />
+                        <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}>
+                          <VoucherPrintBtn
+                            onClick={() => printPaymentVoucher(mapTxToVoucher(tx))}
+                            title={`Print Voucher for ${tx.remark || tx.reference_number || 'Transaction'}`}
+                            isDarkMode={isDarkMode}
+                          />
+                          {onEditTransaction && (
+                            <button
+                              type="button"
+                              onClick={() => onEditTransaction(tx)}
+                              title={tx.is_transfer ? 'Edit Transfer' : 'Edit Transaction'}
+                              style={{
+                                background: 'none',
+                                border: 'none',
+                                padding: '4px',
+                                color: textMuted,
+                                cursor: 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                borderRadius: '6px'
+                              }}
+                            >
+                              <Pencil size={13} />
+                            </button>
+                          )}
+                          {onDeleteTransaction && (
+                            <button
+                              type="button"
+                              onClick={() => onDeleteTransaction(tx)}
+                              title={tx.is_transfer ? 'Delete Transfer & Reverse Both Accounts' : 'Delete Transaction'}
+                              style={{
+                                background: 'none',
+                                border: 'none',
+                                padding: '4px',
+                                color: '#dc2626',
+                                cursor: 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                borderRadius: '6px'
+                              }}
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
