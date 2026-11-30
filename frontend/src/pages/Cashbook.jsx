@@ -13507,13 +13507,9 @@ const Cashbook = ({ currentUser = null }) => {
             onNavigate={(tab, params) => navigateToTab(tab, params)}
             banks={isCashStaff ? [] : banks}
             pettyCashAccounts={pettyCashAccounts}
-            salariesList={salariesList}
-            salariesLoading={salariesLoading}
-            fetchSalaries={fetchSalaries}
-            staffUsers={staffUsers}
-            accountsFilterTab={isCashStaff ? 'petty_cash' : accountsFilterTab}
+            accountsFilterTab={isCashStaff ? 'petty_cash' : (accountsFilterTab === 'salaries' ? 'banks' : accountsFilterTab)}
             onAccountsFilterTabChange={(tab) => {
-              if (!isCashStaff) setAccountsFilterTab(tab)
+              if (!isCashStaff) setAccountsFilterTab(tab === 'salaries' ? 'banks' : tab)
             }}
             selectedAccountForStatement={selectedAccountForStatement}
             onSelectAccount={(acc) => {
