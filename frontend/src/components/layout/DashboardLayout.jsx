@@ -27,8 +27,8 @@ const DashboardLayout = ({ onLogout, currentUser }) => {
   const navigate = useNavigate()
   const isCashbook =
     location.pathname === '/officebook' ||
-    location.pathname.startsWith('/officebook/') ||
-    location.pathname.startsWith('/jobs/')
+    location.pathname.startsWith('/officebook/')
+  const isMobileAllowedRoute = isCashbook || location.pathname.startsWith('/jobs/')
 
   // Scoped Recycle Bin badge counts
   const [recycleCounts, setRecycleCounts] = useState({ erp: 0, accounting: 0, cashbook: 0 })
@@ -71,16 +71,16 @@ const DashboardLayout = ({ onLogout, currentUser }) => {
 
   // Mobile Office Book redirect
   useEffect(() => {
-    if (isMobile && !isCashbook) {
+    if (isMobile && !isMobileAllowedRoute) {
       navigate('/officebook', { replace: true })
     }
-  }, [isMobile, isCashbook, navigate, location.pathname])
+  }, [isMobile, isMobileAllowedRoute, navigate, location.pathname])
 
   useEffect(() => {
     const handleResize = () => {
       const mobile = window.innerWidth <= 768
       setIsMobile(mobile)
-      if (mobile && !isCashbook) {
+      if (mobile && !isMobileAllowedRoute) {
         navigate('/officebook', { replace: true })
       }
       if (!mobile) {
@@ -89,7 +89,7 @@ const DashboardLayout = ({ onLogout, currentUser }) => {
     }
     window.addEventListener('resize', handleResize)
     return () => window.removeEventListener('resize', handleResize)
-  }, [isCashbook, navigate])
+  }, [isMobileAllowedRoute, navigate])
 
   useEffect(() => {
     localStorage.setItem('sidebarPinned', isSidebarPinned)
@@ -121,7 +121,7 @@ const DashboardLayout = ({ onLogout, currentUser }) => {
   }, [location.pathname, isDarkMode])
 
   // If on mobile and trying to view any non-officebook page, immediately redirect to Office Book
-  if (isMobile && !isCashbook) {
+  if (isMobile && !isMobileAllowedRoute) {
     return <Navigate to="/officebook" replace />
   }
 

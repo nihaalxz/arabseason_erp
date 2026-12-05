@@ -265,9 +265,7 @@ export default function JobOrderDetail({ currentUser = null }) {
     return filteredExpenses.slice(start, start + pageSize)
   }, [filteredExpenses, safeExpensePage])
 
-  const outerPadding = isMobile
-    ? '14px 14px 90px'
-    : (fromSource === 'officebook' || fromSource === 'cashbook' ? '24px 32px 60px' : '0 0 3rem')
+  const outerPadding = isMobile ? '0 0 1.5rem' : '0 0 3rem'
 
   if (loading && !job) {
     return (
@@ -359,16 +357,16 @@ export default function JobOrderDetail({ currentUser = null }) {
       <div
         className="job-detail-header"
         style={{
-          marginBottom: isMobile ? '1rem' : '1.25rem',
+          marginBottom: isMobile ? '1rem' : '1.35rem',
           display: 'flex',
           flexDirection: isMobile ? 'column' : 'row',
           justifyContent: 'space-between',
-          alignItems: isMobile ? 'stretch' : 'flex-start',
+          alignItems: isMobile ? 'stretch' : 'center',
           flexWrap: 'wrap',
           gap: isMobile ? '12px' : '16px',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'flex-start', gap: isMobile ? '10px' : '14px', minWidth: 0, flex: isMobile ? '0 0 auto' : '1 1 240px' }}>
+        <div style={{ display: 'flex', alignItems: isMobile ? 'flex-start' : 'center', gap: isMobile ? '10px' : '14px', minWidth: 0, flex: isMobile ? '0 0 auto' : '1 1 280px' }}>
           <button
             type="button"
             onClick={handleBack}
@@ -385,7 +383,6 @@ export default function JobOrderDetail({ currentUser = null }) {
               justifyContent: 'center',
               cursor: 'pointer',
               flexShrink: 0,
-              marginTop: '2px',
             }}
           >
             <ArrowLeft size={16} />
@@ -404,13 +401,13 @@ export default function JobOrderDetail({ currentUser = null }) {
               }}>
                 #{orderCode}
               </span>
-              <h2 style={{ fontSize: isMobile ? '18px' : '23px', fontWeight: 600, letterSpacing: '-0.02em', color: 'var(--text, #0A0A0A)', margin: 0, wordBreak: 'break-word' }}>
+              <h2 style={{ fontSize: isMobile ? '18px' : '22px', lineHeight: 1.25, fontWeight: 600, letterSpacing: '-0.02em', color: 'var(--text, #0A0A0A)', margin: 0, wordBreak: 'break-word' }}>
                 {job.title}
               </h2>
               <CredStatus tone={STATUS_TONE_MAP[statusLower] || 'muted'} label={job.status || 'Pending'} />
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '16px', marginTop: '6px', flexWrap: 'wrap', fontSize: '12.5px', color: 'var(--text-muted, #8C8C8C)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px 14px', marginTop: '5px', flexWrap: 'wrap', fontSize: '12.5px', color: 'var(--text-muted, #8C8C8C)' }}>
               {job.customer && (
                 <Link
                   to={`/accounting/customers/${job.customer}`}
@@ -447,7 +444,7 @@ export default function JobOrderDetail({ currentUser = null }) {
           </div>
         </div>
 
-        <div style={isMobile ? { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '8px', width: '100%' } : { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+        <div style={isMobile ? { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '8px', width: '100%' } : { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginLeft: 'auto' }}>
           <PageHeaderButton icon={RefreshCw} label={loading ? 'Refreshing...' : 'Refresh'} onClick={fetchData} disabled={loading} style={isMobile ? { width: '100%', justifyContent: 'center', minWidth: 0 } : undefined} />
           <PageHeaderButton icon={Edit3} label="Edit Job Order" onClick={handleOpenEdit} style={isMobile ? { width: '100%', justifyContent: 'center', minWidth: 0 } : undefined} />
           <PageHeaderButton icon={Printer} label="Print" onClick={() => handlePdfAction('print')} disabled={pdfBusy} style={isMobile ? { width: '100%', justifyContent: 'center', minWidth: 0 } : undefined} />
@@ -456,7 +453,7 @@ export default function JobOrderDetail({ currentUser = null }) {
       </div>
 
       {/* Top Financial KPI Summary Cards */}
-      <div style={{ display: 'grid', gridTemplateColumns: isMobile ? 'repeat(2, minmax(0, 1fr))' : 'repeat(auto-fit, minmax(220px, 1fr))', gap: isMobile ? '10px' : '14px', marginBottom: '1.25rem' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: isMobile ? 'repeat(2, minmax(0, 1fr))' : 'repeat(auto-fit, minmax(175px, 1fr))', gap: isMobile ? '10px' : '14px', marginBottom: '1.25rem' }}>
         <div style={{ ...cardStyle, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
             <span style={{ fontSize: '12px', fontWeight: 500, color: 'var(--text-muted, #8C8C8C)' }}>Job Order Value</span>
@@ -590,7 +587,7 @@ export default function JobOrderDetail({ currentUser = null }) {
               )}
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px', marginTop: '14px', paddingTop: '14px', borderTop: '1px solid var(--border, #EFEFEF)' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? 'repeat(2, minmax(0, 1fr))' : 'repeat(4, minmax(0, 1fr))', gap: isMobile ? '12px' : '16px', marginTop: '14px', paddingTop: '14px', borderTop: '1px solid var(--border, #EFEFEF)' }}>
               <div>
                 <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)' }}>Purchase & General Expenses</div>
                 <div style={{ fontSize: '15px', fontWeight: 600, marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
@@ -619,9 +616,9 @@ export default function JobOrderDetail({ currentUser = null }) {
           </div>
 
           {/* 2-Column Overview Grid: Linked Vendors + Contract Details */}
-          <div style={{ display: 'grid', gridTemplateColumns: isMobile ? 'minmax(0, 1fr)' : 'repeat(auto-fit, minmax(340px, 1fr))', gap: isMobile ? '14px' : '18px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: isMobile ? 'minmax(0, 1fr)' : 'repeat(2, minmax(0, 1fr))', gap: isMobile ? '14px' : '18px', alignItems: 'stretch' }}>
             {/* Linked Vendors Preview Card */}
-            <div style={cardStyle}>
+            <div style={{ ...cardStyle, display: 'flex', flexDirection: 'column', height: '100%' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
                 <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text, #0A0A0A)' }}>
                   Linked Vendors ({vendors.length})
@@ -637,7 +634,20 @@ export default function JobOrderDetail({ currentUser = null }) {
                 )}
               </div>
               {vendors.length === 0 ? (
-                <div style={{ fontSize: '13px', color: 'var(--text-muted, #8C8C8C)', padding: '1rem 0' }}>
+                <div style={{
+                  flex: 1,
+                  minHeight: '110px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  textAlign: 'center',
+                  fontSize: '13px',
+                  color: 'var(--text-muted, #8C8C8C)',
+                  padding: '1.25rem',
+                  borderRadius: '12px',
+                  border: '1px dashed var(--border, #E4E4E4)',
+                  background: isDarkMode ? 'rgba(255,255,255,0.015)' : '#FAFAFA',
+                }}>
                   No vendors linked to this job order yet.
                 </div>
               ) : (
@@ -680,14 +690,14 @@ export default function JobOrderDetail({ currentUser = null }) {
             </div>
 
             {/* Job Order Metadata & Scope Card */}
-            <div style={cardStyle}>
-              <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text, #0A0A0A)', marginBottom: '12px' }}>
+            <div style={{ ...cardStyle, display: 'flex', flexDirection: 'column', height: '100%' }}>
+              <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text, #0A0A0A)', marginBottom: '14px' }}>
                 Job Order Metadata & Notes
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '12px', fontSize: '13px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', columnGap: '16px', rowGap: '14px', fontSize: '13px', alignItems: 'start' }}>
                 <div>
                   <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)' }}>Customer</div>
-                  <div style={{ fontWeight: 500, marginTop: '2px' }}>
+                  <div style={{ fontWeight: 500, marginTop: '4px', minHeight: '20px', display: 'flex', alignItems: 'center' }}>
                     {job.customer ? (
                       <Link to={`/accounting/customers/${job.customer}`} style={{ color: 'var(--text, #0A0A0A)', textDecoration: 'underline' }}>
                         {job.customer_name}
@@ -697,25 +707,25 @@ export default function JobOrderDetail({ currentUser = null }) {
                 </div>
                 <div>
                   <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)' }}>Status</div>
-                  <div style={{ marginTop: '2px' }}>
+                  <div style={{ marginTop: '4px', minHeight: '20px', display: 'flex', alignItems: 'center' }}>
                     <CredStatus tone={STATUS_TONE_MAP[statusLower] || 'muted'} label={job.status || 'Pending'} />
                   </div>
                 </div>
                 <div>
                   <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)' }}>Created By</div>
-                  <div style={{ fontWeight: 500, marginTop: '2px' }}>{job.created_by_name || '—'}</div>
+                  <div style={{ fontWeight: 500, marginTop: '4px' }}>{job.created_by_name || '—'}</div>
                 </div>
                 <div>
                   <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)' }}>Accepted Date</div>
-                  <div style={{ fontWeight: 500, marginTop: '2px' }}>{formatDate(job.accepted_at)}</div>
+                  <div style={{ fontWeight: 500, marginTop: '4px' }}>{formatDate(job.accepted_at)}</div>
                 </div>
                 <div>
                   <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)' }}>Invoice Number</div>
-                  <div style={{ fontWeight: 500, marginTop: '2px' }}>{job.invoice_number || '—'}</div>
+                  <div style={{ fontWeight: 500, marginTop: '4px' }}>{job.invoice_number || '—'}</div>
                 </div>
                 <div>
                   <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)' }}>Quotation Number</div>
-                  <div style={{ fontWeight: 500, marginTop: '2px' }}>{job.quotation_number || '—'}</div>
+                  <div style={{ fontWeight: 500, marginTop: '4px' }}>{job.quotation_number || '—'}</div>
                 </div>
               </div>
 
