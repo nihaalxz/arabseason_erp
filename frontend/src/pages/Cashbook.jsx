@@ -575,6 +575,7 @@ const Cashbook = ({ currentUser = null }) => {
 
 
   // Filters (matching real cashbook pills)
+  const officePlanningRef = useRef(null)
   const [duration, setDuration] = useState('all')
   const [typeFilter, setTypeFilter] = useState('all') // 'all' | 'in' | 'out'
   const [modeFilter, setModeFilter] = useState('All')
@@ -13521,7 +13522,36 @@ const Cashbook = ({ currentUser = null }) => {
           </div>
         ) : activeTab === 'planning' ? (
           <div style={{ padding: isMobileScreen ? '0 0 80px' : '0 0 60px', width: '100%', boxSizing: 'border-box' }}>
-            <ProjectPlanning jobOrders={jobOrdersList} onRefreshJobs={fetchJobOrdersList} />
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '1.25rem' }}>
+              <div>
+                <h2 style={{ fontWeight: 600, letterSpacing: '-0.02em', fontSize: '24px', margin: 0, color: 'var(--text, #0A0A0A)' }}>
+                  Project Planning
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => officePlanningRef.current?.openCreateModal?.()}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '7px',
+                  height: '38px',
+                  padding: '0 16px',
+                  borderRadius: '999px',
+                  border: 'none',
+                  background: 'var(--text, #0A0A0A)',
+                  color: 'var(--bg, #FFFFFF)',
+                  fontSize: '13px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                <Plus size={15} strokeWidth={2.2} />
+                <span>Create Project Plan</span>
+              </button>
+            </div>
+            <ProjectPlanning ref={officePlanningRef} jobOrders={jobOrdersList} onRefreshJobs={fetchJobOrdersList} />
           </div>
         ) : activeTab === 'job_orders' ? (
           <div style={{ padding: isMobileScreen ? '0 0 80px' : '0 0 60px', width: '100%', boxSizing: 'border-box' }}>
@@ -15235,7 +15265,36 @@ const Cashbook = ({ currentUser = null }) => {
         ) : activeTab === 'enquiries' ? (
           <Enquiries currentUser={currentUser || user} />
         ) : activeTab === 'planning' ? (
-          <ProjectPlanning jobOrders={jobOrdersList} onRefreshJobs={fetchJobOrdersList} />
+          <div style={{ padding: '0 0 20px', width: '100%', boxSizing: 'border-box' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '1rem' }}>
+              <h2 style={{ fontWeight: 600, letterSpacing: '-0.02em', fontSize: '22px', margin: 0, color: 'var(--text, #0A0A0A)' }}>
+                Project Planning
+              </h2>
+              <button
+                type="button"
+                onClick={() => officePlanningRef.current?.openCreateModal?.()}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '7px',
+                  height: '36px',
+                  padding: '0 14px',
+                  borderRadius: '999px',
+                  border: 'none',
+                  background: 'var(--text, #0A0A0A)',
+                  color: 'var(--bg, #FFFFFF)',
+                  fontSize: '12.5px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                <Plus size={14} strokeWidth={2.2} />
+                <span>Create Project Plan</span>
+              </button>
+            </div>
+            <ProjectPlanning ref={officePlanningRef} jobOrders={jobOrdersList} onRefreshJobs={fetchJobOrdersList} />
+          </div>
         ) : activeTab === 'job_orders' ? (
           <CashbookJobOrders 
             isDarkMode={isDarkMode} 
