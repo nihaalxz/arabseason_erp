@@ -17,5 +17,6 @@ charset-normalizer
 idna
 urllib3
 reportlab
+pypdf
 arabic_reshaper
 python-bidi

@@ -46,32 +46,54 @@ export default function JobOrderDetailModal({
   isDarkMode = false
 }) {
   const [activeJob, setActiveJob] = useState(job)
+  const [isFetchingDetails, setIsFetchingDetails] = useState(false)
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false)
   
-  // Lightbox / Multi-Image Gallery State
+  // Lightbox / Multi-Image Gallery & Inline PDF Preview State
   const [activeLightboxIndex, setActiveLightboxIndex] = useState(null)
+  const [previewPdf, setPreviewPdf] = useState(null)
 
   useEffect(() => {
     setActiveJob(job)
     setActiveLightboxIndex(null)
+    setPreviewPdf((prev) => {
+      if (prev?.blobUrl) {
+        try { window.URL.revokeObjectURL(prev.blobUrl) } catch (_) {}
+      }
+      return null
+    })
     // Fetch full detail with attachments and relations on-demand when opening modal
     if (job && job.id) {
+      let alive = true
+      setIsFetchingDetails(true)
       api.get(`job-orders/${job.id}/`).then(res => {
-        if (res.data) setActiveJob(res.data)
-      }).catch(() => {})
+        if (alive && res.data) setActiveJob(res.data)
+      }).catch(() => {}).finally(() => {
+        if (alive) setIsFetchingDetails(false)
+      })
+      return () => { alive = false }
     }
   }, [job])
 
   if (!isOpen || !activeJob) return null
 
+  const normalizeAtt = (att, idx) => ({
+    ...att,
+    name: att.name || att.file_name || `Attachment ${idx + 1}`,
+    url: att.url || att.file_url || att.file || '',
+    type: att.type || att.file_type || '',
+  })
+
   // Extract all attachments safely
   const allAttachments = (() => {
     if (Array.isArray(activeJob.attachments) && activeJob.attachments.length > 0) {
-      return activeJob.attachments
+      const normalized = activeJob.attachments.map(normalizeAtt).filter(a => a.url)
+      if (normalized.length > 0) return normalized
     }
     const cf = (typeof activeJob.custom_fields === 'object' && activeJob.custom_fields) ? activeJob.custom_fields : {}
     if (Array.isArray(cf.attachments) && cf.attachments.length > 0) {
-      return cf.attachments
+      const normalized = cf.attachments.map(normalizeAtt).filter(a => a.url)
+      if (normalized.length > 0) return normalized
     }
     if (activeJob.attachment || cf.attachment) {
       return [{
@@ -83,13 +105,45 @@ export default function JobOrderDetailModal({
     return []
   })()
 
-  // Filter image attachments
+  // Filter image vs PDF attachments
   const isImageAttachment = (att) => {
     if (!att || !att.url) return false
     const u = String(att.url).toLowerCase()
     const t = String(att.type || '').toLowerCase()
     const n = String(att.name || '').toLowerCase()
     return u.startsWith('data:image/') || t.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg)$/i.test(n)
+  }
+
+  const isPdfAttachment = (att) => {
+    if (!att) return false
+    const u = String(att.url || '').toLowerCase()
+    const t = String(att.type || '').toLowerCase()
+    const n = String(att.name || '').toLowerCase()
+    return u.startsWith('data:application/pdf') || t.includes('pdf') || /\.pdf$/i.test(n)
+  }
+
+  const handleOpenDocumentAttachment = (att) => {
+    const rawUrl = att?.url || ''
+    const fileName = att?.name || 'document.pdf'
+    const mimeType = att?.type || (isPdfAttachment(att) ? 'application/pdf' : 'application/octet-stream')
+    if (!rawUrl) return
+    if (rawUrl.startsWith('data:')) {
+      try {
+        const arr = rawUrl.split(',')
+        const mimeMatch = arr[0].match(/:(.*?);/)
+        const resolvedMime = (mimeMatch && mimeMatch[1]) || mimeType
+        const bstr = atob(arr[1] || '')
+        const u8arr = new Uint8Array(bstr.length)
+        for (let i = 0; i < bstr.length; i++) u8arr[i] = bstr.charCodeAt(i)
+        const blob = new Blob([u8arr], { type: resolvedMime })
+        const blobUrl = window.URL.createObjectURL(blob)
+        setPreviewPdf({ name: fileName, type: resolvedMime, blobUrl })
+        return
+      } catch (e) {
+        console.error('Failed to decode attachment blob:', e)
+      }
+    }
+    setPreviewPdf({ name: fileName, type: mimeType, blobUrl: rawUrl })
   }
 
   const imageAttachments = allAttachments.filter(isImageAttachment)
@@ -138,12 +192,28 @@ export default function JobOrderDetailModal({
       const blob = new Blob([res.data], { type: 'application/pdf' })
       const url = window.URL.createObjectURL(blob)
       const iframe = document.createElement('iframe')
-      iframe.style.display = 'none'
+      iframe.style.position = 'fixed'
+      iframe.style.right = '0'
+      iframe.style.bottom = '0'
+      iframe.style.width = '0'
+      iframe.style.height = '0'
+      iframe.style.border = '0'
+      iframe.style.visibility = 'hidden'
       iframe.src = url
       document.body.appendChild(iframe)
       iframe.onload = () => {
-        iframe.contentWindow.focus()
-        iframe.contentWindow.print()
+        try {
+          iframe.contentWindow?.focus()
+          iframe.contentWindow?.print()
+        } catch (e) {
+          window.open(url, '_blank')
+        }
+        setTimeout(() => {
+          try {
+            document.body.removeChild(iframe)
+            window.URL.revokeObjectURL(url)
+          } catch (_) {}
+        }, 60000)
       }
     } catch (err) {
       console.error('Print failed:', err)
@@ -638,8 +708,12 @@ export default function JobOrderDetailModal({
                   </div>
                 )}
 
-                {/* 3-Column Image Grid */}
-                {allAttachments.length > 0 ? (
+                {/* 3-Column Image & PDF Grid */}
+                {isFetchingDetails && allAttachments.length === 0 && activeJob.has_attachment ? (
+                  <div style={{ padding: '16px', textAlign: 'center', color: '#64748b', fontSize: '11px' }}>
+                    Loading attached images & files...
+                  </div>
+                ) : allAttachments.length > 0 ? (
                   <div 
                     style={{
                       display: 'grid',
@@ -650,6 +724,7 @@ export default function JobOrderDetailModal({
                   >
                     {allAttachments.map((att, idx) => {
                       const isImg = isImageAttachment(att)
+                      const isPdf = isPdfAttachment(att)
                       const rawName = att.name || `ITEM-${idx + 1}`
                       const cleanCaption = rawName.replace(/\.[a-zA-Z0-9]+$/, '').toUpperCase()
 
@@ -661,7 +736,7 @@ export default function JobOrderDetailModal({
                               const imgIdx = imageAttachments.findIndex(i => i.url === att.url)
                               setActiveLightboxIndex(imgIdx >= 0 ? imgIdx : 0)
                             } else {
-                              window.open(att.url, '_blank')
+                              handleOpenDocumentAttachment(att)
                             }
                           }}
                           style={{
@@ -721,6 +796,11 @@ export default function JobOrderDetailModal({
                                   </span>
                                 </div>
                               </>
+                            ) : isPdf ? (
+                              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', color: '#dc2626', backgroundColor: '#fef2f2', width: '100%', height: '100%', justifyContent: 'center' }}>
+                                <FileText size={20} />
+                                <span style={{ fontSize: '8.5px', fontWeight: 800, letterSpacing: '0.04em' }}>PDF</span>
+                              </div>
                             ) : (
                               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', color: '#2563eb', backgroundColor: '#eff6ff', width: '100%', height: '100%', justifyContent: 'center' }}>
                                 <FileText size={20} />
@@ -1029,6 +1109,126 @@ export default function JobOrderDetailModal({
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {/* ── PDF / DOCUMENT ATTACHMENT PREVIEW OVERLAY ── */}
+      {previewPdf && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(10, 10, 14, 0.88)',
+            zIndex: 1000001,
+            display: 'flex',
+            flexDirection: 'column',
+            padding: '16px',
+            backdropFilter: 'blur(8px)',
+          }}
+          onClick={() => setPreviewPdf(null)}
+        >
+          <div
+            style={{
+              maxWidth: '960px',
+              width: '100%',
+              margin: '0 auto 10px',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '10px',
+              background: '#18181b',
+              color: '#ffffff',
+              padding: '10px 14px',
+              borderRadius: '12px',
+              border: '1px solid rgba(255,255,255,0.12)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+              <FileText size={16} color="#f87171" />
+              <span style={{ fontSize: '13px', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {previewPdf.name}
+              </span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+              <a
+                href={previewPdf.blobUrl}
+                download={previewPdf.name}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  padding: '6px 12px',
+                  borderRadius: '8px',
+                  background: '#ffffff',
+                  color: '#0A0A0A',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  textDecoration: 'none',
+                }}
+              >
+                <Download size={13} />
+                <span>Download</span>
+              </a>
+              <a
+                href={previewPdf.blobUrl}
+                target="_blank"
+                rel="noreferrer"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  padding: '6px 12px',
+                  borderRadius: '8px',
+                  background: 'rgba(255,255,255,0.12)',
+                  color: '#ffffff',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  textDecoration: 'none',
+                }}
+              >
+                <ExternalLink size={13} />
+                <span>Open</span>
+              </a>
+              <button
+                type="button"
+                onClick={() => setPreviewPdf(null)}
+                style={{
+                  width: '30px',
+                  height: '30px',
+                  borderRadius: '8px',
+                  border: '1px solid rgba(255,255,255,0.16)',
+                  background: 'rgba(255,255,255,0.08)',
+                  color: '#ffffff',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                }}
+                aria-label="Close document preview"
+              >
+                <X size={15} />
+              </button>
+            </div>
+          </div>
+          <div
+            style={{
+              maxWidth: '960px',
+              width: '100%',
+              flex: 1,
+              margin: '0 auto',
+              borderRadius: '12px',
+              overflow: 'hidden',
+              background: '#ffffff',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <iframe
+              src={previewPdf.blobUrl}
+              title={previewPdf.name}
+              style={{ width: '100%', height: '100%', border: 'none' }}
+            />
+          </div>
         </div>
       )}
     </>

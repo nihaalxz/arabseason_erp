@@ -33,6 +33,7 @@ import { useTheme } from '../contexts/ThemeContext'
 import { showError } from '../utils/swal'
 
 const JobOrderModal = lazy(() => import('../components/jobs/JobOrderModal'))
+const JobOrderDetailModal = lazy(() => import('../components/jobs/JobOrderDetailModal'))
 
 const STATUS_TONE_MAP = {
   accepted: 'success',
@@ -106,6 +107,7 @@ export default function JobOrderDetail({ currentUser = null }) {
   const [details, setDetails] = useState(null)
   const [pdfBusy, setPdfBusy] = useState(false)
   const [editModalOpen, setEditModalOpen] = useState(false)
+  const [pdfPreviewOpen, setPdfPreviewOpen] = useState(false)
   const [fullJobForEdit, setFullJobForEdit] = useState(null)
   const [previewAtt, setPreviewAtt] = useState(null)
   const [isMobile, setIsMobile] = useState(() => (
@@ -497,7 +499,7 @@ export default function JobOrderDetail({ currentUser = null }) {
         <div style={isMobile ? { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '8px', width: '100%' } : { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginLeft: 'auto' }}>
           <PageHeaderButton icon={RefreshCw} label={loading ? 'Refreshing...' : 'Refresh'} onClick={fetchData} disabled={loading} style={isMobile ? { width: '100%', justifyContent: 'center', minWidth: 0 } : undefined} />
           <PageHeaderButton icon={Edit3} label="Edit Job Order" onClick={handleOpenEdit} style={isMobile ? { width: '100%', justifyContent: 'center', minWidth: 0 } : undefined} />
-          <PageHeaderButton icon={Printer} label="Print" onClick={() => handlePdfAction('print')} disabled={pdfBusy} style={isMobile ? { width: '100%', justifyContent: 'center', minWidth: 0 } : undefined} />
+          <PageHeaderButton icon={Printer} label="Print" onClick={() => setPdfPreviewOpen(true)} style={isMobile ? { width: '100%', justifyContent: 'center', minWidth: 0 } : undefined} />
           <PageHeaderButton icon={Download} label={pdfBusy ? 'Generating...' : 'Download PDF'} onClick={() => handlePdfAction('download')} disabled={pdfBusy} variant="primary" style={isMobile ? { width: '100%', justifyContent: 'center', minWidth: 0 } : undefined} />
         </div>
       </div>
@@ -1216,6 +1218,24 @@ export default function JobOrderDetail({ currentUser = null }) {
             onSuccess={() => {
               setEditModalOpen(false)
               fetchData()
+            }}
+          />
+        </Suspense>
+      )}
+
+      {/* JOB LOG PDF Preview Modal */}
+      {pdfPreviewOpen && (
+        <Suspense fallback={null}>
+          <JobOrderDetailModal
+            isOpen={pdfPreviewOpen}
+            onClose={() => setPdfPreviewOpen(false)}
+            job={fullJobForEdit || job}
+            currentUser={resolvedUser}
+            isDarkMode={outletCtx.isDarkMode ?? isDarkMode}
+            onUpdateJob={() => fetchData()}
+            onEditOrder={() => {
+              setPdfPreviewOpen(false)
+              handleOpenEdit()
             }}
           />
         </Suspense>

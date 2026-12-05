@@ -3970,230 +3970,453 @@ class UniversalPDFGenerator:
         buffer.close()
         return pdf_bytes
 
+    def _extract_job_order_attachment_bytes(self, raw_url):
+        """Decode base64 data URI or read local file bytes for a JobOrder attachment."""
+        if not raw_url:
+            return None, ''
+        raw_str = str(raw_url).strip()
+        if raw_str.startswith('data:'):
+            try:
+                header, b64_data = raw_str.split(',', 1)
+                mime = header.split(';')[0].replace('data:', '').strip().lower()
+                return base64.b64decode(b64_data), mime
+            except Exception:
+                return None, ''
+        # Local file path fallback (MEDIA_ROOT)
+        try:
+            media_url = getattr(settings, 'MEDIA_URL', '/media/') or '/media/'
+            media_root = getattr(settings, 'MEDIA_ROOT', '') or ''
+            if media_root and raw_str.startswith(media_url):
+                rel = raw_str[len(media_url):].lstrip('/\\')
+                fpath = os.path.abspath(os.path.join(str(media_root), rel))
+                if fpath.startswith(os.path.abspath(str(media_root))) and os.path.exists(fpath):
+                    with open(fpath, 'rb') as f:
+                        return f.read(), ''
+        except Exception:
+            pass
+        return None, ''
+
+    def _merge_pdf_blobs(self, base_pdf_bytes, extra_pdf_blobs):
+        """Append attached PDF blobs cleanly after the primary JOB LOG PDF."""
+        if not extra_pdf_blobs:
+            return base_pdf_bytes
+        try:
+            from pypdf import PdfReader, PdfWriter
+            writer = PdfWriter()
+            base_reader = PdfReader(BytesIO(base_pdf_bytes))
+            for page in base_reader.pages:
+                writer.add_page(page)
+            for pdf_blob in extra_pdf_blobs:
+                try:
+                    att_reader = PdfReader(BytesIO(pdf_blob))
+                    for page in att_reader.pages:
+                        writer.add_page(page)
+                except Exception:
+                    continue
+            out = BytesIO()
+            writer.write(out)
+            return out.getvalue()
+        except ImportError:
+            pass
+        try:
+            import fitz
+            merged = fitz.open('pdf', base_pdf_bytes)
+            for pdf_blob in extra_pdf_blobs:
+                try:
+                    att_doc = fitz.open('pdf', pdf_blob)
+                    merged.insert_pdf(att_doc)
+                    att_doc.close()
+                except Exception:
+                    continue
+            out_bytes = merged.tobytes()
+            merged.close()
+            return out_bytes
+        except Exception:
+            return base_pdf_bytes
+
+    def _render_pdf_thumbnail_bytes(self, pdf_blob):
+        """Render the first page of an attached PDF as a PNG thumbnail when PyMuPDF is available."""
+        try:
+            import fitz
+            doc = fitz.open('pdf', pdf_blob)
+            if len(doc) > 0:
+                pix = doc[0].get_pixmap(matrix=fitz.Matrix(1.2, 1.2), alpha=False)
+                png_bytes = pix.tobytes('png')
+                page_count = len(doc)
+                doc.close()
+                return png_bytes, page_count
+            doc.close()
+        except Exception:
+            pass
+        return None, 0
+
     def generate_job_order_pdf(self, job):
-        """Generate an official Job Order summary & financial statement PDF."""
+        """
+        Generate the Job Order (JOB LOG) PDF matching the visual A4 JOB LOG layout,
+        including attached site images (3-column grid) and attached PDF pages.
+        """
+        from PIL import ImageOps
         from .serializers import build_job_order_financial_details
 
         details = build_job_order_financial_details(job)
         job_data = details['job']
         summary = details['summary']
-        vendors = details['vendors']
-        expenses = details['expenses']
 
         buffer = BytesIO()
-        doc = BaseDocTemplate(
-            buffer,
-            pagesize=A4,
-            leftMargin=45.60,
-            rightMargin=34.79,
-            topMargin=55.15,
-            bottomMargin=50.03
-        )
-        frame = Frame(
-            45.60, 50.03, 515.03, 841.69 - 55.15 - 50.03,
-            id='normal',
-            leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0
-        )
-        template = PageTemplate(id='all_pages', frames=frame)
-        doc.addPageTemplates([template])
-        doc_width = 515.03
-        elements = []
+        page_w, page_h = A4  # 595.27 x 841.89 pt
+        margin_x = 34.0
+        margin_top = 34.0
+        margin_bottom = 36.0
+        doc_width = page_w - (2 * margin_x)
 
         font_reg = FONTS.get('Ubuntu', FONTS.get('AppFont', 'Helvetica'))
         font_bold = FONTS.get('Ubuntu-Bold', FONTS.get('AppFont-Bold', 'Helvetica-Bold'))
+        site_cfg = self._get_site_settings()
+        contact_phone = site_cfg.get('phone') or '057 078 7710 / 057 528 7403'
+        contact_email = site_cfg.get('email') or 'ad@arabseason.net'
+
+        watermark_path = None
+        for cand in [
+            os.path.join(settings.BASE_DIR, 'api', 'static', 'logo_black.png'),
+            os.path.join(settings.BASE_DIR, '..', 'frontend', 'public', 'logo_black.png'),
+            os.path.join(settings.BASE_DIR, 'static', 'logo_black.png'),
+        ]:
+            norm = os.path.abspath(cand)
+            if os.path.exists(norm):
+                watermark_path = norm
+                break
+
+        def _draw_job_log_chrome(c, doc_obj):
+            c.saveState()
+            # Centered subtle watermark
+            if watermark_path and os.path.exists(watermark_path):
+                try:
+                    c.setFillAlpha(0.05)
+                except Exception:
+                    pass
+                try:
+                    wm_size = 240.0
+                    c.drawImage(
+                        watermark_path,
+                        (page_w - wm_size) / 2.0,
+                        (page_h - wm_size) / 2.0 - 20.0,
+                        width=wm_size,
+                        height=wm_size,
+                        preserveAspectRatio=True,
+                        mask='auto',
+                    )
+                except Exception:
+                    pass
+                try:
+                    c.setFillAlpha(1.0)
+                except Exception:
+                    pass
+
+            # Centered footer below frame
+            c.setFont(font_bold, 9)
+            c.setFillColor(colors.HexColor('#1E293B'))
+            footer_str = sanitize_doc_text(f"{contact_phone}    {contact_email}")
+            c.drawCentredString(page_w / 2.0, 20.0, footer_str)
+            c.restoreState()
+
+        frame = Frame(
+            margin_x,
+            margin_bottom,
+            doc_width,
+            page_h - margin_top - margin_bottom,
+            id='job_log_frame',
+            leftPadding=0,
+            rightPadding=0,
+            topPadding=0,
+            bottomPadding=0,
+        )
+        template = PageTemplate(id='job_log', frames=frame, onPage=_draw_job_log_chrome)
+        doc = BaseDocTemplate(
+            buffer,
+            pagesize=A4,
+            leftMargin=margin_x,
+            rightMargin=margin_x,
+            topMargin=margin_top,
+            bottomMargin=margin_bottom,
+        )
+        doc.addPageTemplates([template])
+
+        # Format date as DD-MM-YYYY matching JOB LOG sheet
+        date_str = '—'
+        if getattr(job, 'created_at', None):
+            try:
+                date_str = job.created_at.strftime('%d-%m-%Y')
+            except Exception:
+                date_str = format_doc_date(job.created_at)
 
         order_ref = job.order_id or f"JOB{job.id:04d}"
-        header = self.build_reference_header(doc_width, "JOB ORDER", f"Order# {order_ref}")
-        elements.append(header)
-        elements.append(Spacer(1, 14.00))
-
         cust = job.customer
-        c_name = cust.name if cust else (job_data.get('customer_name') or 'Client')
-        sub_parts = []
-        if cust and getattr(cust, 'company_name', ''):
-            sub_parts.append(str(cust.company_name).strip())
-        if cust and getattr(cust, 'phone', ''):
-            sub_parts.append(f"Tel: {str(cust.phone).strip()}")
-        if cust and getattr(cust, 'email', ''):
-            sub_parts.append(f"Email: {str(cust.email).strip()}")
-        party_sub = '\n'.join(sub_parts) if sub_parts else None
+        client_name = (cust.name if cust else (job_data.get('customer_name') or 'CLIENT')).strip()
+        status_str = job.status or 'Pending'
+        salesperson_name = ''
+        if getattr(job, 'salesperson', None):
+            salesperson_name = getattr(job.salesperson, 'name', '') or ''
+        creator_name = ''
+        if getattr(job, 'created_by', None):
+            creator_name = job.created_by.get_full_name() or job.created_by.username or ''
 
-        meta_pairs = [
-            ("Job Order No", order_ref),
-            ("Created Date", format_doc_date(job.created_at)),
-            ("Status", job.status or "Pending"),
+        # Header left block: colored wordmark + Client Name / Status / Salesperson
+        left_header = []
+        wordmark_path = self._resolve_logo_path()
+        if wordmark_path and os.path.exists(wordmark_path):
+            try:
+                left_header.append(Image(wordmark_path, width=130, height=38, kind='proportional', mask='auto'))
+                left_header.append(Spacer(1, 5))
+            except Exception:
+                pass
+
+        meta_left_style = ParagraphStyle('JLMetaL', fontName=font_reg, fontSize=10.5, leading=14.5, textColor=colors.HexColor('#0F172A'))
+        meta_right_style = ParagraphStyle('JLMetaR', fontName=font_reg, fontSize=10.5, leading=14.5, alignment=2, textColor=colors.HexColor('#0F172A'))
+        title_right_style = ParagraphStyle('JLTitle', fontName=font_bold, fontSize=21, leading=24, alignment=2, textColor=colors.HexColor('#1E3A8A'))
+
+        left_header.append(Paragraph(f"<b>Client Name :</b> {html.escape(sanitize_doc_text(client_name.upper()))}", meta_left_style))
+        left_header.append(Paragraph(f"<b>Status :</b> {html.escape(sanitize_doc_text(status_str))}", meta_left_style))
+        if salesperson_name:
+            left_header.append(Paragraph(f"<b>Salesperson :</b> {html.escape(sanitize_doc_text(salesperson_name))}", meta_left_style))
+
+        right_header = [
+            Paragraph("JOB LOG", title_right_style),
+            Spacer(1, 4),
+            Paragraph(f"<b>Date :</b> {html.escape(date_str)}", meta_right_style),
+            Paragraph(f"<b>Job Order No :</b> {html.escape(sanitize_doc_text(order_ref))}", meta_right_style),
         ]
-        if getattr(job, 'accepted_at', None):
-            meta_pairs.append(("Accepted Date", format_doc_date(job.accepted_at)))
-        if job.invoice_number:
-            meta_pairs.append(("Invoice No", str(job.invoice_number)))
-        if job.quotation_number:
-            meta_pairs.append(("Quotation No", str(job.quotation_number)))
+        if creator_name:
+            right_header.append(Paragraph(f"<b>Created By :</b> {html.escape(sanitize_doc_text(creator_name))}", meta_right_style))
 
-        party_meta = self.build_reference_party_and_meta(
-            doc_width,
-            party_label="Client",
-            party_name=c_name,
-            party_subtext=party_sub,
-            meta_pairs=meta_pairs
-        )
-        elements.append(party_meta)
-        elements.append(Spacer(1, 12.00))
-
-        safe_title = html.escape(sanitize_doc_text(job.title or 'Job Order'))
-        safe_desc = html.escape(sanitize_doc_text(job.description or ''))
-        scope_paragraphs = [
-            Paragraph(
-                f"<b>Job Title:</b> {safe_title}",
-                ParagraphStyle('JOTitle', fontName=font_bold, fontSize=10, leading=13, textColor=colors.HexColor('#111111'))
-            )
-        ]
-        if safe_desc:
-            scope_paragraphs.append(
-                Paragraph(
-                    safe_desc,
-                    ParagraphStyle('JODesc', fontName=font_reg, fontSize=8.5, leading=11.5, textColor=colors.HexColor('#555555'))
-                )
-            )
-        scope_box = Table([[scope_paragraphs]], colWidths=[doc_width])
-        scope_box.setStyle(TableStyle([
-            ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#F8F9FA')),
-            ('BOX', (0, 0), (-1, -1), 0.75, colors.HexColor('#E4E4E4')),
-            ('TOPPADDING', (0, 0), (-1, -1), 8),
+        header_tbl = Table([[left_header, right_header]], colWidths=[doc_width * 0.56, doc_width * 0.44])
+        header_tbl.setStyle(TableStyle([
+            ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+            ('LEFTPADDING', (0, 0), (-1, -1), 0),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+            ('TOPPADDING', (0, 0), (-1, -1), 0),
             ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
-            ('LEFTPADDING', (0, 0), (-1, -1), 10),
-            ('RIGHTPADDING', (0, 0), (-1, -1), 10),
         ]))
-        elements.append(scope_box)
-        elements.append(Spacer(1, 12.00))
 
-        # Financial Summary Strip
-        lbl_style = ParagraphStyle('JOKpiLbl', fontName=font_reg, fontSize=7.5, leading=10, textColor=colors.HexColor('#71717A'))
-        val_style = ParagraphStyle('JOKpiVal', fontName=font_bold, fontSize=10, leading=13, textColor=colors.HexColor('#111111'))
-        profit_color = '#0F7638' if summary['profit'] >= 0 else '#DC2626'
-        profit_style = ParagraphStyle('JOKpiProf', fontName=font_bold, fontSize=10, leading=13, textColor=colors.HexColor(profit_color))
+        # Collect attachments from custom_fields['attachments'] or legacy attachment fields
+        cf = job.custom_fields if isinstance(getattr(job, 'custom_fields', None), dict) else {}
+        raw_atts = []
+        if isinstance(cf.get('attachments'), list) and len(cf['attachments']) > 0:
+            raw_atts = [a for a in cf['attachments'] if isinstance(a, dict)]
+        elif getattr(job, 'attachment', None) or cf.get('attachment'):
+            raw_atts = [{
+                'name': getattr(job, 'attachment_name', '') or cf.get('attachment_name', '') or 'Site Attachment',
+                'url': getattr(job, 'attachment', '') or cf.get('attachment', ''),
+                'type': getattr(job, 'attachment_type', '') or cf.get('attachment_type', '') or '',
+            }]
 
-        kpi_cells = [
-            [Paragraph("JOB ORDER VALUE", lbl_style), Paragraph(f"SAR {summary['job_order_value']:,.2f}", val_style)],
-            [Paragraph("RECEIVED / DUE", lbl_style), Paragraph(f"SAR {summary['customer_paid']:,.2f} / {summary['customer_balance']:,.2f}", val_style)],
-            [Paragraph("TOTAL EXPENSES", lbl_style), Paragraph(f"SAR {summary['total_expenses']:,.2f}", val_style)],
-            [Paragraph("PROFIT (MARGIN)", lbl_style), Paragraph(f"SAR {summary['profit']:,.2f} ({summary['margin_percentage']:.1f}%)", profit_style)],
-        ]
-        col_w = doc_width / 4.0
-        kpi_table = Table([kpi_cells], colWidths=[col_w] * 4)
-        kpi_table.setStyle(TableStyle([
-            ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#FFFFFF')),
-            ('BOX', (0, 0), (-1, -1), 0.75, colors.HexColor('#E4E4E4')),
-            ('INNERGRID', (0, 0), (-1, -1), 0.5, colors.HexColor('#E4E4E4')),
-            ('TOPPADDING', (0, 0), (-1, -1), 7),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 7),
+        # Build DESCRIPTION column content
+        desc_w = doc_width - 140.0
+        remark_w = 140.0
+        desc_content = []
+
+        job_title_txt = html.escape(sanitize_doc_text((job.title or 'GENERAL CONTRACT WORK').upper()))
+        desc_content.append(Paragraph(
+            f"<b>{job_title_txt}</b>",
+            ParagraphStyle('JLJobTitle', fontName=font_bold, fontSize=13.5, leading=17, textColor=colors.HexColor('#0F172A'))
+        ))
+        raw_desc = (job.description or '').strip()
+        if raw_desc and raw_desc != (job.title or '').strip():
+            desc_content.append(Spacer(1, 3))
+            desc_content.append(Paragraph(
+                html.escape(sanitize_doc_text(raw_desc)).replace('\n', '<br/>'),
+                ParagraphStyle('JLJobDesc', fontName=font_reg, fontSize=9.5, leading=13, textColor=colors.HexColor('#475569'))
+            ))
+        desc_content.append(Spacer(1, 10))
+
+        extra_pdf_blobs = []
+        att_cards = []
+        caption_style = ParagraphStyle('JLAttCap', fontName=font_bold, fontSize=7.5, leading=9.5, alignment=1, textColor=colors.HexColor('#0F172A'))
+        pdf_badge_style = ParagraphStyle('JLPdfBdg', fontName=font_bold, fontSize=10, leading=12, alignment=1, textColor=colors.HexColor('#DC2626'))
+        pdf_sub_style = ParagraphStyle('JLPdfSub', fontName=font_reg, fontSize=7, leading=9, alignment=1, textColor=colors.HexColor('#475569'))
+
+        cell_w = (desc_w - 24.0) / 3.0  # 3 columns inside description padding
+        img_box_w = cell_w - 6.0
+        img_box_h = 68.0
+
+        for idx, att in enumerate(raw_atts):
+            att_name = str(att.get('name') or att.get('file_name') or f'ITEM-{idx + 1}')
+            att_type = str(att.get('type') or att.get('file_type') or '').lower()
+            att_url = att.get('url') or att.get('file_url') or att.get('file') or ''
+            raw_bytes, mime = self._extract_job_order_attachment_bytes(att_url)
+            eff_type = mime or att_type
+            is_pdf = ('pdf' in eff_type) or att_name.lower().endswith('.pdf') or str(att_url).lower().startswith('data:application/pdf')
+            is_img = (
+                eff_type.startswith('image/') or
+                any(att_name.lower().endswith(ext) for ext in ('.png', '.jpg', '.jpeg', '.webp', '.gif'))
+            )
+
+            clean_cap = re.sub(r'\.[a-zA-Z0-9]+$', '', att_name).upper()
+            clean_cap = html.escape(sanitize_doc_text(clean_cap[:42]))
+
+            thumb_flowable = None
+            if is_pdf and raw_bytes:
+                extra_pdf_blobs.append(raw_bytes)
+                png_bytes, pg_cnt = self._render_pdf_thumbnail_bytes(raw_bytes)
+                if png_bytes:
+                    try:
+                        thumb_flowable = Image(BytesIO(png_bytes), width=img_box_w - 4, height=img_box_h - 4, kind='proportional')
+                    except Exception:
+                        thumb_flowable = None
+                if thumb_flowable is None:
+                    pg_label = f"{pg_cnt} page{'s' if pg_cnt != 1 else ''}" if pg_cnt else "PDF DOCUMENT"
+                    thumb_flowable = [
+                        Paragraph("PDF", pdf_badge_style),
+                        Spacer(1, 2),
+                        Paragraph(pg_label, pdf_sub_style),
+                    ]
+            elif is_img and raw_bytes:
+                try:
+                    pil_img = PILImage.open(BytesIO(raw_bytes))
+                    pil_img = ImageOps.exif_transpose(pil_img)
+                    if pil_img.mode in ('RGBA', 'LA', 'P'):
+                        bg = PILImage.new('RGB', pil_img.size, (255, 255, 255))
+                        if pil_img.mode == 'P':
+                            pil_img = pil_img.convert('RGBA')
+                        if pil_img.mode in ('RGBA', 'LA'):
+                            bg.paste(pil_img, mask=pil_img.split()[-1])
+                        else:
+                            bg.paste(pil_img)
+                        pil_img = bg
+                    elif pil_img.mode != 'RGB':
+                        pil_img = pil_img.convert('RGB')
+                    out_img = BytesIO()
+                    pil_img.save(out_img, format='JPEG', quality=88)
+                    out_img.seek(0)
+                    thumb_flowable = Image(out_img, width=img_box_w - 4, height=img_box_h - 4, kind='proportional')
+                except Exception:
+                    thumb_flowable = Paragraph("IMAGE", pdf_sub_style)
+            elif is_pdf:
+                thumb_flowable = [Paragraph("PDF", pdf_badge_style), Paragraph("DOCUMENT", pdf_sub_style)]
+            else:
+                thumb_flowable = Paragraph("FILE", pdf_sub_style)
+
+            thumb_frame = Table([[thumb_flowable]], colWidths=[img_box_w], rowHeights=[img_box_h])
+            thumb_frame.setStyle(TableStyle([
+                ('BOX', (0, 0), (-1, -1), 0.75, colors.HexColor('#CBD5E1')),
+                ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#EFF6FF' if is_pdf and not isinstance(thumb_flowable, Image) else '#FFFFFF')),
+                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('LEFTPADDING', (0, 0), (-1, -1), 2),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 2),
+                ('TOPPADDING', (0, 0), (-1, -1), 2),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
+            ]))
+
+            card_tbl = Table(
+                [[thumb_frame], [Paragraph(clean_cap, caption_style)]],
+                colWidths=[img_box_w],
+            )
+            card_tbl.setStyle(TableStyle([
+                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+                ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+                ('TOPPADDING', (0, 0), (-1, -1), 0),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
+            ]))
+            att_cards.append(card_tbl)
+
+        if att_cards:
+            att_rows = []
+            for i in range(0, len(att_cards), 3):
+                row_slice = att_cards[i:i + 3]
+                while len(row_slice) < 3:
+                    row_slice.append('')
+                att_rows.append(row_slice)
+            att_grid = Table(att_rows, colWidths=[cell_w, cell_w, cell_w])
+            att_grid.setStyle(TableStyle([
+                ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                ('LEFTPADDING', (0, 0), (-1, -1), 2),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 2),
+                ('TOPPADDING', (0, 0), (-1, -1), 4),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+            ]))
+            desc_content.append(att_grid)
+        else:
+            desc_content.append(Spacer(1, 30))
+            desc_content.append(Paragraph(
+                "No site images attached.",
+                ParagraphStyle('JLNoImg', fontName=font_reg, fontSize=10.5, alignment=1, textColor=colors.HexColor('#94A3B8'))
+            ))
+
+        # Build right REMARK column with bottom 3 financial boxes
+        total_val = float(summary['job_order_value'] or 0)
+        paid_val = float(summary['customer_paid'] or 0)
+        balance_val = float(summary['customer_balance'] or 0)
+
+        fin_lbl = ParagraphStyle('JLFinLbl', fontName=font_bold, fontSize=8.5, leading=11, textColor=colors.HexColor('#0F172A'))
+        fin_val = ParagraphStyle('JLFinVal', fontName=font_bold, fontSize=10, leading=13, textColor=colors.HexColor('#0F172A'))
+        fin_bal = ParagraphStyle(
+            'JLFinBal',
+            fontName=font_bold,
+            fontSize=10,
+            leading=13,
+            textColor=colors.HexColor('#DC2626' if balance_val > 0.01 else '#16A34A'),
+        )
+
+        box1 = [Paragraph("Total Amount", fin_lbl)]
+        if total_val > 0:
+            box1.append(Paragraph(f"SAR {total_val:,.2f}", fin_val))
+        box2 = [Paragraph("Amount Update", fin_lbl)]
+        if paid_val > 0:
+            box2.append(Paragraph(f"SAR {paid_val:,.2f}", fin_val))
+        box3 = [Paragraph("Balance Amount", fin_lbl)]
+        if balance_val > 0:
+            box3.append(Paragraph(f"SAR {balance_val:,.2f}", fin_bal))
+
+        # Reserve comfortable minimum frame height (~580pt on first page) so boxes sit cleanly at bottom-right
+        fin_tbl = Table([[box1], [box2], [box3]], colWidths=[remark_w], rowHeights=[42, 42, 42])
+        fin_tbl.setStyle(TableStyle([
+            ('LINEABOVE', (0, 0), (-1, 0), 0.75, colors.HexColor('#475569')),
+            ('LINEBELOW', (0, 0), (-1, 1), 0.75, colors.HexColor('#475569')),
             ('LEFTPADDING', (0, 0), (-1, -1), 8),
             ('RIGHTPADDING', (0, 0), (-1, -1), 8),
+            ('TOPPADDING', (0, 0), (-1, -1), 5),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
             ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
         ]))
-        elements.append(kpi_table)
-        elements.append(Spacer(1, 14.00))
 
-        th_style = ParagraphStyle('JOTblHdr', fontName=font_bold, fontSize=8, leading=10, textColor=colors.HexColor('#52525B'))
-        th_right = ParagraphStyle('JOTblHdrR', fontName=font_bold, fontSize=8, leading=10, alignment=2, textColor=colors.HexColor('#52525B'))
-        td_style = ParagraphStyle('JOTblCell', fontName=font_reg, fontSize=8, leading=10.5, textColor=colors.HexColor('#111111'))
-        td_right = ParagraphStyle('JOTblCellR', fontName=font_reg, fontSize=8, leading=10.5, alignment=2, textColor=colors.HexColor('#111111'))
-        sec_hdr = ParagraphStyle('JOSecHdr', fontName=font_bold, fontSize=8.5, leading=11, textColor=colors.HexColor('#71717A'))
+        col_hdr_style = ParagraphStyle('JLColHdr', fontName=font_bold, fontSize=9.5, leading=12, alignment=1, textColor=colors.HexColor('#0F172A'))
+        body_row_h = max(555.0, 140.0 + len(att_cards) * 32.0) if len(att_cards) <= 12 else None
 
-        if vendors:
-            elements.append(Paragraph("LINKED VENDORS SUMMARY", sec_hdr))
-            elements.append(Spacer(1, 5.00))
-            v_rows = [[
-                Paragraph("Vendor", th_style),
-                Paragraph("Company / Group", th_style),
-                Paragraph("Billed (SAR)", th_right),
-                Paragraph("Paid (SAR)", th_right),
-                Paragraph("Due (SAR)", th_right),
-            ]]
-            for v in vendors:
-                v_rows.append([
-                    Paragraph(html.escape(sanitize_doc_text(v['name'])), td_style),
-                    Paragraph(html.escape(sanitize_doc_text(v.get('company_name') or v.get('business_group') or '-')), td_style),
-                    Paragraph(f"{v['total_billed']:,.2f}", td_right),
-                    Paragraph(f"{v['total_paid']:,.2f}", td_right),
-                    Paragraph(f"{v['balance_due']:,.2f}", td_right),
-                ])
-            v_tbl = Table(v_rows, colWidths=[145.0, 145.0, 75.0, 75.0, 75.03], repeatRows=1)
-            v_tbl.setStyle(TableStyle([
-                ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#F4F4F5')),
-                ('BOX', (0, 0), (-1, -1), 0.6, colors.HexColor('#E4E4E4')),
-                ('LINEBELOW', (0, 0), (-1, -1), 0.4, colors.HexColor('#ECECEC')),
-                ('TOPPADDING', (0, 0), (-1, -1), 5),
-                ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
-                ('LEFTPADDING', (0, 0), (-1, -1), 6),
-                ('RIGHTPADDING', (0, 0), (-1, -1), 6),
-                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-            ]))
-            elements.append(v_tbl)
-            elements.append(Spacer(1, 14.00))
-
-        if expenses:
-            elements.append(Paragraph("EXPENSES BREAKDOWN", sec_hdr))
-            elements.append(Spacer(1, 5.00))
-            e_rows = [[
-                Paragraph("Date", th_style),
-                Paragraph("Type / Category", th_style),
-                Paragraph("Vendor / Description", th_style),
-                Paragraph("Billed", th_right),
-                Paragraph("Paid", th_right),
-                Paragraph("Due", th_right),
-            ]]
-            for item in expenses:
-                desc_str = sanitize_doc_text(item.get('description') or '-')
-                v_str = sanitize_doc_text(item.get('vendor_name') or item.get('worker_name') or '')
-                combined_desc = f"<b>{html.escape(v_str)}</b> — {html.escape(desc_str)}" if v_str else html.escape(desc_str)
-                type_cat = html.escape(sanitize_doc_text(f"{item.get('type', '')}" + (f" ({item['category']})" if item.get('category') else '')))
-                e_rows.append([
-                    Paragraph(format_doc_date(item.get('date')) if item.get('date') else '-', td_style),
-                    Paragraph(type_cat, td_style),
-                    Paragraph(combined_desc, td_style),
-                    Paragraph(f"{item['billed_amount']:,.2f}", td_right),
-                    Paragraph(f"{item['paid_amount']:,.2f}", td_right),
-                    Paragraph(f"{item['due_amount']:,.2f}", td_right),
-                ])
-            e_tbl = Table(e_rows, colWidths=[65.0, 95.0, 175.03, 60.0, 60.0, 60.0], repeatRows=1)
-            e_tbl.setStyle(TableStyle([
-                ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#F4F4F5')),
-                ('BOX', (0, 0), (-1, -1), 0.6, colors.HexColor('#E4E4E4')),
-                ('LINEBELOW', (0, 0), (-1, -1), 0.4, colors.HexColor('#ECECEC')),
-                ('TOPPADDING', (0, 0), (-1, -1), 5),
-                ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
-                ('LEFTPADDING', (0, 0), (-1, -1), 6),
-                ('RIGHTPADDING', (0, 0), (-1, -1), 6),
-                ('VALIGN', (0, 0), (-1, -1), 'TOP'),
-            ]))
-            elements.append(e_tbl)
-            elements.append(Spacer(1, 14.00))
-
-        job_val = summary['job_order_value']
-        if job_val > 0:
-            words_text = self.number_to_words(job_val)
-            totals_block = self.build_reference_totals(
-                doc_width,
-                sub_total=None,
-                total=job_val,
-                words_text=words_text,
-                show_sar_symbol=True
-            )
-            totals_block.keepWithNext = True
-            elements.append(totals_block)
-            elements.append(Spacer(1, 12.00))
-
-        sigs = self.build_reference_signatures_and_notes(
-            doc_width,
-            notes=None,
-            signature_style='dual'
+        main_rows = [
+            [Paragraph("DESCRIPTION", col_hdr_style), Paragraph("REMARK", col_hdr_style)],
+            [desc_content, fin_tbl],
+        ]
+        main_tbl = Table(
+            main_rows,
+            colWidths=[desc_w, remark_w],
+            rowHeights=[24.0, body_row_h] if body_row_h else [24.0, None],
+            repeatRows=1,
         )
-        elements.extend(sigs)
+        main_tbl.setStyle(TableStyle([
+            ('BOX', (0, 0), (-1, -1), 0.9, colors.HexColor('#7F8080')),
+            ('LINEBELOW', (0, 0), (-1, 0), 0.75, colors.HexColor('#475569')),
+            ('LINEBEFORE', (1, 0), (1, -1), 0.75, colors.HexColor('#475569')),
+            ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
+            ('VALIGN', (0, 0), (-1, 0), 'MIDDLE'),
+            ('VALIGN', (0, 1), (0, 1), 'TOP'),
+            ('VALIGN', (1, 1), (1, 1), 'BOTTOM'),
+            ('LEFTPADDING', (0, 1), (0, 1), 10),
+            ('RIGHTPADDING', (0, 1), (0, 1), 10),
+            ('TOPPADDING', (0, 1), (0, 1), 10),
+            ('BOTTOMPADDING', (0, 1), (0, 1), 10),
+            ('LEFTPADDING', (1, 1), (1, 1), 0),
+            ('RIGHTPADDING', (1, 1), (1, 1), 0),
+            ('TOPPADDING', (1, 1), (1, 1), 0),
+            ('BOTTOMPADDING', (1, 1), (1, 1), 0),
+        ]))
 
-        doc.build(elements, canvasmaker=NumberedCanvas)
+        elements = [header_tbl, Spacer(1, 4), main_tbl]
+        doc.build(elements)
         pdf_bytes = buffer.getvalue()
         buffer.close()
-        return pdf_bytes
+        return self._merge_pdf_blobs(pdf_bytes, extra_pdf_blobs)
 
 universal_pdf_generator = UniversalPDFGenerator()

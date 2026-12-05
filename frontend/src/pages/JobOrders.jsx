@@ -6,7 +6,7 @@ import { CredAnimatedTabs } from '../components/cashbook/cred/CredAnimatedTabs'
 import CredSearchInput from '../components/cashbook/cred/CredSearchInput'
 import { useSearchParams, useNavigate } from 'react-router-dom'
 import { useSettings } from '../contexts/SettingsContext'
-import { Clock, Paperclip, Download, Eye as LucideEye, ExternalLink, UploadCloud, FilePlus, X, RotateCcw, ChevronLeft, ChevronRight, Check } from 'lucide-react'
+import { Clock, Paperclip, Download, Eye as LucideEye, Printer, ExternalLink, UploadCloud, FilePlus, X, RotateCcw, ChevronLeft, ChevronRight, Check } from 'lucide-react'
 import { Edit, Trash2, Plus, Eye, RefreshCw, AlertCircle, CreditCard, CheckCircle2, XCircle, UserPlus, User, FileText, ArrowUpDown, ArrowUp, ArrowDown, Briefcase, Layers, BookOpen, Folder } from '../components/icons'
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip as RechartsTooltip, Legend } from 'recharts'
 import Select from 'react-select'
@@ -2006,6 +2006,16 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
                               >
                                 <LucideEye size={15} strokeWidth={1.8} />
                               </button>
+                              <button
+                                type="button"
+                                className="cred-icon-action-btn"
+                                onClick={() => setSelectedJobForDetail(job)}
+                                title="Preview & Print Job Order PDF"
+                                aria-label="Preview & Print Job Order PDF"
+                                style={{ background: 'none', border: 'none', width: '28px', height: '28px', padding: 0, color: 'var(--text-muted, #8C8C8C)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '6px' }}
+                              >
+                                <Printer size={15} strokeWidth={1.8} />
+                              </button>
                               {isAdmin && job.assignment_status === 'pending' && (
                                 <button
                                   type="button"
@@ -2629,6 +2639,41 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
                                     >
                                       <LucideEye size={16} strokeWidth={1.8} />
                                     </button>
+                                    <button
+                                      type="button"
+                                      className="cred-icon-action-btn"
+                                      onClick={(e) => {
+                                        e.stopPropagation()
+                                        setSelectedJobForDetail(job)
+                                      }}
+                                      title="Preview & Print Job Order PDF"
+                                      aria-label="Preview & Print Job Order PDF"
+                                      style={{
+                                        background: 'none',
+                                        border: 'none',
+                                        width: '30px',
+                                        height: '30px',
+                                        flexShrink: 0,
+                                        padding: 0,
+                                        color: 'var(--text-muted, #8C8C8C)',
+                                        cursor: 'pointer',
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        borderRadius: '6px',
+                                        transition: 'color 0.15s ease, background-color 0.15s ease'
+                                      }}
+                                      onMouseEnter={(e) => {
+                                        e.currentTarget.style.color = 'var(--text, #0A0A0A)'
+                                        e.currentTarget.style.backgroundColor = 'var(--fill-ghost-hover, #F4F4F4)'
+                                      }}
+                                      onMouseLeave={(e) => {
+                                        e.currentTarget.style.color = 'var(--text-muted, #8C8C8C)'
+                                        e.currentTarget.style.backgroundColor = 'transparent'
+                                      }}
+                                    >
+                                      <Printer size={16} strokeWidth={1.8} />
+                                    </button>
                                     <button 
                                       type="button"
                                       className="cred-text-action-btn"
@@ -2788,6 +2833,41 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
                                       }}
                                     >
                                       <LucideEye size={16} strokeWidth={1.8} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="cred-icon-action-btn"
+                                      onClick={(e) => {
+                                        e.stopPropagation()
+                                        setSelectedJobForDetail(job)
+                                      }}
+                                      title="Preview & Print Job Order PDF"
+                                      aria-label="Preview & Print Job Order PDF"
+                                      style={{
+                                        background: 'none',
+                                        border: 'none',
+                                        width: '30px',
+                                        height: '30px',
+                                        flexShrink: 0,
+                                        padding: 0,
+                                        color: 'var(--text-muted, #8C8C8C)',
+                                        cursor: 'pointer',
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        borderRadius: '6px',
+                                        transition: 'color 0.15s ease, background-color 0.15s ease'
+                                      }}
+                                      onMouseEnter={(e) => {
+                                        e.currentTarget.style.color = 'var(--text, #0A0A0A)'
+                                        e.currentTarget.style.backgroundColor = 'var(--fill-ghost-hover, #F4F4F4)'
+                                      }}
+                                      onMouseLeave={(e) => {
+                                        e.currentTarget.style.color = 'var(--text-muted, #8C8C8C)'
+                                        e.currentTarget.style.backgroundColor = 'transparent'
+                                      }}
+                                    >
+                                      <Printer size={16} strokeWidth={1.8} />
                                     </button>
                                     <button 
                                       type="button"
@@ -3089,6 +3169,14 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
                                     title="View Details"
                                   >
                                     <LucideEye size={14} />
+                                  </button>
+                                  <button 
+                                    type="button"
+                                    style={{ background: 'none', border: 'none', padding: '4px', color: 'var(--text-muted, #8C8C8C)', cursor: 'pointer' }}
+                                    onClick={() => setSelectedJobForDetail(job)}
+                                    title="Preview & Print Job Order PDF"
+                                  >
+                                    <Printer size={14} />
                                   </button>
                                   <button 
                                     type="button"

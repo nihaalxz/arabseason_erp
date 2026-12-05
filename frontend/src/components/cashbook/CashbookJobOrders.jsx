@@ -1711,10 +1711,10 @@ export default function CashbookJobOrders({
                   })()}
                   <VoucherPrintBtn
                     onClick={(e) => {
-                      e.stopPropagation();
-                      printPaymentVoucher(mapJobToVoucher(job));
+                      e?.stopPropagation?.();
+                      setSelectedJobForDetail(job);
                     }}
-                    title={`Print Job Voucher for ${job.title}`}
+                    title={`Preview & Print Job Order PDF for ${job.title}`}
                     isDarkMode={isDarkMode}
                   />
                   <button
@@ -1964,8 +1964,11 @@ export default function CashbookJobOrders({
                           </CredRowIconButton>
 
                           <VoucherPrintBtn
-                            onClick={() => printPaymentVoucher(mapJobToVoucher(job))}
-                            title={`Print Job Voucher for ${job.title}`}
+                            onClick={(e) => {
+                              e?.stopPropagation?.()
+                              setSelectedJobForDetail(job)
+                            }}
+                            title={`Preview & Print Job Order PDF for ${job.title}`}
                             isDarkMode={isDarkMode}
                           />
                           {(() => {
