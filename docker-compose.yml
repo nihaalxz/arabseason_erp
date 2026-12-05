@@ -29,7 +29,7 @@ services:
     environment:
       - DEBUG=False
       - SECRET_KEY=arabseason-super-secret-key-2026-production
-      - DATABASE_URL=mysql://erp_user:ArabSeasonSecure2026!@db:3306/erp_db
+      - DATABASE_URL=${DATABASE_URL:-mysql://erp_user:ArabSeasonSecure2026!@db:3306/erp_db}
       - ALLOWED_HOSTS=*
       - CORS_ALLOW_ALL_ORIGINS=True
       - CSRF_TRUSTED_ORIGINS=https://erp.arabseason.info,https://arabseason.info,http://localhost
