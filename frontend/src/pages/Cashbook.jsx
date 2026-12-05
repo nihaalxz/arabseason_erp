@@ -3680,6 +3680,7 @@ const Cashbook = ({ currentUser = null }) => {
     }
 
     const isVendorDebit = entryType === 'out' && (entryFormData.debit_type || 'Company Expense') === 'VENDOR'
+    const isCustomerCredit = entryType === 'in' && !isCashStaff
 
     if (isVendorDebit) {
       const pAmt = parseFloat(entryFormData.amount || 0)
@@ -3690,6 +3691,24 @@ const Cashbook = ({ currentUser = null }) => {
       }
       if (pAmt === 0 && bAmt === 0) {
         setEntryError('Please enter either a Total Billed Amount, a Paid Amount, or both.')
+        return
+      }
+    } else if (isCustomerCredit) {
+      const rawAmt = entryFormData.amount
+      const rAmt = (rawAmt === '' || rawAmt === null || rawAmt === undefined) ? 0 : parseFloat(rawAmt)
+      if (isNaN(rAmt) || rAmt < 0) {
+        setEntryError('Amount received cannot be negative.')
+        return
+      }
+      if (entryFormData.is_creating_rough_job) {
+        const estRaw = entryFormData.rough_job_estimated_amount
+        const estAmt = (estRaw === '' || estRaw === null || estRaw === undefined) ? 0 : parseFloat(estRaw)
+        if (isNaN(estAmt) || estAmt < 0) {
+          setEntryError('Total Job Amount cannot be negative.')
+          return
+        }
+      } else if (rAmt <= 0) {
+        setEntryError('To record a receipt on an existing job order, enter an amount greater than 0 (or choose "+ Create Job order" when received amount is 0).')
         return
       }
     } else {
@@ -3782,7 +3801,7 @@ const Cashbook = ({ currentUser = null }) => {
               return
             }
           }
-        } else if (!isVendorDebit || parseFloat(entryFormData.amount || 0) > 0) {
+        } else if (parseFloat(entryFormData.amount || 0) > 0) {
           setEntryError('Please configure at least one active bank account in the Banks module before recording a Bank Transfer.')
           setSubmittingEntry(false)
           return
@@ -3804,7 +3823,7 @@ const Cashbook = ({ currentUser = null }) => {
               return
             }
           }
-        } else if (!isVendorDebit || parseFloat(entryFormData.amount || 0) > 0) {
+        } else if (parseFloat(entryFormData.amount || 0) > 0) {
           setEntryError('Please select a petty cash account before recording a Petty Cash entry.')
           setSubmittingEntry(false)
           return
@@ -3898,6 +3917,7 @@ const Cashbook = ({ currentUser = null }) => {
           }
         } catch (jErr) {
           console.error('Failed to create instant job order:', jErr)
+          throw jErr
         }
       }
 
@@ -3913,74 +3933,87 @@ const Cashbook = ({ currentUser = null }) => {
         return
       }
 
-      let payload = null
-
-      if (isCashStaff) {
-        const resolvedStaffParty = (entryFormData.party_name || '').trim() || (entryFormData.remark || '').trim() || entryFormData.category || 'Company Expense'
-        payload = {
-          entry_type: 'out',
-          amount: parseFloat(entryFormData.amount),
-          date: dateVal,
-          time: timeVal,
-          remark: entryFormData.remark || 'Company Expense',
-          category: entryFormData.category || 'General',
-          debit_type: 'Company Expense',
-          payment_mode: 'Petty Cash',
-          party_name: resolvedStaffParty,
-          petty_cash_account: staffPrimaryAccount?.id || null,
-          petty_cash_account_name: staffPrimaryAccount?.name || ''
-        }
-      } else {
-        payload = {
-          cashbook: (activeTab === 'ledger' || !targetBookId) ? null : parseInt(targetBookId),
-          entry_type: entryType,
-          amount: parseFloat(entryFormData.amount || 0),
-          billed_amount: isVendorDebit ? parseFloat(entryFormData.billed_amount || 0) : 0,
-          date: dateVal,
-          time: timeVal,
-          remark: entryFormData.remark || (createdJobOrderId ? `Advance payment for Job Order ${entryFormData.rough_job_title.trim()}` : (isVendorDebit && parseFloat(entryFormData.amount || 0) === 0 ? `Vendor Bill - ${finalParty}` : (entryType === 'in' ? 'Cash Inflow' : 'Cash Outflow'))),
-          category: entryFormData.category,
-          payment_mode: entryFormData.payment_mode,
-          transaction_type: finalTxType,
-          bank_account: finalBankAcc,
-          bank_account_name: finalBankName,
-          petty_cash_account: finalPettyCashAcc,
-          petty_cash_account_name: finalPettyCashName,
-          party_name: finalParty,
-          debit_type: entryType === 'out' ? (entryFormData.debit_type || 'Company Expense') : '',
-          staff_user: entryType === 'out' && entryFormData.debit_type === 'SALARY' ? (entryFormData.staff_user || null) : null,
-          staff_name: entryType === 'out' && entryFormData.debit_type === 'SALARY' ? (entryFormData.staff_name || finalParty) : '',
-          paid_month: entryType === 'out' && entryFormData.debit_type === 'SALARY' ? (entryFormData.paid_month || getCurrentMonthDisplay()) : '',
-          total_salary: entryType === 'out' && entryFormData.debit_type === 'SALARY' ? (entryFormData.total_salary || undefined) : undefined,
-          customer: targetCustomerId,
-          vendor: targetVendorId,
-          labour: (entryType === 'out' && entryFormData.debit_type === 'LABOUR')
-            ? (entryFormData.labour ? parseInt(entryFormData.labour) : null)
-            : null,
-          job_order: assignedJobOrderId,
-          pending_job_order: null,
-          reference_number: entryFormData.reference_number,
-          custom_fields: entryFormData.custom_fields || {}
-        }
-      }
+      const parsedAmount = parseFloat(entryFormData.amount || 0) || 0
+      const isZeroReceiptNewJob = Boolean(createdJobOrderId && isCustomerCredit && !editingEntry && parsedAmount === 0)
 
       let res = null
-      if (editingEntry && editingEntry.id) {
-        try {
-          res = await api.put(`cashbook-entries/${editingEntry.id}/`, payload)
-        } catch (putErr) {
-          if (putErr.response?.status === 404) {
-            res = await api.post('cashbook-entries/', payload)
-          } else {
-            throw putErr
+      if (isZeroReceiptNewJob) {
+        const createdJobAmt = parseFloat(entryFormData.rough_job_estimated_amount || 0) || 0
+        const jobTitle = entryFormData.rough_job_title.trim()
+        showSuccess(
+          createdJobAmt > 0
+            ? `Job order "${jobTitle}" created (SAR ${safeFormatAmount(createdJobAmt)} receivable, SAR 0.00 received).`
+            : `Job order "${jobTitle}" created successfully.`
+        )
+      } else {
+        let payload = null
+
+        if (isCashStaff) {
+          const resolvedStaffParty = (entryFormData.party_name || '').trim() || (entryFormData.remark || '').trim() || entryFormData.category || 'Company Expense'
+          payload = {
+            entry_type: 'out',
+            amount: parseFloat(entryFormData.amount),
+            date: dateVal,
+            time: timeVal,
+            remark: entryFormData.remark || 'Company Expense',
+            category: entryFormData.category || 'General',
+            debit_type: 'Company Expense',
+            payment_mode: 'Petty Cash',
+            party_name: resolvedStaffParty,
+            petty_cash_account: staffPrimaryAccount?.id || null,
+            petty_cash_account_name: staffPrimaryAccount?.name || ''
+          }
+        } else {
+          payload = {
+            cashbook: (activeTab === 'ledger' || !targetBookId) ? null : parseInt(targetBookId),
+            entry_type: entryType,
+            amount: parseFloat(entryFormData.amount || 0),
+            billed_amount: isVendorDebit ? parseFloat(entryFormData.billed_amount || 0) : 0,
+            date: dateVal,
+            time: timeVal,
+            remark: entryFormData.remark || (createdJobOrderId ? `Advance payment for Job Order ${entryFormData.rough_job_title.trim()}` : (isVendorDebit && parseFloat(entryFormData.amount || 0) === 0 ? `Vendor Bill - ${finalParty}` : (entryType === 'in' ? 'Cash Inflow' : 'Cash Outflow'))),
+            category: entryFormData.category,
+            payment_mode: entryFormData.payment_mode,
+            transaction_type: finalTxType,
+            bank_account: finalBankAcc,
+            bank_account_name: finalBankName,
+            petty_cash_account: finalPettyCashAcc,
+            petty_cash_account_name: finalPettyCashName,
+            party_name: finalParty,
+            debit_type: entryType === 'out' ? (entryFormData.debit_type || 'Company Expense') : '',
+            staff_user: entryType === 'out' && entryFormData.debit_type === 'SALARY' ? (entryFormData.staff_user || null) : null,
+            staff_name: entryType === 'out' && entryFormData.debit_type === 'SALARY' ? (entryFormData.staff_name || finalParty) : '',
+            paid_month: entryType === 'out' && entryFormData.debit_type === 'SALARY' ? (entryFormData.paid_month || getCurrentMonthDisplay()) : '',
+            total_salary: entryType === 'out' && entryFormData.debit_type === 'SALARY' ? (entryFormData.total_salary || undefined) : undefined,
+            customer: targetCustomerId,
+            vendor: targetVendorId,
+            labour: (entryType === 'out' && entryFormData.debit_type === 'LABOUR')
+              ? (entryFormData.labour ? parseInt(entryFormData.labour) : null)
+              : null,
+            job_order: assignedJobOrderId,
+            pending_job_order: null,
+            reference_number: entryFormData.reference_number,
+            custom_fields: entryFormData.custom_fields || {}
           }
         }
-      } else {
-        res = await api.post('cashbook-entries/', payload)
-      }
 
-      if (res?.data?.is_bill_only) {
-        showSuccess(res.data.detail || 'Vendor credit bill recorded successfully.')
+        if (editingEntry && editingEntry.id) {
+          try {
+            res = await api.put(`cashbook-entries/${editingEntry.id}/`, payload)
+          } catch (putErr) {
+            if (putErr.response?.status === 404) {
+              res = await api.post('cashbook-entries/', payload)
+            } else {
+              throw putErr
+            }
+          }
+        } else {
+          res = await api.post('cashbook-entries/', payload)
+        }
+
+        if (res?.data?.is_bill_only) {
+          showSuccess(res.data.detail || 'Vendor credit bill recorded successfully.')
+        }
       }
 
       setIsEntryModalOpen(false)

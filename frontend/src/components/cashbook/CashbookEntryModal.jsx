@@ -135,7 +135,12 @@ const CashbookEntryModal = ({
       if (entryType === 'out' && entryFormData.debit_type === 'VENDOR') return 'Update vendor transaction'
       return 'Update entry'
     }
-    if (entryType === 'in') return 'Save customer receipt'
+    if (entryType === 'in') {
+      if (entryFormData.is_creating_rough_job && paidAmt <= 0) {
+        return 'Create job order'
+      }
+      return 'Save customer receipt'
+    }
     if (isCashStaff) return 'Save expense'
     if (entryFormData.debit_type === 'VENDOR') {
       if (paidAmt > 0) return `Save & pay SAR ${safeFormatAmount(paidAmt)}`
@@ -346,11 +351,12 @@ const CashbookEntryModal = ({
 
   const renderPaymentModeField = () => {
     const isVendorDebit = entryType === 'out' && entryFormData.debit_type === 'VENDOR'
+    const isPaymentOptional = (isVendorDebit || (entryType === 'in' && entryFormData.is_creating_rough_job)) && paidAmt <= 0
     return (
       <div className="form-group" style={{ margin: 0 }}>
         <div style={{ height: '18px', display: 'flex', alignItems: 'center', marginBottom: '5px' }}>
           <label style={labelStyle}>
-            Payment Mode {isVendorDebit && paidAmt <= 0 ? '(Optional)' : '*'}
+            Payment Mode {isPaymentOptional ? '(Optional)' : '*'}
           </label>
         </div>
         <CashbookSelect
@@ -424,7 +430,9 @@ const CashbookEntryModal = ({
       return (
         <div className="form-group" style={{ margin: 0 }}>
           <div style={{ height: '18px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '5px' }}>
-            <label style={labelStyle}>{channelTitle} (Bank) *</label>
+            <label style={labelStyle}>
+              {channelTitle} (Bank) {((entryType === 'out' && entryFormData.debit_type === 'VENDOR') || (entryType === 'in' && entryFormData.is_creating_rough_job)) && paidAmt <= 0 ? '(Optional)' : '*'}
+            </label>
           </div>
           {banks.length === 0 ? (
             <div style={{ fontSize: '12px', color: '#b91c1c', padding: '6px 0', display: 'flex', alignItems: 'center', gap: '5px' }}>
@@ -1403,7 +1411,7 @@ const CashbookEntryModal = ({
                         min="0"
                         placeholder="e.g. 15000"
                         className="cred-input"
-                        value={entryFormData.rough_job_estimated_amount || ''}
+                        value={entryFormData.rough_job_estimated_amount ?? ''}
                         onChange={(e) => setEntryFormData(prev => ({ ...prev, rough_job_estimated_amount: e.target.value }))}
                         required
                         style={{ height: '36px', fontSize: '12.5px', fontWeight: 700, width: '100%', boxSizing: 'border-box', borderRadius: '8px' }}
@@ -2010,7 +2018,9 @@ const CashbookEntryModal = ({
                   <div className="form-group" style={{ margin: 0 }}>
                     <div style={{ height: '18px', display: 'flex', alignItems: 'center', marginBottom: '5px' }}>
                       <label style={labelStyle}>
-                        {entryType === 'in' ? 'Amount Received (SAR) *' : 'Paid Amount (SAR) *'}
+                        {entryType === 'in'
+                          ? (entryFormData.is_creating_rough_job ? 'Amount Received (SAR) (0 if none)' : 'Amount Received (SAR) *')
+                          : 'Paid Amount (SAR) *'}
                       </label>
                     </div>
                     <input
@@ -2022,7 +2032,7 @@ const CashbookEntryModal = ({
                       placeholder="0.00"
                       value={entryFormData.amount}
                       onChange={(e) => handlePaidAmountChange(e.target.value)}
-                      required
+                      required={!(entryType === 'in' && entryFormData.is_creating_rough_job)}
                       style={{
                         ...fieldInputStyle,
                         fontSize: '1.05rem',

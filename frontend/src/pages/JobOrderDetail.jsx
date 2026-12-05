@@ -356,8 +356,19 @@ export default function JobOrderDetail({ currentUser = null }) {
   return (
     <div className="erp-page-container erp-page-transition" style={{ width: '100%', maxWidth: '1600px', margin: '0 auto', boxSizing: 'border-box', padding: outerPadding }}>
       {/* Header & Navigation */}
-      <div className="page-header" style={{ marginBottom: isMobile ? '1rem' : '1.25rem', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: isMobile ? '12px' : '16px' }}>
-        <div style={{ display: 'flex', alignItems: 'flex-start', gap: isMobile ? '10px' : '14px', minWidth: 0, flex: '1 1 240px' }}>
+      <div
+        className="job-detail-header"
+        style={{
+          marginBottom: isMobile ? '1rem' : '1.25rem',
+          display: 'flex',
+          flexDirection: isMobile ? 'column' : 'row',
+          justifyContent: 'space-between',
+          alignItems: isMobile ? 'stretch' : 'flex-start',
+          flexWrap: 'wrap',
+          gap: isMobile ? '12px' : '16px',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'flex-start', gap: isMobile ? '10px' : '14px', minWidth: 0, flex: isMobile ? '0 0 auto' : '1 1 240px' }}>
           <button
             type="button"
             onClick={handleBack}
@@ -437,10 +448,10 @@ export default function JobOrderDetail({ currentUser = null }) {
         </div>
 
         <div style={isMobile ? { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '8px', width: '100%' } : { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-          <PageHeaderButton icon={RefreshCw} label={loading ? 'Refreshing...' : 'Refresh'} onClick={fetchData} disabled={loading} />
-          <PageHeaderButton icon={Edit3} label="Edit Job Order" onClick={handleOpenEdit} />
-          <PageHeaderButton icon={Printer} label="Print" onClick={() => handlePdfAction('print')} disabled={pdfBusy} />
-          <PageHeaderButton icon={Download} label={pdfBusy ? 'Generating...' : 'Download PDF'} onClick={() => handlePdfAction('download')} disabled={pdfBusy} variant="primary" />
+          <PageHeaderButton icon={RefreshCw} label={loading ? 'Refreshing...' : 'Refresh'} onClick={fetchData} disabled={loading} style={isMobile ? { width: '100%', justifyContent: 'center', minWidth: 0 } : undefined} />
+          <PageHeaderButton icon={Edit3} label="Edit Job Order" onClick={handleOpenEdit} style={isMobile ? { width: '100%', justifyContent: 'center', minWidth: 0 } : undefined} />
+          <PageHeaderButton icon={Printer} label="Print" onClick={() => handlePdfAction('print')} disabled={pdfBusy} style={isMobile ? { width: '100%', justifyContent: 'center', minWidth: 0 } : undefined} />
+          <PageHeaderButton icon={Download} label={pdfBusy ? 'Generating...' : 'Download PDF'} onClick={() => handlePdfAction('download')} disabled={pdfBusy} variant="primary" style={isMobile ? { width: '100%', justifyContent: 'center', minWidth: 0 } : undefined} />
         </div>
       </div>
 
