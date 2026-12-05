@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { useState, useEffect, useMemo, useCallback, lazy, Suspense } from 'react'
 import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom'
 import {
   ArrowLeft,
@@ -28,9 +28,10 @@ import CredStatus from '../components/cashbook/cred/CredStatus'
 import PageHeaderButton from '../components/common/PageHeaderButton'
 import SkeletonLoader from '../components/common/SkeletonLoader'
 import Modal from '../components/common/Modal'
-import JobOrderModal from '../components/jobs/JobOrderModal'
 import { useTheme } from '../contexts/ThemeContext'
 import { showError } from '../utils/swal'
+
+const JobOrderModal = lazy(() => import('../components/jobs/JobOrderModal'))
 
 const STATUS_TONE_MAP = {
   accepted: 'success',
@@ -53,12 +54,13 @@ const getAttachmentsList = (job) => {
   if (Array.isArray(job.attachments)) {
     job.attachments.forEach((att, idx) => {
       const url = att.file_url || att.url || att.file || ''
-      if (url) {
+      if (url || att.has_blob) {
         list.push({
           id: att.id || `att-${idx}`,
           name: att.file_name || att.name || `Attachment ${idx + 1}`,
           url,
           type: att.file_type || att.type || '',
+          has_blob: Boolean(att.has_blob),
         })
       }
     })
@@ -100,7 +102,17 @@ export default function JobOrderDetail({ currentUser = null }) {
   const [details, setDetails] = useState(null)
   const [pdfBusy, setPdfBusy] = useState(false)
   const [editModalOpen, setEditModalOpen] = useState(false)
+  const [fullJobForEdit, setFullJobForEdit] = useState(null)
   const [previewAtt, setPreviewAtt] = useState(null)
+  const [isMobile, setIsMobile] = useState(() => (
+    typeof window !== 'undefined' ? window.innerWidth <= 768 : false
+  ))
+
+  useEffect(() => {
+    const onResize = () => setIsMobile(window.innerWidth <= 768)
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
 
   const [vendorSearch, setVendorSearch] = useState('')
   const [expenseSearch, setExpenseSearch] = useState('')
@@ -113,6 +125,7 @@ export default function JobOrderDetail({ currentUser = null }) {
       setLoading(true)
       const res = await api.get(`job-orders/${id}/financial-details/`)
       setDetails(res.data)
+      setFullJobForEdit(null)
     } catch (err) {
       console.error('Failed to load job order details:', err)
       showError('Load Failed', 'Could not load job order financial details.')
@@ -183,6 +196,36 @@ export default function JobOrderDetail({ currentUser = null }) {
     }
   }
 
+  const handleOpenEdit = async () => {
+    setEditModalOpen(true)
+    if (!fullJobForEdit) {
+      try {
+        const res = await api.get(`job-orders/${id}/`)
+        if (res.data) setFullJobForEdit(res.data)
+      } catch (e) {}
+    }
+  }
+
+  const handleOpenAttachment = async (att) => {
+    if (att.url) {
+      setPreviewAtt(att)
+      return
+    }
+    try {
+      const res = await api.get(`job-orders/${id}/`)
+      const fullAtts = Array.isArray(res.data?.attachments) ? res.data.attachments : []
+      const matched = fullAtts.find((x) => (x.name || x.file_name) === att.name) || fullAtts[0]
+      const url = matched?.url || matched?.file_url || res.data?.attachment || ''
+      if (url) {
+        setPreviewAtt({ ...att, url })
+      } else {
+        showError('Preview Unavailable', 'Attachment URL could not be loaded.')
+      }
+    } catch (e) {
+      showError('Preview Unavailable', 'Could not load attachment.')
+    }
+  }
+
   const job = details?.job || null
   const summary = details?.summary || {}
   const vendors = details?.vendors || []
@@ -222,9 +265,13 @@ export default function JobOrderDetail({ currentUser = null }) {
     return filteredExpenses.slice(start, start + pageSize)
   }, [filteredExpenses, safeExpensePage])
 
+  const outerPadding = isMobile
+    ? '14px 14px 90px'
+    : (fromSource === 'officebook' || fromSource === 'cashbook' ? '24px 32px 60px' : '0 0 3rem')
+
   if (loading && !job) {
     return (
-      <div className="erp-page-container erp-page-transition" style={{ width: '100%', maxWidth: '1600px', margin: '0 auto', boxSizing: 'border-box', paddingBottom: '3rem' }}>
+      <div className="erp-page-container erp-page-transition" style={{ width: '100%', maxWidth: '1600px', margin: '0 auto', boxSizing: 'border-box', padding: outerPadding }}>
         <SkeletonLoader rows={8} />
       </div>
     )
@@ -232,7 +279,7 @@ export default function JobOrderDetail({ currentUser = null }) {
 
   if (!job) {
     return (
-      <div className="erp-page-container erp-page-transition" style={{ width: '100%', maxWidth: '1600px', margin: '0 auto', padding: '2rem', textAlign: 'center' }}>
+      <div className="erp-page-container erp-page-transition" style={{ width: '100%', maxWidth: '1600px', margin: '0 auto', padding: outerPadding, textAlign: 'center' }}>
         <p style={{ color: 'var(--text-muted, #8C8C8C)', marginBottom: '1rem' }}>Job Order not found or you do not have access to view it.</p>
         <PageHeaderButton icon={ArrowLeft} label="Go Back" onClick={handleBack} />
       </div>
@@ -265,9 +312,17 @@ export default function JobOrderDetail({ currentUser = null }) {
   const cardStyle = {
     background: 'var(--card-bg, #FFFFFF)',
     border: '1px solid var(--border, #E4E4E4)',
-    borderRadius: '20px',
-    padding: '18px 20px',
+    borderRadius: isMobile ? '16px' : '20px',
+    padding: isMobile ? '14px 15px' : '18px 20px',
     boxSizing: 'border-box',
+  }
+
+  const mobileRowCardStyle = {
+    padding: '13px 14px',
+    borderBottom: '1px solid var(--border, #EFEFEF)',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '8px',
   }
 
   const tableContainerStyle = {
@@ -299,10 +354,10 @@ export default function JobOrderDetail({ currentUser = null }) {
   }
 
   return (
-    <div className="erp-page-container erp-page-transition" style={{ width: '100%', maxWidth: '1600px', margin: '0 auto', boxSizing: 'border-box', paddingBottom: '3rem' }}>
+    <div className="erp-page-container erp-page-transition" style={{ width: '100%', maxWidth: '1600px', margin: '0 auto', boxSizing: 'border-box', padding: outerPadding }}>
       {/* Header & Navigation */}
-      <div className="page-header" style={{ marginBottom: '1.25rem', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '16px' }}>
-        <div style={{ display: 'flex', alignItems: 'flex-start', gap: '14px', minWidth: 0, flex: '1 1 360px' }}>
+      <div className="page-header" style={{ marginBottom: isMobile ? '1rem' : '1.25rem', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: isMobile ? '12px' : '16px' }}>
+        <div style={{ display: 'flex', alignItems: 'flex-start', gap: isMobile ? '10px' : '14px', minWidth: 0, flex: '1 1 240px' }}>
           <button
             type="button"
             onClick={handleBack}
@@ -338,7 +393,7 @@ export default function JobOrderDetail({ currentUser = null }) {
               }}>
                 #{orderCode}
               </span>
-              <h2 style={{ fontSize: '23px', fontWeight: 600, letterSpacing: '-0.02em', color: 'var(--text, #0A0A0A)', margin: 0 }}>
+              <h2 style={{ fontSize: isMobile ? '18px' : '23px', fontWeight: 600, letterSpacing: '-0.02em', color: 'var(--text, #0A0A0A)', margin: 0, wordBreak: 'break-word' }}>
                 {job.title}
               </h2>
               <CredStatus tone={STATUS_TONE_MAP[statusLower] || 'muted'} label={job.status || 'Pending'} />
@@ -381,16 +436,16 @@ export default function JobOrderDetail({ currentUser = null }) {
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+        <div style={isMobile ? { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '8px', width: '100%' } : { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           <PageHeaderButton icon={RefreshCw} label={loading ? 'Refreshing...' : 'Refresh'} onClick={fetchData} disabled={loading} />
-          <PageHeaderButton icon={Edit3} label="Edit Job Order" onClick={() => setEditModalOpen(true)} />
+          <PageHeaderButton icon={Edit3} label="Edit Job Order" onClick={handleOpenEdit} />
           <PageHeaderButton icon={Printer} label="Print" onClick={() => handlePdfAction('print')} disabled={pdfBusy} />
           <PageHeaderButton icon={Download} label={pdfBusy ? 'Generating...' : 'Download PDF'} onClick={() => handlePdfAction('download')} disabled={pdfBusy} variant="primary" />
         </div>
       </div>
 
       {/* Top Financial KPI Summary Cards */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px', marginBottom: '1.25rem' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: isMobile ? 'repeat(2, minmax(0, 1fr))' : 'repeat(auto-fit, minmax(220px, 1fr))', gap: isMobile ? '10px' : '14px', marginBottom: '1.25rem' }}>
         <div style={{ ...cardStyle, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
             <span style={{ fontSize: '12px', fontWeight: 500, color: 'var(--text-muted, #8C8C8C)' }}>Job Order Value</span>
@@ -465,7 +520,7 @@ export default function JobOrderDetail({ currentUser = null }) {
           </div>
         </div>
 
-        <div style={{ ...cardStyle, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+        <div style={{ ...cardStyle, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gridColumn: isMobile ? 'span 2' : 'auto' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
             <span style={{ fontSize: '12px', fontWeight: 500, color: 'var(--text-muted, #8C8C8C)' }}>Linked Vendors</span>
             <Store size={15} style={{ color: 'var(--text-muted, #8C8C8C)' }} />
@@ -480,7 +535,7 @@ export default function JobOrderDetail({ currentUser = null }) {
       </div>
 
       {/* Tabs */}
-      <div style={{ marginBottom: '1.25rem' }}>
+      <div style={{ marginBottom: '1.25rem', overflowX: 'auto', WebkitOverflowScrolling: 'touch', scrollbarWidth: 'none' }}>
         <CredAnimatedTabs
           tabs={tabs}
           value={currentTab}
@@ -553,7 +608,7 @@ export default function JobOrderDetail({ currentUser = null }) {
           </div>
 
           {/* 2-Column Overview Grid: Linked Vendors + Contract Details */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '18px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: isMobile ? 'minmax(0, 1fr)' : 'repeat(auto-fit, minmax(340px, 1fr))', gap: isMobile ? '14px' : '18px' }}>
             {/* Linked Vendors Preview Card */}
             <div style={cardStyle}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
@@ -668,7 +723,7 @@ export default function JobOrderDetail({ currentUser = null }) {
                       <button
                         key={att.id}
                         type="button"
-                        onClick={() => setPreviewAtt(att)}
+                        onClick={() => handleOpenAttachment(att)}
                         style={{
                           display: 'inline-flex',
                           alignItems: 'center',
@@ -709,6 +764,33 @@ export default function JobOrderDetail({ currentUser = null }) {
             {expenses.length === 0 ? (
               <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted, #8C8C8C)', fontSize: '13px' }}>
                 No expenses recorded for this job order yet.
+              </div>
+            ) : isMobile ? (
+              <div>
+                {expenses.slice(0, 6).map((item) => (
+                  <div key={item.id} style={mobileRowCardStyle}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '10px' }}>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: '13.5px', fontWeight: 600 }}>{item.type}{item.category ? ` · ${item.category}` : ''}</div>
+                        <div style={{ fontSize: '12px', color: 'var(--text-muted, #8C8C8C)', marginTop: '2px' }}>
+                          {formatDate(item.date)}
+                          {item.vendor_id && (
+                            <> · <Link to={`/accounting/vendors/${item.vendor_id}`} style={{ color: 'var(--text, #0A0A0A)', fontWeight: 500, textDecoration: 'underline' }}>{item.vendor_name}</Link></>
+                          )}
+                        </div>
+                      </div>
+                      <div style={{ textAlign: 'right', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
+                        <div style={{ fontSize: '13.5px', fontWeight: 600 }}>{formatCurrency(item.billed_amount)}</div>
+                        <div style={{ fontSize: '11.5px', color: item.due_amount > 0 ? '#ef4444' : '#10b981' }}>
+                          {item.due_amount > 0 ? `Due ${formatCurrency(item.due_amount)}` : `Paid ${formatCurrency(item.paid_amount)}`}
+                        </div>
+                      </div>
+                    </div>
+                    {item.description && (
+                      <div style={{ fontSize: '12.5px', color: 'var(--text-muted, #6B7280)' }}>{item.description}</div>
+                    )}
+                  </div>
+                ))}
               </div>
             ) : (
               <div style={{ overflowX: 'auto' }}>
@@ -770,6 +852,34 @@ export default function JobOrderDetail({ currentUser = null }) {
             {filteredVendors.length === 0 ? (
               <div style={{ padding: '2.5rem', textAlign: 'center', color: 'var(--text-muted, #8C8C8C)', fontSize: '13.5px' }}>
                 No linked vendors match your search.
+              </div>
+            ) : isMobile ? (
+              <div>
+                {filteredVendors.map((v) => (
+                  <div key={v.id} style={mobileRowCardStyle}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '10px' }}>
+                      <div style={{ minWidth: 0 }}>
+                        <Link
+                          to={`/accounting/vendors/${v.id}`}
+                          style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text, #0A0A0A)', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+                        >
+                          <Building2 size={14} />
+                          <span>{v.name}</span>
+                        </Link>
+                        <div style={{ fontSize: '12px', color: 'var(--text-muted, #8C8C8C)', marginTop: '2px' }}>
+                          {[v.company_name, v.phone, `${v.entries_count} ${v.entries_count === 1 ? 'entry' : 'entries'}`].filter(Boolean).join(' · ')}
+                        </div>
+                      </div>
+                      <div style={{ textAlign: 'right', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
+                        <div style={{ fontSize: '13.5px', fontWeight: 600 }}>{formatCurrency(v.total_billed)}</div>
+                        <div style={{ fontSize: '11.5px', color: '#10b981' }}>Paid {formatCurrency(v.total_paid)}</div>
+                        <div style={{ fontSize: '11.5px', color: v.balance_due > 0 ? '#ef4444' : 'var(--text-muted, #8C8C8C)', fontWeight: v.balance_due > 0 ? 600 : 400 }}>
+                          Due {formatCurrency(v.balance_due)}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ))}
               </div>
             ) : (
               <div style={{ overflowX: 'auto' }}>
@@ -873,6 +983,36 @@ export default function JobOrderDetail({ currentUser = null }) {
               <div style={{ padding: '2.5rem', textAlign: 'center', color: 'var(--text-muted, #8C8C8C)', fontSize: '13.5px' }}>
                 No expense entries found for this filter.
               </div>
+            ) : isMobile ? (
+              <div>
+                {paginatedExpenses.map((item) => (
+                  <div key={item.id} style={mobileRowCardStyle}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '10px' }}>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: '13.5px', fontWeight: 600 }}>
+                          {item.type}{item.category ? ` · ${item.category}` : ''}
+                        </div>
+                        <div style={{ fontSize: '12px', color: 'var(--text-muted, #8C8C8C)', marginTop: '2px' }}>
+                          {formatDate(item.date)}
+                          {item.vendor_id ? (
+                            <> · <Link to={`/accounting/vendors/${item.vendor_id}`} style={{ color: 'var(--text, #0A0A0A)', fontWeight: 500, textDecoration: 'underline' }}>{item.vendor_name}</Link></>
+                          ) : item.worker_name ? ` · ${item.worker_name}` : ''}
+                        </div>
+                      </div>
+                      <div style={{ textAlign: 'right', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
+                        <div style={{ fontSize: '13.5px', fontWeight: 600 }}>{formatCurrency(item.billed_amount)}</div>
+                        <div style={{ fontSize: '11.5px', color: '#10b981' }}>Paid {formatCurrency(item.paid_amount)}</div>
+                        {item.due_amount > 0 && (
+                          <div style={{ fontSize: '11.5px', color: '#ef4444', fontWeight: 600 }}>Due {formatCurrency(item.due_amount)}</div>
+                        )}
+                      </div>
+                    </div>
+                    {item.description && (
+                      <div style={{ fontSize: '12.5px', color: 'var(--text-muted, #6B7280)' }}>{item.description}</div>
+                    )}
+                  </div>
+                ))}
+              </div>
             ) : (
               <div style={{ overflowX: 'auto' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse' }}>
@@ -942,6 +1082,27 @@ export default function JobOrderDetail({ currentUser = null }) {
             <div style={{ padding: '2.5rem', textAlign: 'center', color: 'var(--text-muted, #8C8C8C)', fontSize: '13.5px' }}>
               No customer receipts recorded for this job order yet.
             </div>
+          ) : isMobile ? (
+            <div>
+              {customerPayments.map((cp) => (
+                <div key={cp.id} style={mobileRowCardStyle}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
+                    <div>
+                      <div style={{ fontSize: '13.5px', fontWeight: 600 }}>{cp.payment_type || 'Payment'}</div>
+                      <div style={{ fontSize: '12px', color: 'var(--text-muted, #8C8C8C)', marginTop: '2px' }}>
+                        {formatDate(cp.date)}{cp.created_by_name ? ` · ${cp.created_by_name}` : ''}
+                      </div>
+                    </div>
+                    <div style={{ fontSize: '14px', fontWeight: 600, color: '#10b981', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                      {formatCurrency(cp.amount)}
+                    </div>
+                  </div>
+                  {cp.notes && (
+                    <div style={{ fontSize: '12.5px', color: 'var(--text-muted, #6B7280)' }}>{cp.notes}</div>
+                  )}
+                </div>
+              ))}
+            </div>
           ) : (
             <div style={{ overflowX: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse' }}>
@@ -975,16 +1136,18 @@ export default function JobOrderDetail({ currentUser = null }) {
 
       {/* Edit Job Order Modal */}
       {editModalOpen && (
-        <JobOrderModal
-          isOpen={editModalOpen}
-          onClose={() => setEditModalOpen(false)}
-          editingJob={job}
-          currentUser={currentUser}
-          onSuccess={() => {
-            setEditModalOpen(false)
-            fetchData()
-          }}
-        />
+        <Suspense fallback={null}>
+          <JobOrderModal
+            isOpen={editModalOpen}
+            onClose={() => setEditModalOpen(false)}
+            editingJob={fullJobForEdit || job}
+            currentUser={currentUser}
+            onSuccess={() => {
+              setEditModalOpen(false)
+              fetchData()
+            }}
+          />
+        </Suspense>
       )}
 
       {/* Attachment Preview Modal */}

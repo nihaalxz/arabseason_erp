@@ -397,11 +397,13 @@ class JobOrderViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         queryset = JobOrder.objects.all().select_related(
             'customer', 'vendor', 'created_by', 'assigned_to', 'assigned_by', 'salesperson'
-        ).prefetch_related(
-            'customer_payments',
-            'customer_payments__cashbook_entries__bank_account',
-            'customer_payments__cashbook_entries__petty_cash_account'
         )
+        if self.action not in ['financial_details', 'pdf']:
+            queryset = queryset.prefetch_related(
+                'customer_payments',
+                'customer_payments__cashbook_entries__bank_account',
+                'customer_payments__cashbook_entries__petty_cash_account'
+            )
         
         user = self.request.user
 

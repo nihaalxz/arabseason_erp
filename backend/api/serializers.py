@@ -734,13 +734,8 @@ class JobOrderSerializer(serializers.ModelSerializer):
 
 
 def build_job_order_financial_details(job, request=None):
-    """Aggregate job value, expenses, profit/margin, linked vendors, and customer receipts."""
-    ctx = {'request': request} if request is not None else {}
-    job_data = JobOrderSerializer(job, context=ctx).data
-
+    """Aggregate job value, expenses, profit/margin, linked vendors, and customer receipts cleanly without heavy serializer bloat."""
     job_value = float(job.total_amount or 0)
-    customer_paid = float(job_data.get('paid_amount') or 0)
-    customer_balance = max(0.0, round(job_value - customer_paid, 2))
 
     labor_categories = {'labor', 'labour', 'vendor', 'subcontractor'}
     expenses_qs = Expense.objects.filter(job_order=job).select_related(
@@ -763,9 +758,69 @@ def build_job_order_financial_details(job, request=None):
     ).exclude(approval_status='rejected').select_related(
         'vendor', 'created_by'
     ).order_by('-date', '-id')
-    customer_payments_qs = CustomerPayment.objects.filter(job_order=job).select_related(
-        'created_by'
-    ).order_by('-payment_date', '-id')
+    customer_payments_qs = list(
+        CustomerPayment.objects.filter(job_order=job).select_related('created_by').order_by('-payment_date', '-id')
+    )
+
+    pay_in = sum(float(cp.amount or 0) for cp in customer_payments_qs if getattr(cp, 'payment_type', None) != 'refund')
+    pay_refund = sum(float(cp.amount or 0) for cp in customer_payments_qs if getattr(cp, 'payment_type', None) == 'refund')
+    customer_paid = max(0.0, round(pay_in - pay_refund, 2))
+    customer_balance = 0.0 if job.status == 'Cancelled' else max(0.0, round(job_value - customer_paid, 2))
+
+    # Build lightweight attachment metadata (skip giant base64 blobs on initial load; fetched on demand if previewed)
+    cf = job.custom_fields if isinstance(job.custom_fields, dict) else {}
+    light_attachments = []
+    if isinstance(cf.get('attachments'), list) and len(cf['attachments']) > 0:
+        for idx, att in enumerate(cf['attachments']):
+            if isinstance(att, dict):
+                raw_url = str(att.get('url') or '')
+                is_heavy_blob = len(raw_url) > 4096 or raw_url.startswith('data:')
+                light_attachments.append({
+                    'id': att.get('id') or f'att-{idx}',
+                    'name': att.get('name') or f'Attachment {idx + 1}',
+                    'type': att.get('type') or '',
+                    'url': '' if is_heavy_blob else raw_url,
+                    'has_blob': is_heavy_blob,
+                })
+    else:
+        raw_att = str(getattr(job, 'attachment', '') or cf.get('attachment') or '')
+        if raw_att:
+            is_heavy_blob = len(raw_att) > 4096 or raw_att.startswith('data:')
+            light_attachments.append({
+                'id': 'legacy-att',
+                'name': getattr(job, 'attachment_name', '') or cf.get('attachment_name', '') or 'Attachment',
+                'type': getattr(job, 'attachment_type', '') or cf.get('attachment_type', '') or '',
+                'url': '' if is_heavy_blob else raw_att,
+                'has_blob': is_heavy_blob,
+            })
+
+    p_plan = job.project_plans.values('id', 'title', 'status').first()
+    linked_project = p_plan if p_plan else (
+        {'id': None, 'title': job.project_name, 'status': 'Linked'} if job.project_name else None
+    )
+
+    job_data = {
+        'id': job.id,
+        'order_id': job.order_id,
+        'title': job.title,
+        'description': job.description or '',
+        'status': job.status,
+        'customer': job.customer_id,
+        'customer_name': job.customer.name if job.customer else None,
+        'vendor': job.vendor_id,
+        'project_name': job.project_name or '',
+        'linked_project_details': linked_project,
+        'invoice_number': job.invoice_number or '',
+        'quotation_number': job.quotation_number or '',
+        'total_amount': round(job_value, 2),
+        'paid_amount': customer_paid,
+        'balance': customer_balance,
+        'created_at': job.created_at.isoformat() if job.created_at else None,
+        'accepted_at': job.accepted_at.isoformat() if getattr(job, 'accepted_at', None) else None,
+        'created_by_name': job.created_by.username if job.created_by else None,
+        'attachments': light_attachments,
+        'has_attachment': len(light_attachments) > 0,
+    }
 
     expense_cb_rows = CashBookEntry.objects.filter(
         expense__in=expenses_qs,
