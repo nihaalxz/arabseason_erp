@@ -25,9 +25,14 @@ const DashboardLayout = ({ onLogout, currentUser }) => {
   const { activeModule } = useModule()
   const location = useLocation()
   const navigate = useNavigate()
+  const searchParams = new URLSearchParams(location.search)
+  const isOfficebookJobDetail =
+    location.pathname.startsWith('/jobs/') &&
+    ['officebook', 'cashbook'].includes(searchParams.get('from') || '')
   const isCashbook =
     location.pathname === '/officebook' ||
-    location.pathname.startsWith('/officebook/')
+    location.pathname.startsWith('/officebook/') ||
+    isOfficebookJobDetail
   const isMobileAllowedRoute = isCashbook || location.pathname.startsWith('/jobs/')
 
   // Scoped Recycle Bin badge counts

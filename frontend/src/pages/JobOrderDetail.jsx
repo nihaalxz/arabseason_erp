@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback, lazy, Suspense } from 'react'
-import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom'
+import { useParams, useNavigate, useSearchParams, useOutletContext, Link } from 'react-router-dom'
 import {
   ArrowLeft,
   RefreshCw,
@@ -28,6 +28,7 @@ import CredStatus from '../components/cashbook/cred/CredStatus'
 import PageHeaderButton from '../components/common/PageHeaderButton'
 import SkeletonLoader from '../components/common/SkeletonLoader'
 import Modal from '../components/common/Modal'
+import AppShell from '../components/cashbook/cred/AppShell'
 import { useTheme } from '../contexts/ThemeContext'
 import { showError } from '../utils/swal'
 
@@ -93,9 +94,12 @@ export default function JobOrderDetail({ currentUser = null }) {
   const { id } = useParams()
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
+  const outletCtx = useOutletContext() || {}
   const { isDarkMode } = useTheme()
 
+  const resolvedUser = outletCtx.currentUser || currentUser
   const fromSource = searchParams.get('from') || ''
+  const isOfficebookOrigin = fromSource === 'officebook' || fromSource === 'cashbook'
   const currentTab = searchParams.get('tab') || 'overview'
 
   const [loading, setLoading] = useState(true)
@@ -265,10 +269,56 @@ export default function JobOrderDetail({ currentUser = null }) {
     return filteredExpenses.slice(start, start + pageSize)
   }, [filteredExpenses, safeExpensePage])
 
-  const outerPadding = isMobile ? '0 0 1.5rem' : '0 0 3rem'
+  const outerPadding = isOfficebookOrigin
+    ? (isMobile ? '12px 14px 84px' : '0')
+    : (isMobile ? '0 0 1.5rem' : '0 0 3rem')
+
+  const handleOfficebookNav = useCallback((dest, extraParams = {}) => {
+    if (dest === 'HOME' || dest === 'home' || dest === 'ledger') {
+      navigate('/officebook?tab=ledger')
+    } else if (dest === 'BOOKS' || dest === 'books') {
+      const bId = extraParams?.book || extraParams?.bookId
+      navigate(bId ? `/officebook?tab=books&book=${encodeURIComponent(bId)}` : '/officebook?tab=books')
+    } else if (dest === 'OVERVIEW' || dest === 'bank_dashboard') {
+      navigate('/officebook?tab=bank_dashboard')
+    } else if (dest === 'MORE' || dest === 'more') {
+      navigate(isMobile ? '/officebook?tab=more' : '/officebook?tab=ledger')
+    } else {
+      navigate(`/officebook?tab=${encodeURIComponent(dest)}`)
+    }
+  }, [navigate, isMobile])
+
+  const wrapWithShell = (content) => {
+    if (!isOfficebookOrigin) return content
+    return (
+      <AppShell
+        currentUser={resolvedUser}
+        isMobile={isMobile}
+        activeDestination="MORE"
+        activeTab="job_orders"
+        onSelectDestination={handleOfficebookNav}
+        onNavigate={handleOfficebookNav}
+        onQuickAdd={() => navigate('/officebook?tab=ledger')}
+        onRefresh={fetchData}
+        isRefreshing={loading}
+        isDarkMode={outletCtx.isDarkMode ?? isDarkMode}
+        onToggleTheme={outletCtx.onToggleTheme || (() => {})}
+        onOpenMembers={() => navigate('/accounting/users')}
+        onOpenRecycleBin={() => navigate('/officebook?tab=recycle_bin')}
+        topBarProps={{
+          currentUser: resolvedUser,
+          isDarkMode: outletCtx.isDarkMode ?? isDarkMode,
+          onToggleTheme: outletCtx.onToggleTheme,
+          onLogout: outletCtx.onLogout,
+        }}
+      >
+        {content}
+      </AppShell>
+    )
+  }
 
   if (loading && !job) {
-    return (
+    return wrapWithShell(
       <div className="erp-page-container erp-page-transition" style={{ width: '100%', maxWidth: '1600px', margin: '0 auto', boxSizing: 'border-box', padding: outerPadding }}>
         <SkeletonLoader rows={8} />
       </div>
@@ -276,7 +326,7 @@ export default function JobOrderDetail({ currentUser = null }) {
   }
 
   if (!job) {
-    return (
+    return wrapWithShell(
       <div className="erp-page-container erp-page-transition" style={{ width: '100%', maxWidth: '1600px', margin: '0 auto', padding: outerPadding, textAlign: 'center' }}>
         <p style={{ color: 'var(--text-muted, #8C8C8C)', marginBottom: '1rem' }}>Job Order not found or you do not have access to view it.</p>
         <PageHeaderButton icon={ArrowLeft} label="Go Back" onClick={handleBack} />
@@ -351,7 +401,7 @@ export default function JobOrderDetail({ currentUser = null }) {
     verticalAlign: 'middle',
   }
 
-  return (
+  return wrapWithShell(
     <div className="erp-page-container erp-page-transition" style={{ width: '100%', maxWidth: '1600px', margin: '0 auto', boxSizing: 'border-box', padding: outerPadding }}>
       {/* Header & Navigation */}
       <div
@@ -1162,7 +1212,7 @@ export default function JobOrderDetail({ currentUser = null }) {
             isOpen={editModalOpen}
             onClose={() => setEditModalOpen(false)}
             editingJob={fullJobForEdit || job}
-            currentUser={currentUser}
+            currentUser={resolvedUser}
             onSuccess={() => {
               setEditModalOpen(false)
               fetchData()
