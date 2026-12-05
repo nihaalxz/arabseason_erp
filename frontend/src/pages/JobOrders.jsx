@@ -4,7 +4,7 @@ import PlainFilterDropdown from '../components/common/PlainFilterDropdown'
 import PageHeaderButton from '../components/common/PageHeaderButton'
 import { CredAnimatedTabs } from '../components/cashbook/cred/CredAnimatedTabs'
 import CredSearchInput from '../components/cashbook/cred/CredSearchInput'
-import { useSearchParams } from 'react-router-dom'
+import { useSearchParams, useNavigate } from 'react-router-dom'
 import { useSettings } from '../contexts/SettingsContext'
 import { Clock, Paperclip, Download, Eye as LucideEye, ExternalLink, UploadCloud, FilePlus, X, RotateCcw, ChevronLeft, ChevronRight, Check } from 'lucide-react'
 import { Edit, Trash2, Plus, Eye, RefreshCw, AlertCircle, CreditCard, CheckCircle2, XCircle, UserPlus, User, FileText, ArrowUpDown, ArrowUp, ArrowDown, Briefcase, Layers, BookOpen, Folder } from '../components/icons'
@@ -165,6 +165,7 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
             : (hasJobsAccess ? 'orders' : (hasPlanningAccess ? 'planning' : 'orders'))))
 
   // Open detail modal automatically when navigated via notification (?jobId=<id>)
+  const navigate = useNavigate()
   const targetJobIdParam = searchParams.get('jobId')
   useEffect(() => {
     if (!targetJobIdParam) return
@@ -558,7 +559,6 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
   const [staffOptions, setStaffOptions] = useState([])
   const [descriptions, setDescriptions] = useState([''])
   const [customers, setCustomers] = useState([])
-  const [vendors, setVendors] = useState([])
   const [salespersons, setSalespersons] = useState([])
   const [isSalespersonModalOpen, setIsSalespersonModalOpen] = useState(false)
   const [newSalespersonForm, setNewSalespersonForm] = useState({ name: '', phone: '', email: '' })
@@ -620,13 +620,6 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
   // Full lookups loaded on-demand when opening the Create/Edit modal
   const fetchLookups = async () => {
     fetchFilterLookups()
-    try {
-      const vRes = await api.get('vendors/', { params: { nopage: 'true', lookup: 'true' } })
-      const data = vRes.data
-      setVendors(Array.isArray(data) ? data : (data.results || []))
-    } catch (err) {
-      console.error('Failed to fetch vendors', err)
-    }
     try {
       const tRes = await api.get('job-orders/titles/')
       setJobTitles(tRes.data || [])
@@ -1236,9 +1229,9 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
         petty_cash_account: advanceVal > 0 && formData.account_type === 'petty_cash' ? formData.account_id : null,
         salesperson: formData.salesperson ? formData.salesperson : null,
         salesperson_name: formData.salesperson_name || '',
-        assigned_to: formData.assigned_to ? formData.assigned_to : (isAdmin ? (currentUser?.id || null) : null)
+        assigned_to: formData.assigned_to ? formData.assigned_to : (isAdmin ? (currentUser?.id || null) : null),
+        vendor: editingJob ? (editingJob.vendor || null) : null
       }
-      if (payload.vendor === '') payload.vendor = null
 
       if (editingJob) {
         const response = await api.put(`job-orders/${editingJob.id}/`, payload)
@@ -1937,7 +1930,7 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
                         <tr
                           key={job.id}
                           className="cred-table-row"
-                          onClick={() => setSelectedJobForDetail(job)}
+                          onClick={() => navigate(`/jobs/${job.id}`)}
                           style={{ borderBottom: '1px solid var(--border, #E4E4E4)', cursor: 'pointer', transition: 'background-color 0.15s ease' }}
                         >
                           <td style={{ padding: '10px 12px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
@@ -2006,7 +1999,7 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
                               <button
                                 type="button"
                                 className="cred-icon-action-btn"
-                                onClick={() => setSelectedJobForDetail(job)}
+                                onClick={() => navigate(`/jobs/${job.id}`)}
                                 title="View Details"
                                 aria-label="View Details"
                                 style={{ background: 'none', border: 'none', width: '28px', height: '28px', padding: 0, color: 'var(--text-muted, #8C8C8C)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '6px' }}
@@ -2067,7 +2060,7 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
                     <div
                       key={job.id}
                       className="mobile-entity-card clickable-card"
-                      onClick={() => setSelectedJobForDetail(job)}
+                      onClick={() => navigate(`/jobs/${job.id}`)}
                       style={{ marginBottom: '0.75rem', cursor: 'pointer' }}
                     >
                       <div className="mobile-card-header">
@@ -2481,7 +2474,7 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
                               key={job.id}
                               className="cred-table-row"
                               style={{ borderBottom: '1px solid var(--border, #E4E4E4)', cursor: 'pointer', transition: 'background-color 0.15s ease' }}
-                              onClick={() => setSelectedJobForDetail(job)}
+                              onClick={() => navigate(`/jobs/${job.id}`)}
                             >
                               {/* Contract ID (Plain text, weight 500, tabular-nums) */}
                               <td style={{ padding: '10px 12px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
@@ -2621,7 +2614,7 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
                                       }}
                                       onClick={(e) => {
                                         e.stopPropagation()
-                                        setSelectedJobForDetail(job)
+                                        navigate(`/jobs/${job.id}`)
                                       }}
                                       title="View Job Order & Contract Details"
                                       aria-label="View Details"
@@ -2781,7 +2774,7 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
                                       }}
                                       onClick={(e) => {
                                         e.stopPropagation()
-                                        setSelectedJobForDetail(job)
+                                        navigate(`/jobs/${job.id}`)
                                       }}
                                       title="View Job Order & Contract Details"
                                       aria-label="View Details"
@@ -2945,7 +2938,7 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
                           <div 
                             key={job.id} 
                             className="mobile-entity-card clickable-card"
-                            onClick={() => setSelectedJobForDetail(job)}
+                            onClick={() => navigate(`/jobs/${job.id}`)}
                             style={{ marginBottom: '0.75rem', cursor: 'pointer' }}
                           >
                             <div className="mobile-card-header">
@@ -3027,7 +3020,7 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
                                       display: 'inline-flex',
                                       alignItems: 'center'
                                     }}
-                                    onClick={() => setSelectedJobForDetail(job)}
+                                    onClick={() => navigate(`/jobs/${job.id}`)}
                                     title="View Details"
                                   >
                                     <LucideEye size={14} />
@@ -3092,7 +3085,7 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
                                   <button 
                                     type="button"
                                     style={{ background: 'none', border: 'none', padding: '4px', color: 'var(--text-muted, #8C8C8C)', cursor: 'pointer' }}
-                                    onClick={() => setSelectedJobForDetail(job)}
+                                    onClick={() => navigate(`/jobs/${job.id}`)}
                                     title="View Details"
                                   >
                                     <LucideEye size={14} />
@@ -3336,8 +3329,8 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
               </Field>
             </div>
 
-            {/* 3. Customer (required) with small "+ New" link & Vendor side by side */}
-            <div>
+            {/* 3. Customer (required, full width) with small "+ New" link */}
+            <div style={{ gridColumn: '1 / -1' }}>
               <Field
                 label="Customer"
                 required
@@ -3392,33 +3385,6 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
                     Carried forward prior balance: {formatCurrency(editingJob.prior_balance)}
                   </div>
                 )}
-              </Field>
-            </div>
-
-            <div>
-              <Field label="Vendor">
-                <Select
-                  isClearable
-                  options={vendors.map(v => ({
-                    label: v.company_name ? `${v.name} (${v.company_name})` : v.name,
-                    value: v.id
-                  }))}
-                  value={formData.vendor ? {
-                    label: (() => {
-                      const v = vendors.find(x => String(x.id) === String(formData.vendor))
-                      return v ? (v.company_name ? `${v.name} (${v.company_name})` : v.name) : ''
-                    })(),
-                    value: formData.vendor
-                  } : null}
-                  onChange={(selected) => setFormData({ ...formData, vendor: selected ? selected.value : '' })}
-                  noOptionsMessage={() => 'No vendors found'}
-                  components={{ Option: CredOption }}
-                  styles={credSelectStyles}
-                  classNamePrefix="cred-react-select"
-                  menuPosition="fixed"
-                  menuPortalTarget={typeof document !== 'undefined' ? document.body : null}
-                  placeholder="Select vendor..."
-                />
               </Field>
             </div>
 

@@ -1340,6 +1340,13 @@ class JobOrderViewSet(viewsets.ModelViewSet):
 
         return Response(JobOrderSerializer(job, context={'request': request}).data)
 
+    @action(detail=True, methods=['get'], url_path='financial-details')
+    def financial_details(self, request, pk=None):
+        """Return full financial breakdown, linked vendors, expenses, and receipts for a job order."""
+        from .serializers import build_job_order_financial_details
+        job = self.get_object()
+        return Response(build_job_order_financial_details(job, request=request))
+
     @staticmethod
     def _requires_assigner_cancellation_approval(job, user):
         """Return True when someone other than the assigner attempts to cancel an assigned job order."""
@@ -1721,7 +1728,21 @@ class ExpenseViewSet(viewsets.ModelViewSet):
         return super().list(request, *args, **kwargs)
 
     def get_queryset(self):
-        queryset = Expense.objects.all().select_related('vendor', 'job_order', 'created_by').order_by('-date', '-created_at', '-id')
+        queryset = Expense.objects.all().select_related('vendor', 'job_order', 'created_by').annotate(
+            linked_paid=Coalesce(
+                Sum(
+                    'cashbook_entries__amount',
+                    filter=Q(cashbook_entries__entry_type='out') & ~Q(cashbook_entries__approval_status='rejected'),
+                ),
+                Decimal('0.00'),
+                output_field=DecimalField(),
+            ),
+            linked_cb_count=Count(
+                'cashbook_entries',
+                filter=Q(cashbook_entries__entry_type='out') & ~Q(cashbook_entries__approval_status='rejected'),
+                distinct=True,
+            ),
+        ).order_by('-date', '-created_at', '-id')
         if not is_admin_user(self.request.user):
             queryset = queryset.filter(
                 Q(created_by=self.request.user) |
@@ -1761,16 +1782,47 @@ class ExpenseViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'], url_path='summary')
     def summary(self, request):
+        # Compute paid totals cleanly without nested aggregates
         qs = self.get_queryset()
-        total_amount = qs.aggregate(tot=Coalesce(Sum('amount'), Decimal('0'), output_field=DecimalField()))['tot']
-        categories = qs.values('category').annotate(
-            total=Coalesce(Sum('amount'), Decimal('0'), output_field=DecimalField()),
-            count=Count('id')
-        ).order_by('-total')
+        exp_rows = list(qs.values('id', 'category', 'type', 'amount'))
+        exp_ids = [r['id'] for r in exp_rows]
+        cb_paid_map = {}
+        if exp_ids:
+            for row in (
+                CashBookEntry.objects.filter(
+                    expense_id__in=exp_ids,
+                    entry_type='out',
+                )
+                .exclude(approval_status='rejected')
+                .values('expense_id')
+                .annotate(tot=Coalesce(Sum('amount'), Decimal('0'), output_field=DecimalField()))
+            ):
+                cb_paid_map[row['expense_id']] = float(row['tot'] or 0)
+
+        total_paid = 0.0
+        total_billed = 0.0
+        cat_map = {}
+        for r in exp_rows:
+            billed = float(r['amount'] or 0)
+            total_billed += billed
+            is_vb = (r['type'] or '').strip().lower() == 'vendor bill'
+            if r['id'] in cb_paid_map or is_vb:
+                paid = cb_paid_map.get(r['id'], 0.0)
+            else:
+                paid = billed
+            total_paid += paid
+            cat = r['category'] or 'General'
+            if cat not in cat_map:
+                cat_map[cat] = {'category': cat, 'total': 0.0, 'count': 0}
+            cat_map[cat]['total'] += paid
+            cat_map[cat]['count'] += 1
+
+        categories = sorted(cat_map.values(), key=lambda x: x['total'], reverse=True)
         return Response({
-            'total_amount': float(total_amount),
-            'total_count': qs.count(),
-            'categories': list(categories)
+            'total_amount': round(total_paid, 2),
+            'total_billed': round(total_billed, 2),
+            'total_count': len(exp_rows),
+            'categories': categories,
         })
 
 class PaymentRequestViewSet(viewsets.ModelViewSet):

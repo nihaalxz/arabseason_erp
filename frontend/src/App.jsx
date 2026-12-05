@@ -4,13 +4,13 @@ import DashboardLayout from './components/layout/DashboardLayout'
 import Login from './pages/Login'
 
 // Code-split all sub-pages for minimal initial bundle size & fast loading
-const Dashboard = lazy(() => import('./pages/Dashboard'))
 const AccountingDashboard = lazy(() => import('./pages/AccountingDashboard'))
 const Customers = lazy(() => import('./pages/Customers'))
 const CustomerDetail = lazy(() => import('./pages/CustomerDetail'))
 const Vendors = lazy(() => import('./pages/Vendors'))
 const VendorDetail = lazy(() => import('./pages/VendorDetail'))
 const JobOrders = lazy(() => import('./pages/JobOrders'))
+const JobOrderDetail = lazy(() => import('./pages/JobOrderDetail'))
 const Expenses = lazy(() => import('./pages/Expenses'))
 const Estimations = lazy(() => import('./pages/Estimations'))
 const EstimateBuilder = lazy(() => import('./pages/EstimateBuilder'))
@@ -22,7 +22,6 @@ const UserManagement = lazy(() => import('./pages/UserManagement'))
 const Cashbook = lazy(() => import('./pages/Cashbook'))
 const Banks = lazy(() => import('./pages/Banks'))
 const Invoices = lazy(() => import('./pages/Invoices'))
-const Enquiries = lazy(() => import('./pages/Enquiries'))
 const InvoiceBuilder = lazy(() => import('./pages/InvoiceBuilder'))
 const Quotations = lazy(() => import('./pages/Quotations'))
 const QuotationBuilder = lazy(() => import('./pages/QuotationBuilder'))
@@ -39,7 +38,7 @@ import { ModuleProvider, useModule } from './contexts/ModuleContext'
 import { WorkspaceProvider } from './contexts/WorkspaceContext'
 import ErrorBoundary from './components/common/ErrorBoundary'
 import RouteGuard from './components/common/RouteGuard'
-import { canAccessPermission, isUserAdmin } from './constants/permissions'
+import { canAccessPermission, isUserAdmin, getUserInitialRoute } from './constants/permissions'
 
 // Lightweight fallback loader during route transitions
 const PageLoader = () => (
@@ -61,22 +60,13 @@ const PageLoader = () => (
   </div>
 )
 
-// Legacy ERP route redirector: preserves full path and query string with replace
-const RedirectToAccounting = () => {
-  const location = useLocation()
-  return <Navigate to={`/accounting${location.pathname}${location.search}`} replace />
-}
-
 // Redirect /recycle-bin to the recycle bin of user's active module
 const RedirectToActiveRecycleBin = () => {
   const { activeModule } = useModule()
-  if (activeModule === 'accounting') {
-    return <Navigate to="/accounting/recycle-bin" replace />
+  if (activeModule === 'officebook') {
+    return <Navigate to="/officebook?tab=recycle_bin" replace />
   }
-  if (activeModule === 'cashbook') {
-    return <Navigate to="/cashbook?tab=recycle_bin" replace />
-  }
-  return <Navigate to="/erp/recycle-bin" replace />
+  return <Navigate to="/accounting/recycle-bin" replace />
 }
 
 function App() {
@@ -265,11 +255,7 @@ function App() {
                 )
               }
             >
-              <Route index element={
-                <RouteGuard permission="dashboard" currentUser={currentUser}>
-                  <Dashboard />
-                </RouteGuard>
-              } />
+              <Route index element={<Navigate to={getUserInitialRoute(currentUser)} replace />} />
 
               {/* Accounting Module Root & Sections */}
               <Route path="accounting" element={
@@ -327,10 +313,15 @@ function App() {
                   <QuotationBuilder />
                 </RouteGuard>
               } />
-              <Route path="accounting/banks" element={<Navigate to="/cashbook?tab=bank_accounts" replace />} />
+              <Route path="accounting/banks" element={<Navigate to="/officebook?tab=bank_accounts" replace />} />
               <Route path="accounting/settings" element={
                 <RouteGuard permission="accounting_settings" currentUser={currentUser}>
                   <Settings mode="accounting" />
+                </RouteGuard>
+              } />
+              <Route path="accounting/users" element={
+                <RouteGuard adminOnly currentUser={currentUser}>
+                  <UserManagement />
                 </RouteGuard>
               } />
               <Route path="accounting/recycle-bin" element={
@@ -339,15 +330,15 @@ function App() {
                 </RouteGuard>
               } />
 
-              {/* ERP Operations Routes */}
-              <Route path="enquiries" element={
-                <RouteGuard permission="enquiries" currentUser={currentUser}>
-                  <Enquiries currentUser={currentUser} />
-                </RouteGuard>
-              } />
+              {/* Accounting Operations (Job Orders & Delivery Notes) */}
               <Route path="jobs" element={
                 <RouteGuard permission={['jobs', 'planning']} currentUser={currentUser}>
                   <JobOrders currentUser={currentUser} />
+                </RouteGuard>
+              } />
+              <Route path="jobs/:id" element={
+                <RouteGuard permission={['jobs', 'planning', 'cashbook', 'officebook', 'cash_staff', 'expenses', 'labour', 'accounting']} currentUser={currentUser}>
+                  <JobOrderDetail currentUser={currentUser} />
                 </RouteGuard>
               } />
 
@@ -402,9 +393,9 @@ function App() {
                 </RouteGuard>
               } />
 
-              {/* Cashbook Module */}
-              <Route path="cashbook" element={
-                <RouteGuard moduleId="cashbook" currentUser={currentUser}>
+              {/* Office Book Module */}
+              <Route path="officebook" element={
+                <RouteGuard moduleId="officebook" currentUser={currentUser}>
                   <Cashbook currentUser={currentUser} />
                 </RouteGuard>
               } />
@@ -415,23 +406,15 @@ function App() {
                   <Reports />
                 </RouteGuard>
               } />
+              {/* HR & Payroll */}
+              <Route path="hr" element={<Navigate to="/salary" replace />} />
               <Route path="salary" element={
                 <RouteGuard permission="salary" currentUser={currentUser}>
                   <Salary />
                 </RouteGuard>
               } />
 
-              {/* System & Administration */}
-              <Route path="settings" element={
-                <RouteGuard permission="settings" currentUser={currentUser}>
-                  <Settings mode="erp" />
-                </RouteGuard>
-              } />
-              <Route path="users" element={
-                <RouteGuard adminOnly currentUser={currentUser}>
-                  <UserManagement />
-                </RouteGuard>
-              } />
+              {/* Search & Active Recycle Bin */}
               <Route path="search" element={
                 <RouteGuard currentUser={currentUser}>
                   <SearchResults />
@@ -442,25 +425,6 @@ function App() {
                   <RedirectToActiveRecycleBin />
                 </RouteGuard>
               } />
-              <Route path="erp/recycle-bin" element={
-                <RouteGuard moduleId="erp" permission="dashboard" currentUser={currentUser}>
-                  <RecycleBin module="erp" currentUser={currentUser} />
-                </RouteGuard>
-              } />
-
-              {/* Legacy ERP Route Redirects to Accounting */}
-              <Route path="customers" element={<RedirectToAccounting />} />
-              <Route path="vendors" element={<RedirectToAccounting />} />
-              <Route path="quotations" element={<RedirectToAccounting />} />
-              <Route path="quotations/new" element={<RedirectToAccounting />} />
-              <Route path="quotations/:id/edit" element={<RedirectToAccounting />} />
-              <Route path="estimations" element={<RedirectToAccounting />} />
-              <Route path="estimations/new" element={<RedirectToAccounting />} />
-              <Route path="estimations/:id/edit" element={<RedirectToAccounting />} />
-              <Route path="payments" element={<Navigate to="/accounting" replace />} />
-              <Route path="payment-requests" element={<Navigate to="/accounting" replace />} />
-              <Route path="expenses" element={<Navigate to="/accounting" replace />} />
-              <Route path="banks" element={<Navigate to="/cashbook?tab=bank_accounts" replace />} />
 
               {/* Wildcard Fallback */}
               <Route path="*" element={<Navigate to="/" replace />} />

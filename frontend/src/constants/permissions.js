@@ -3,13 +3,15 @@
  */
 
 export const PERMISSIONS = {
-  // ── ERP Operations ──
-  ERP_DASHBOARD: 'dashboard',
+  // ── Office Book Module ──
+  OFFICEBOOK_SHELF: 'cashbook',
+  CASHBOOK_SHELF: 'cashbook',
+  EXPENSES: 'expenses',
+  LABOUR: 'labour',
   ENQUIRIES: 'enquiries',
-  JOB_ORDERS: 'jobs',
   PROJECT_PLANNING: 'planning',
-  DELIVERY_NOTES: 'delivery_notes',
-  ERP_SETTINGS: 'settings',
+  BANKS: 'banks',
+  RECYCLE_BIN: 'recycle_bin',
 
   // ── Accounting Module ──
   ACCOUNTING_DASHBOARD: 'accounting',
@@ -19,36 +21,36 @@ export const PERMISSIONS = {
   QUOTATIONS: 'quotations',
   INVOICES: 'invoices',
   CREDIT_NOTES: 'credit_notes',
-  SALARY: 'salary',
+  JOB_ORDERS: 'jobs',
+  DELIVERY_NOTES: 'delivery_notes',
   REPORTS: 'reports',
   ACCOUNTING_SETTINGS: 'accounting_settings',
 
-  // ── Cashbook Module ──
-  CASHBOOK_SHELF: 'cashbook',
-  EXPENSES: 'expenses',
-  LABOUR: 'labour',
-  BANKS: 'banks',
-  RECYCLE_BIN: 'recycle_bin',
+  // ── HR Module ──
+  SALARY: 'salary',
 }
 
 export const MODULE_PERMISSION_GROUPS = [
   {
-    moduleId: 'erp',
-    title: 'ERP Operations',
-    description: 'Core CRM, Operations, Project Planning & Fulfillment',
+    moduleId: 'officebook',
+    title: 'Office Book & Operations',
+    description: 'Office Books, Petty Cash, Enquiries, Planning, Expenses & Labour',
     permissions: [
-      { key: 'dashboard', label: 'ERP Dashboard', description: 'Access main ERP overview and activity', defaultRoute: '/' },
-      { key: 'enquiries', label: 'Enquiries & CRM', description: 'Manage client inquiries, leads & RFQs', defaultRoute: '/enquiries' },
-      { key: 'jobs', label: 'Job Orders', description: 'Create and track production job orders', defaultRoute: '/jobs' },
-      { key: 'planning', label: 'Project Planning', description: 'Manage project schedule, gantt and tasks', defaultRoute: '/jobs?tab=planning' },
-      { key: 'delivery_notes', label: 'Delivery Notes', description: 'Generate delivery challans and dispatch notes', defaultRoute: '/delivery-notes' },
-      { key: 'settings', label: 'ERP Settings', description: 'System configurations and form field setups', defaultRoute: '/settings' },
+      { key: 'cashbook', label: 'Office Book View', description: 'Access Office Book module and ledger overview', defaultRoute: '/officebook' },
+      { key: 'cash_staff', label: 'Cash Staff (Restricted)', description: 'Restrict user to own petty cash allowance & expense entries', defaultRoute: '/officebook' },
+      { key: 'expenses', label: 'Company Expenses', description: 'View and manage company expenses', defaultRoute: '/officebook?tab=expenses' },
+      { key: 'labour', label: 'Labour Payments', description: 'Manage worker and labour costs', defaultRoute: '/officebook?tab=labour' },
+      { key: 'salesmen', label: 'Salesmen Ledger', description: 'View sales representatives, deal tracking and commission statements', defaultRoute: '/officebook?tab=salesmen' },
+      { key: 'enquiries', label: 'Enquiries & CRM', description: 'Manage client inquiries, leads & RFQs', defaultRoute: '/officebook?tab=enquiries' },
+      { key: 'planning', label: 'Project Planning', description: 'Manage project schedule, gantt and tasks', defaultRoute: '/officebook?tab=planning' },
+      { key: 'banks', label: 'Bank & Cash Accounts', description: 'Manage company bank and petty cash accounts', defaultRoute: '/officebook?tab=bank_accounts' },
+      { key: 'recycle_bin', label: 'Office Book Recycle Bin', description: 'View and restore deleted Office Book items', defaultRoute: '/officebook?tab=recycle_bin' },
     ]
   },
   {
     moduleId: 'accounting',
     title: 'Accounting & Sales',
-    description: 'Invoicing, Billing, Customer & Vendor Balances, Financials',
+    description: 'Invoicing, Billing, Job Orders, Delivery Notes, Balances & Financials',
     permissions: [
       { key: 'accounting', label: 'Accounting Dashboard', description: 'Accounting overview, metrics and KPI stats', defaultRoute: '/accounting' },
       { key: 'customers', label: 'Customers', description: 'Customer directory, statements and balances', defaultRoute: '/accounting/customers' },
@@ -57,23 +59,18 @@ export const MODULE_PERMISSION_GROUPS = [
       { key: 'quotations', label: 'Quotations', description: 'Create and issue client price quotations', defaultRoute: '/accounting/quotations' },
       { key: 'invoices', label: 'Tax Invoices', description: 'Issue VAT tax invoices and payment tracking', defaultRoute: '/invoices' },
       { key: 'credit_notes', label: 'Credit Notes', description: 'Generate customer returns and credit notes', defaultRoute: '/credit-notes' },
-      { key: 'salary', label: 'Salary & Payroll', description: 'Staff payroll, salary vouchers and timesheets', defaultRoute: '/salary' },
+      { key: 'jobs', label: 'Job Orders', description: 'Create and track production job orders', defaultRoute: '/jobs' },
+      { key: 'delivery_notes', label: 'Delivery Notes', description: 'Generate delivery challans and dispatch notes', defaultRoute: '/delivery-notes' },
       { key: 'reports', label: 'Financial Reports', description: 'Ledgers, trial balances, statements and cash flows', defaultRoute: '/reports' },
-      { key: 'accounting_settings', label: 'Accounting Settings', description: 'Tax configurations, bank accounts and currency', defaultRoute: '/accounting/settings' },
+      { key: 'accounting_settings', label: 'Accounting Settings', description: 'Tax configurations, bank accounts and workspace settings', defaultRoute: '/accounting/settings' },
     ]
   },
   {
-    moduleId: 'cashbook',
-    title: 'Cashbook & Petty Cash',
-    description: 'Petty Cash Accounts, Expenses, Transfers & Allowances',
+    moduleId: 'hr',
+    title: 'HR & Payroll',
+    description: 'Employee Salaries, Payroll Vouchers & Timesheets',
     permissions: [
-      { key: 'cashbook', label: 'Cashbook View', description: 'Access cashbook module and ledger overview', defaultRoute: '/cashbook' },
-      { key: 'cash_staff', label: 'Cash Staff (Restricted)', description: 'Restrict user to own petty cash allowance & expense entries', defaultRoute: '/cashbook' },
-      { key: 'expenses', label: 'Company Expenses', description: 'View and manage company expenses', defaultRoute: '/cashbook?tab=expenses' },
-      { key: 'labour', label: 'Labour Payments', description: 'Manage worker and labour costs', defaultRoute: '/cashbook?tab=labour' },
-      { key: 'salesmen', label: 'Salesmen Ledger', description: 'View sales representatives, deal tracking and commission statements', defaultRoute: '/cashbook?tab=salesmen' },
-      { key: 'banks', label: 'Bank & Cash Accounts', description: 'Manage company bank and petty cash accounts', defaultRoute: '/cashbook?tab=bank_accounts' },
-      { key: 'recycle_bin', label: 'Cashbook Recycle Bin', description: 'View and restore deleted cashbook items', defaultRoute: '/cashbook?tab=recycle_bin' },
+      { key: 'salary', label: 'Salary & Payroll', description: 'Staff payroll, salary vouchers and timesheets', defaultRoute: '/salary' },
     ]
   }
 ]
@@ -165,8 +162,8 @@ export const canAccessPermission = (user, permissionKey) => {
   if (!permissionKey) return true
   const key = String(permissionKey).toLowerCase()
 
-  if (key === 'cashbook') {
-    return list.includes('cashbook') || isUserCashStaff(user)
+  if (key === 'cashbook' || key === 'officebook') {
+    return list.includes('cashbook') || list.includes('officebook') || isUserCashStaff(user)
   }
 
   if (key === 'cash_staff' || key === 'cashbook_staff') {
@@ -181,12 +178,13 @@ export const canAccessPermission = (user, permissionKey) => {
 }
 
 /**
- * Check if user has access to at least one page in a top-level module (erp, accounting, cashbook)
+ * Check if user has access to at least one page in a top-level module (officebook, accounting, hr)
  */
 export const hasModuleAccess = (user, moduleId) => {
   if (!user) return false
   if (isUserAdmin(user)) return true
-  const mod = moduleId ? moduleId.toLowerCase() : ''
+  let mod = moduleId ? moduleId.toLowerCase() : ''
+  if (mod === 'cashbook') mod = 'officebook'
 
   const group = MODULE_PERMISSION_GROUPS.find(g => g.moduleId.toLowerCase() === mod)
   if (!group) return false
@@ -199,15 +197,17 @@ export const hasModuleAccess = (user, moduleId) => {
  */
 export const getFirstAccessibleRoute = (user, moduleId) => {
   if (!user) return '/login'
-  const group = MODULE_PERMISSION_GROUPS.find(g => g.moduleId.toLowerCase() === moduleId.toLowerCase())
-  if (!group) return '/'
+  let mod = moduleId ? moduleId.toLowerCase() : ''
+  if (mod === 'cashbook') mod = 'officebook'
+  const group = MODULE_PERMISSION_GROUPS.find(g => g.moduleId.toLowerCase() === mod)
+  if (!group) return '/officebook'
 
   if (isUserAdmin(user)) {
-    return group.permissions[0]?.defaultRoute || '/'
+    return group.permissions[0]?.defaultRoute || '/officebook'
   }
 
   const allowed = group.permissions.find(p => canAccessPermission(user, p.key))
-  return allowed ? allowed.defaultRoute : '/'
+  return allowed ? allowed.defaultRoute : '/officebook'
 }
 
 /**
@@ -215,16 +215,16 @@ export const getFirstAccessibleRoute = (user, moduleId) => {
  */
 export const getUserInitialRoute = (user) => {
   if (!user) return '/login'
-  if (isUserAdmin(user)) return '/'
+  if (isUserAdmin(user)) return '/officebook'
 
-  if (hasModuleAccess(user, 'erp')) {
-    return getFirstAccessibleRoute(user, 'erp')
+  if (hasModuleAccess(user, 'officebook')) {
+    return getFirstAccessibleRoute(user, 'officebook')
   }
   if (hasModuleAccess(user, 'accounting')) {
     return getFirstAccessibleRoute(user, 'accounting')
   }
-  if (hasModuleAccess(user, 'cashbook')) {
-    return getFirstAccessibleRoute(user, 'cashbook')
+  if (hasModuleAccess(user, 'hr')) {
+    return getFirstAccessibleRoute(user, 'hr')
   }
-  return '/'
+  return '/officebook'
 }

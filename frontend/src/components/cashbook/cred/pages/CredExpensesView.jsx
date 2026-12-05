@@ -212,22 +212,35 @@ const CredExpensesView = ({
   const [categoryFilter, setCategoryFilter] = useState('All'); // 'All' | 'Project' | 'Salary' | 'Company' | 'Venture' | 'Other'
   const [searchQuery, setSearchQuery] = useState('');
 
+  const getPaidAmt = (exp) => {
+    if (exp?.paid_amount !== undefined && exp?.paid_amount !== null) {
+      return parseFloat(exp.paid_amount) || 0;
+    }
+    return parseFloat(exp?.amount || 0) || 0;
+  };
+  const getBilledAmt = (exp) => parseFloat(exp?.billed_amount ?? exp?.amount ?? 0) || 0;
+
   const handleExportPDF = () => {
-    const cols = ['DATE', 'CATEGORY', 'DESCRIPTION / DETAILS', 'JOB / PROJECT', 'MODE', 'AMOUNT (SAR)'];
-    const rowsData = (filteredExpenses || expenses || []).map(exp => [
-      exp.date ? new Date(exp.date).toLocaleDateString('en-US') : '---',
-      exp.category || 'General',
-      exp.description || exp.remarks || '---',
-      exp.job_order_title || exp.job_order || '---',
-      exp.payment_mode || 'Cash',
-      Number(exp.amount || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-    ]);
-    const totalAmount = (filteredExpenses || expenses || []).reduce((sum, e) => sum + (parseFloat(e.amount) || 0), 0);
-    const totals = ['TOTAL EXPENSES', '', '', '', `${(filteredExpenses || expenses || []).length} items`, formatCurrency(totalAmount)];
+    const cols = ['DATE', 'CATEGORY', 'DESCRIPTION / DETAILS', 'JOB / PROJECT', 'MODE', 'PAID (SAR)'];
+    const rowsData = (filteredExpenses || expenses || []).map(exp => {
+      const paidVal = getPaidAmt(exp);
+      const billedVal = getBilledAmt(exp);
+      const amtStr = Number(paidVal).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      return [
+        exp.date ? new Date(exp.date).toLocaleDateString('en-US') : '---',
+        exp.category || 'General',
+        exp.description || exp.remarks || '---',
+        exp.job_order_title || exp.job_order || '---',
+        exp.payment_mode || 'Cash',
+        billedVal > paidVal + 0.005 ? `${amtStr} (Billed ${Number(billedVal).toLocaleString('en-US', { minimumFractionDigits: 2 })})` : amtStr
+      ];
+    });
+    const totalAmount = (filteredExpenses || expenses || []).reduce((sum, e) => sum + getPaidAmt(e), 0);
+    const totals = ['TOTAL PAID', '', '', '', `${(filteredExpenses || expenses || []).length} items`, formatCurrency(totalAmount)];
 
     exportTableToPdf({
       title: 'Company Expenses Statement',
-      subtitle: `Arab Season Contracting • ${categoryFilter !== 'All' ? categoryFilter : 'All Expenses'} • Total: ${formatCurrency(totalAmount)}`,
+      subtitle: `Arab Season Contracting • ${categoryFilter !== 'All' ? categoryFilter : 'All Expenses'} • Total Paid: ${formatCurrency(totalAmount)}`,
       columns: cols,
       rows: rowsData,
       totals,
@@ -237,6 +250,7 @@ const CredExpensesView = ({
   };
 
   const handlePrintRowVoucher = (exp) => {
+    const paidVal = getPaidAmt(exp);
     const voucherPayload = {
       voucherType: 'EXPENSE PAYMENT VOUCHER',
       voucherNo: exp.voucher_no || `EXP-${exp.id}`,
@@ -244,7 +258,7 @@ const CredExpensesView = ({
       payeeName: exp.vendor_name || exp.party_name || exp.paid_to || exp.category || 'Vendor / Payee',
       payeeRole: exp.vendor_name ? 'Vendor' : 'Payee / Contractor',
       payeePhone: exp.payee_phone || exp.vendor_phone || '',
-      amount: exp.amount,
+      amount: paidVal,
       paymentMode: exp.payment_mode || 'Cash',
       referenceNo: exp.reference_no || exp.ref_no || '',
       jobOrder: exp.job_order_title || exp.job_order || '',
@@ -254,8 +268,8 @@ const CredExpensesView = ({
         {
           item: exp.category + (exp.remarks || exp.description ? ` (${exp.remarks || exp.description})` : ''),
           qty: '1',
-          rate: exp.amount,
-          amount: exp.amount
+          rate: paidVal,
+          amount: paidVal
         }
       ]
     };
@@ -275,9 +289,9 @@ const CredExpensesView = ({
     });
   }, [expenses]);
 
-  // 2. Computed KPI Card metrics
+  // 2. Computed KPI Card metrics (using actual paid outflow)
   const totalExpensesAmount = useMemo(() => {
-    return deduplicatedExpenses.reduce((acc, curr) => acc + (parseFloat(curr.amount) || 0), 0);
+    return deduplicatedExpenses.reduce((acc, curr) => acc + getPaidAmt(curr), 0);
   }, [deduplicatedExpenses]);
 
   const projectExpenses = useMemo(() => {
@@ -297,7 +311,7 @@ const CredExpensesView = ({
     });
   }, [deduplicatedExpenses]);
   const projectExpensesAmount = useMemo(() => {
-    return projectExpenses.reduce((acc, curr) => acc + (parseFloat(curr.amount) || 0), 0);
+    return projectExpenses.reduce((acc, curr) => acc + getPaidAmt(curr), 0);
   }, [projectExpenses]);
 
   const salaryCompanyExpenses = useMemo(() => {
@@ -312,7 +326,7 @@ const CredExpensesView = ({
     });
   }, [deduplicatedExpenses]);
   const salaryCompanyExpensesAmount = useMemo(() => {
-    return salaryCompanyExpenses.reduce((acc, curr) => acc + (parseFloat(curr.amount) || 0), 0);
+    return salaryCompanyExpenses.reduce((acc, curr) => acc + getPaidAmt(curr), 0);
   }, [salaryCompanyExpenses]);
 
   const now = new Date();
@@ -321,7 +335,7 @@ const CredExpensesView = ({
     return deduplicatedExpenses.filter(e => (e.date || '').startsWith(currentMonthPrefix));
   }, [deduplicatedExpenses, currentMonthPrefix]);
   const thisMonthExpensesAmount = useMemo(() => {
-    return thisMonthExpenses.reduce((acc, curr) => acc + (parseFloat(curr.amount) || 0), 0);
+    return thisMonthExpenses.reduce((acc, curr) => acc + getPaidAmt(curr), 0);
   }, [thisMonthExpenses]);
 
   // Helper: Match single category
@@ -849,18 +863,26 @@ const CredExpensesView = ({
                               ) : null}
                             </div>
 
-                            {/* Right: Amount in red + Quiet delete icon */}
+                            {/* Right: Actual Paid Amount in red + billed/due sublabel if partial + Quiet delete icon */}
                             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
-                              <div style={{
-                                textAlign: 'right',
-                                fontSize: '14px',
-                                fontWeight: 600,
-                                color: 'var(--danger, #dc2626)',
-                                fontVariantNumeric: 'tabular-nums',
-                                whiteSpace: 'nowrap'
-                              }}>
-                                -<Money value={item.amount} style={{ color: 'var(--danger, #dc2626)' }} />
-                              </div>
+                              {(() => {
+                                const paidVal = getPaidAmt(item);
+                                const billedVal = getBilledAmt(item);
+                                const dueVal = Math.max(0, billedVal - paidVal);
+                                const isPartialOrUnpaid = billedVal > paidVal + 0.005;
+                                return (
+                                  <div style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                                    <div style={{ fontSize: '14px', fontWeight: 600, color: paidVal > 0 ? 'var(--danger, #dc2626)' : 'var(--text-muted, #64748b)' }}>
+                                      {paidVal > 0 ? '-' : ''}<Money value={paidVal} style={{ color: paidVal > 0 ? 'var(--danger, #dc2626)' : 'var(--text-muted, #64748b)' }} />
+                                    </div>
+                                    {isPartialOrUnpaid && (
+                                      <div style={{ fontSize: '10px', color: 'var(--text-muted, #64748b)' }}>
+                                        Billed {Number(billedVal).toLocaleString()} · Due {Number(dueVal).toLocaleString()}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })()}
                               <CredRowIconButton
                                 title="Print Payment Voucher (with Signatures)"
                                 ariaLabel="Print Payment Voucher"
@@ -1083,18 +1105,33 @@ const CredExpensesView = ({
                             <CredChannelCell channel={payMethod} account={channelAccount} />
                           </td>
 
-                          {/* Amount (Negative red expense - amounts stay as they are) */}
+                          {/* Amount (shows actual paid amount + billed/due breakdown when partial/unpaid) */}
                           <td style={{ padding: '0.75rem 1rem', textAlign: 'right', whiteSpace: 'nowrap' }}>
-                            <span 
-                              style={{
-                                fontSize: '0.96rem',
-                                fontWeight: 800,
-                                color: 'var(--danger, #dc2626)',
-                                letterSpacing: '-0.01em'
-                              }}
-                            >
-                              - <Money value={item.amount} style={{ color: 'var(--danger, #dc2626)', fontWeight: 800 }} />
-                            </span>
+                            {(() => {
+                              const paidVal = getPaidAmt(item);
+                              const billedVal = getBilledAmt(item);
+                              const dueVal = Math.max(0, billedVal - paidVal);
+                              const isPartialOrUnpaid = billedVal > paidVal + 0.005;
+                              return (
+                                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>
+                                  <span
+                                    style={{
+                                      fontSize: '0.96rem',
+                                      fontWeight: 800,
+                                      color: paidVal > 0 ? 'var(--danger, #dc2626)' : 'var(--text-muted, #64748b)',
+                                      letterSpacing: '-0.01em'
+                                    }}
+                                  >
+                                    {paidVal > 0 ? '- ' : ''}<Money value={paidVal} style={{ color: paidVal > 0 ? 'var(--danger, #dc2626)' : 'var(--text-muted, #64748b)', fontWeight: 800 }} />
+                                  </span>
+                                  {isPartialOrUnpaid && (
+                                    <span style={{ fontSize: '0.7rem', fontWeight: 600, color: 'var(--text-muted, #64748b)', fontVariantNumeric: 'tabular-nums' }}>
+                                      Billed: SAR {billedVal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · Due: <span style={{ color: '#d97706', fontWeight: 700 }}>SAR {dueVal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })()}
                           </td>
 
                           {/* Action (Delete uses CredRowIconButton) */}

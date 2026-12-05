@@ -15,7 +15,9 @@ import {
   ChevronDown,
   LineChart,
   TrendingUp,
-  BarChart3
+  BarChart3,
+  MessageSquareQuote,
+  Layers
 } from 'lucide-react';
 import { isUserAdmin, isUserCashStaff, canAccessPermission } from '../../../constants/permissions';
 
@@ -82,6 +84,12 @@ const SideRail = ({
     if (key === 'job_orders') {
       return canAccessPermission(user, 'jobs');
     }
+    if (key === 'enquiries') {
+      return canAccessPermission(user, 'enquiries');
+    }
+    if (key === 'planning') {
+      return canAccessPermission(user, 'planning');
+    }
     if (key === 'bank_accounts') {
       return canAccessPermission(user, 'banks');
     }
@@ -115,21 +123,21 @@ const SideRail = ({
   const allMenuItems = [
     { 
       key: 'ledger', 
-      label: 'cash ledger', 
+      label: 'Office Ledger', 
       icon: BookText, 
       isActive: activeTab === 'ledger' || activeTab === 'home' || activeTab === 'cash_ledger',
       isExactActive: activeTab === 'ledger' || activeTab === 'cash_ledger'
     },
     { 
       key: 'bank_dashboard', 
-      label: 'dashboard', 
+      label: 'Dashboard', 
       icon: LayoutDashboard, 
       isActive: activeTab === 'bank_dashboard' || activeTab === 'overview',
       isExactActive: activeTab === 'bank_dashboard' || activeTab === 'overview'
     },
     { 
       key: 'expenses', 
-      label: 'expenses', 
+      label: 'Expenses', 
       icon: Receipt, 
       count: counts.expenses ?? null, 
       isActive: activeTab === 'expenses',
@@ -137,40 +145,40 @@ const SideRail = ({
     },
     { 
       key: 'customers', 
-      label: 'customers', 
+      label: 'Customers', 
       icon: Users, 
       count: counts.customers ?? null, 
       isActive: activeTab === 'customers' || activeTab === 'customer_chart',
       isExactActive: activeTab === 'customers',
       children: [
-        { key: 'customer_chart', label: 'customer chart', icon: LineChart, isActive: activeTab === 'customer_chart' }
+        { key: 'customer_chart', label: 'Customer Chart', icon: LineChart, isActive: activeTab === 'customer_chart' }
       ]
     },
     { 
       key: 'vendors', 
-      label: 'vendors', 
+      label: 'Vendors', 
       icon: Building2, 
       count: counts.vendors ?? null, 
       isActive: activeTab === 'vendors' || activeTab === 'vendor_price_chart' || activeTab === 'vendor_chart',
       isExactActive: activeTab === 'vendors',
       children: [
-        { key: 'vendor_price_chart', label: 'vendor chart', icon: TrendingUp, isActive: activeTab === 'vendor_price_chart' || activeTab === 'vendor_chart' }
+        { key: 'vendor_price_chart', label: 'Vendor Chart', icon: TrendingUp, isActive: activeTab === 'vendor_price_chart' || activeTab === 'vendor_chart' }
       ]
     },
     { 
       key: 'labour', 
-      label: 'labour', 
+      label: 'Labour', 
       icon: HardHat, 
       count: counts.labour ?? null, 
       isActive: activeTab === 'labour' || activeTab === 'labour_chart',
       isExactActive: activeTab === 'labour',
       children: [
-        { key: 'labour_chart', label: 'labour chart', icon: BarChart3, isActive: activeTab === 'labour_chart' }
+        { key: 'labour_chart', label: 'Labour Chart', icon: BarChart3, isActive: activeTab === 'labour_chart' }
       ]
     },
     { 
       key: 'salesmen', 
-      label: 'salesmen', 
+      label: 'Salesmen', 
       icon: UserCheck, 
       count: counts.salesmen ?? null, 
       isActive: activeTab === 'salesmen',
@@ -178,15 +186,30 @@ const SideRail = ({
     },
     { 
       key: 'job_orders', 
-      label: 'job orders', 
+      label: 'Job Orders', 
       icon: Briefcase, 
       count: counts.jobOrders ?? null, 
       isActive: activeTab === 'job_orders' || activeTab === 'jobs',
       isExactActive: activeTab === 'job_orders' || activeTab === 'jobs'
     },
     { 
+      key: 'enquiries', 
+      label: 'Enquiries', 
+      icon: MessageSquareQuote, 
+      count: counts.enquiries ?? null, 
+      isActive: activeTab === 'enquiries',
+      isExactActive: activeTab === 'enquiries'
+    },
+    { 
+      key: 'planning', 
+      label: 'Project Planning', 
+      icon: Layers, 
+      isActive: activeTab === 'planning',
+      isExactActive: activeTab === 'planning'
+    },
+    { 
       key: 'bank_accounts', 
-      label: 'accounts', 
+      label: 'Accounts', 
       icon: Landmark, 
       count: counts.accounts ?? null, 
       isActive: activeTab === 'bank_accounts' || activeTab === 'accounts',
@@ -194,7 +217,7 @@ const SideRail = ({
     },
     { 
       key: 'books', 
-      label: 'books', 
+      label: 'Office Books', 
       icon: Library, 
       count: books.length, 
       isActive: activeTab === 'books' || activeTab === 'book',
@@ -225,40 +248,44 @@ const SideRail = ({
         userSelect: 'none',
         ...style
       }}
-      aria-label="Cashbook Navigation"
+      aria-label="Office Book Navigation"
     >
-      {/* MIDDLE NAVIGATION: Fixed MENU */}
+      {/* Top Header: simple "MENU" title matching Accounts sidebar */}
+      {!isCollapsed ? (
+        <div
+          className="sidebar-menu-header"
+          style={{
+            fontSize: '11px',
+            fontWeight: 700,
+            textTransform: 'uppercase',
+            letterSpacing: '0.14em',
+            color: '#8C8C8C',
+            padding: '16px 14px 6px',
+            flexShrink: 0
+          }}
+        >
+          MENU
+        </div>
+      ) : (
+        <div style={{ height: '14px', flexShrink: 0 }} />
+      )}
+
+      {/* MIDDLE NAVIGATION */}
       <div 
+        className="sidebar-nav"
         style={{ 
-          flex: 1, 
+          flex: '1 1 0%', 
           overflowY: 'auto', 
           overflowX: 'hidden',
-          padding: '16px 8px 12px',
+          padding: isCollapsed ? '8px 6px 60px' : '8px 8px 60px',
           display: 'flex',
           flexDirection: 'column',
-          minHeight: 0
+          minHeight: 0,
+          scrollbarWidth: 'none',
+          msOverflowStyle: 'none'
         }}
       >
-        {/* SECTION: MENU */}
-        <div style={{ flexShrink: 0 }}>
-          {!isCollapsed ? (
-            <div 
-              style={{ 
-                fontSize: '11px', 
-                fontWeight: 700, 
-                textTransform: 'uppercase', 
-                letterSpacing: '0.14em', 
-                color: '#8C8C8C',
-                padding: '4px 12px 8px'
-              }}
-            >
-              MENU
-            </div>
-          ) : (
-            <div style={{ height: '8px' }} />
-          )}
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
             {menuItems.map((item) => {
               const Icon = item.icon;
               const hasChildren = Boolean(item.children && item.children.length > 0);
@@ -268,29 +295,35 @@ const SideRail = ({
                 <div key={item.key} style={{ display: 'flex', flexDirection: 'column' }}>
                   <button
                     type="button"
+                    className={`cred-side-nav-item ${item.isExactActive ? 'is-active' : ''}`}
                     onClick={() => {
                       onNavigate(item.key);
                       if (hasChildren && !isCollapsed) {
                         setExpandedKeys(prev => ({ ...prev, [item.key]: true }));
                       }
                     }}
-                    title={isCollapsed ? item.label : undefined}
+                    title={item.label}
                     style={{
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: isCollapsed ? 'center' : 'space-between',
-                      gap: '10px',
+                      gap: isCollapsed ? 0 : '10px',
                       padding: isCollapsed ? '10px 0' : '9px 12px',
                       borderRadius: '12px',
                       background: item.isExactActive ? '#1A1A1A' : 'transparent',
                       color: item.isActive ? '#FFFFFF' : '#9A9A9A',
                       border: 'none',
                       cursor: 'pointer',
+                      fontFamily: 'inherit',
                       fontSize: '13px',
-                      fontWeight: item.isExactActive ? 600 : item.isActive ? 500 : 400,
-                      textTransform: 'lowercase',
+                      fontWeight: item.isExactActive ? 500 : item.isActive ? 500 : 400,
+                      whiteSpace: 'nowrap',
+                      textDecoration: 'none',
                       transition: 'all 0.15s ease',
-                      width: '100%'
+                      position: 'relative',
+                      width: '100%',
+                      boxSizing: 'border-box',
+                      zIndex: 1
                     }}
                     onMouseEnter={(e) => {
                       if (!item.isExactActive) {
@@ -305,9 +338,31 @@ const SideRail = ({
                       }
                     }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
-                      <Icon size={17} strokeWidth={item.isActive ? 2.2 : 1.6} style={{ flexShrink: 0 }} />
-                      {!isCollapsed && <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.label}</span>}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: isCollapsed ? 'none' : 1 }}>
+                      <Icon
+                        size={17}
+                        strokeWidth={item.isActive ? 2.2 : 1.6}
+                        style={{
+                          minWidth: '17px',
+                          flexShrink: 0,
+                          color: '#FFFFFF',
+                          stroke: '#FFFFFF',
+                          position: 'relative',
+                          zIndex: 2
+                        }}
+                      />
+                      {!isCollapsed && (
+                        <span style={{
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                          position: 'relative',
+                          zIndex: 2,
+                          color: item.isActive ? '#FFFFFF' : 'inherit'
+                        }}>
+                          {item.label}
+                        </span>
+                      )}
                     </div>
 
                     {!isCollapsed && (
@@ -380,9 +435,9 @@ const SideRail = ({
                             color: child.isActive ? '#FFFFFF' : '#8C8C8C',
                             border: 'none',
                             cursor: 'pointer',
-                            fontSize: '12px',
-                            fontWeight: child.isActive ? 600 : 400,
-                            textTransform: 'lowercase',
+                            fontFamily: 'inherit',
+                            fontSize: '12.5px',
+                            fontWeight: child.isActive ? 500 : 400,
                             transition: 'all 0.15s ease',
                             width: '100%',
                             textAlign: 'left'
@@ -437,7 +492,6 @@ const SideRail = ({
               );
             })}
           </div>
-        </div>
       </div>
 
       {/* 3. BOTTOM COLLAPSE / EXPAND TOGGLE */}

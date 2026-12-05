@@ -3,6 +3,7 @@ import { Outlet, useLocation, useNavigate, Navigate } from 'react-router-dom'
 import Sidebar from './Sidebar'
 import Header from './Header'
 import CredTopStrip from '../cashbook/cred/CredTopStrip'
+import AskAssistantWidget from '../common/AskAssistantWidget'
 import { useModule } from '../../contexts/ModuleContext'
 import { getIsDarkMode, applyTheme, toggleTheme } from '../../utils/theme'
 import api from '../../api'
@@ -24,7 +25,10 @@ const DashboardLayout = ({ onLogout, currentUser }) => {
   const { activeModule } = useModule()
   const location = useLocation()
   const navigate = useNavigate()
-  const isCashbook = location.pathname === '/cashbook' || location.pathname.startsWith('/cashbook/')
+  const isCashbook =
+    location.pathname === '/officebook' ||
+    location.pathname.startsWith('/officebook/') ||
+    location.pathname.startsWith('/jobs/')
 
   // Scoped Recycle Bin badge counts
   const [recycleCounts, setRecycleCounts] = useState({ erp: 0, accounting: 0, cashbook: 0 })
@@ -53,25 +57,22 @@ const DashboardLayout = ({ onLogout, currentUser }) => {
     }
   }, [])
 
-  const activeRecycleCount = activeModule === 'accounting'
-    ? recycleCounts.accounting
-    : (activeModule === 'cashbook' ? recycleCounts.cashbook : recycleCounts.erp)
+  const activeRecycleCount = activeModule === 'officebook'
+    ? recycleCounts.cashbook
+    : recycleCounts.accounting
 
   const handleOpenRecycleBin = () => {
-    if (activeModule === 'accounting') {
-      navigate('/accounting/recycle-bin')
-    } else if (activeModule === 'cashbook') {
-      navigate('/cashbook?tab=recycle_bin')
+    if (activeModule === 'officebook') {
+      navigate('/officebook?tab=recycle_bin')
     } else {
-      navigate('/erp/recycle-bin')
+      navigate('/accounting/recycle-bin')
     }
   }
 
-  // FIX 1: Universal mobile redirect. Only Cashbook has a mobile experience.
-  // All Accounting and ERP routes redirect to /cashbook on mobile view (<= 768px).
+  // Mobile Office Book redirect
   useEffect(() => {
     if (isMobile && !isCashbook) {
-      navigate('/cashbook', { replace: true })
+      navigate('/officebook', { replace: true })
     }
   }, [isMobile, isCashbook, navigate, location.pathname])
 
@@ -80,7 +81,7 @@ const DashboardLayout = ({ onLogout, currentUser }) => {
       const mobile = window.innerWidth <= 768
       setIsMobile(mobile)
       if (mobile && !isCashbook) {
-        navigate('/cashbook', { replace: true })
+        navigate('/officebook', { replace: true })
       }
       if (!mobile) {
         setIsSidebarOpen(false)
@@ -119,9 +120,9 @@ const DashboardLayout = ({ onLogout, currentUser }) => {
     applyTheme(current)
   }, [location.pathname, isDarkMode])
 
-  // If on mobile and trying to view any non-cashbook page, immediately redirect to Cashbook
+  // If on mobile and trying to view any non-officebook page, immediately redirect to Office Book
   if (isMobile && !isCashbook) {
-    return <Navigate to="/cashbook" replace />
+    return <Navigate to="/officebook" replace />
   }
 
   const toggleSidebar = () => {
@@ -215,7 +216,7 @@ const DashboardLayout = ({ onLogout, currentUser }) => {
               isRefreshing={isRefreshing}
               isDarkMode={isDarkMode}
               onToggleTheme={handleToggleTheme}
-              onOpenMembers={() => navigate('/settings')}
+              onOpenMembers={() => navigate('/accounting/users')}
               onOpenRecycleBin={handleOpenRecycleBin}
               recycleBinCount={activeRecycleCount}
             />
@@ -251,6 +252,13 @@ const DashboardLayout = ({ onLogout, currentUser }) => {
           </main>
         </div>
       </div>
+
+      {/* Global Floating Ask Assistant Chatbot (visible on all pages) */}
+      <AskAssistantWidget
+        currentUser={currentUser}
+        isDarkMode={isDarkMode}
+        isMobile={isMobile}
+      />
     </div>
   )
 }

@@ -17,7 +17,9 @@ import {
   ArrowRight,
   LineChart,
   TrendingUp,
-  BarChart3
+  BarChart3,
+  MessageSquareQuote,
+  Layers
 } from 'lucide-react';
 import { isUserAdmin, isUserCashStaff, canAccessPermission } from '../../../../constants/permissions';
 
@@ -42,6 +44,8 @@ const CredMoreView = ({
   const menuSectionItems = [
     { id: 'expenses', label: 'expenses', icon: Receipt, count: counts.expenses || 0 },
     { id: 'job_orders', label: 'job orders', icon: Briefcase, count: counts.jobOrders || 0 },
+    { id: 'enquiries', label: 'enquiries', icon: MessageSquareQuote, count: counts.enquiries || 0 },
+    { id: 'planning', label: 'planning', icon: Layers },
     { id: 'bank_accounts', label: 'accounts', icon: Landmark, count: counts.accounts || 0 },
     { id: 'recycle_bin', label: 'recycle bin', icon: Trash2, count: counts.recycleBin || 0 },
   ];
@@ -82,6 +86,8 @@ const CredMoreView = ({
     if (isAdmin) return true;
     if (id === 'expenses') return canAccessPermission(user, 'expenses');
     if (id === 'job_orders') return canAccessPermission(user, 'jobs');
+    if (id === 'enquiries') return canAccessPermission(user, 'enquiries');
+    if (id === 'planning') return canAccessPermission(user, 'planning');
     if (id === 'bank_accounts') return canAccessPermission(user, 'banks');
     if (id === 'recycle_bin') return canAccessPermission(user, 'recycle_bin');
     if (id === 'customers' || id === 'customer_chart') return canAccessPermission(user, 'customers');

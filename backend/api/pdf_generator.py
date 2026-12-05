@@ -3970,4 +3970,230 @@ class UniversalPDFGenerator:
         buffer.close()
         return pdf_bytes
 
+    def generate_job_order_pdf(self, job):
+        """Generate an official Job Order summary & financial statement PDF."""
+        from .serializers import build_job_order_financial_details
+
+        details = build_job_order_financial_details(job)
+        job_data = details['job']
+        summary = details['summary']
+        vendors = details['vendors']
+        expenses = details['expenses']
+
+        buffer = BytesIO()
+        doc = BaseDocTemplate(
+            buffer,
+            pagesize=A4,
+            leftMargin=45.60,
+            rightMargin=34.79,
+            topMargin=55.15,
+            bottomMargin=50.03
+        )
+        frame = Frame(
+            45.60, 50.03, 515.03, 841.69 - 55.15 - 50.03,
+            id='normal',
+            leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0
+        )
+        template = PageTemplate(id='all_pages', frames=frame)
+        doc.addPageTemplates([template])
+        doc_width = 515.03
+        elements = []
+
+        font_reg = FONTS.get('Ubuntu', FONTS.get('AppFont', 'Helvetica'))
+        font_bold = FONTS.get('Ubuntu-Bold', FONTS.get('AppFont-Bold', 'Helvetica-Bold'))
+
+        order_ref = job.order_id or f"JOB{job.id:04d}"
+        header = self.build_reference_header(doc_width, "JOB ORDER", f"Order# {order_ref}")
+        elements.append(header)
+        elements.append(Spacer(1, 14.00))
+
+        cust = job.customer
+        c_name = cust.name if cust else (job_data.get('customer_name') or 'Client')
+        sub_parts = []
+        if cust and getattr(cust, 'company_name', ''):
+            sub_parts.append(str(cust.company_name).strip())
+        if cust and getattr(cust, 'phone', ''):
+            sub_parts.append(f"Tel: {str(cust.phone).strip()}")
+        if cust and getattr(cust, 'email', ''):
+            sub_parts.append(f"Email: {str(cust.email).strip()}")
+        party_sub = '\n'.join(sub_parts) if sub_parts else None
+
+        meta_pairs = [
+            ("Job Order No", order_ref),
+            ("Created Date", format_doc_date(job.created_at)),
+            ("Status", job.status or "Pending"),
+        ]
+        if getattr(job, 'accepted_at', None):
+            meta_pairs.append(("Accepted Date", format_doc_date(job.accepted_at)))
+        if job.invoice_number:
+            meta_pairs.append(("Invoice No", str(job.invoice_number)))
+        if job.quotation_number:
+            meta_pairs.append(("Quotation No", str(job.quotation_number)))
+
+        party_meta = self.build_reference_party_and_meta(
+            doc_width,
+            party_label="Client",
+            party_name=c_name,
+            party_subtext=party_sub,
+            meta_pairs=meta_pairs
+        )
+        elements.append(party_meta)
+        elements.append(Spacer(1, 12.00))
+
+        safe_title = html.escape(sanitize_doc_text(job.title or 'Job Order'))
+        safe_desc = html.escape(sanitize_doc_text(job.description or ''))
+        scope_paragraphs = [
+            Paragraph(
+                f"<b>Job Title:</b> {safe_title}",
+                ParagraphStyle('JOTitle', fontName=font_bold, fontSize=10, leading=13, textColor=colors.HexColor('#111111'))
+            )
+        ]
+        if safe_desc:
+            scope_paragraphs.append(
+                Paragraph(
+                    safe_desc,
+                    ParagraphStyle('JODesc', fontName=font_reg, fontSize=8.5, leading=11.5, textColor=colors.HexColor('#555555'))
+                )
+            )
+        scope_box = Table([[scope_paragraphs]], colWidths=[doc_width])
+        scope_box.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#F8F9FA')),
+            ('BOX', (0, 0), (-1, -1), 0.75, colors.HexColor('#E4E4E4')),
+            ('TOPPADDING', (0, 0), (-1, -1), 8),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
+            ('LEFTPADDING', (0, 0), (-1, -1), 10),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 10),
+        ]))
+        elements.append(scope_box)
+        elements.append(Spacer(1, 12.00))
+
+        # Financial Summary Strip
+        lbl_style = ParagraphStyle('JOKpiLbl', fontName=font_reg, fontSize=7.5, leading=10, textColor=colors.HexColor('#71717A'))
+        val_style = ParagraphStyle('JOKpiVal', fontName=font_bold, fontSize=10, leading=13, textColor=colors.HexColor('#111111'))
+        profit_color = '#0F7638' if summary['profit'] >= 0 else '#DC2626'
+        profit_style = ParagraphStyle('JOKpiProf', fontName=font_bold, fontSize=10, leading=13, textColor=colors.HexColor(profit_color))
+
+        kpi_cells = [
+            [Paragraph("JOB ORDER VALUE", lbl_style), Paragraph(f"SAR {summary['job_order_value']:,.2f}", val_style)],
+            [Paragraph("RECEIVED / DUE", lbl_style), Paragraph(f"SAR {summary['customer_paid']:,.2f} / {summary['customer_balance']:,.2f}", val_style)],
+            [Paragraph("TOTAL EXPENSES", lbl_style), Paragraph(f"SAR {summary['total_expenses']:,.2f}", val_style)],
+            [Paragraph("PROFIT (MARGIN)", lbl_style), Paragraph(f"SAR {summary['profit']:,.2f} ({summary['margin_percentage']:.1f}%)", profit_style)],
+        ]
+        col_w = doc_width / 4.0
+        kpi_table = Table([kpi_cells], colWidths=[col_w] * 4)
+        kpi_table.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#FFFFFF')),
+            ('BOX', (0, 0), (-1, -1), 0.75, colors.HexColor('#E4E4E4')),
+            ('INNERGRID', (0, 0), (-1, -1), 0.5, colors.HexColor('#E4E4E4')),
+            ('TOPPADDING', (0, 0), (-1, -1), 7),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 7),
+            ('LEFTPADDING', (0, 0), (-1, -1), 8),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 8),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ]))
+        elements.append(kpi_table)
+        elements.append(Spacer(1, 14.00))
+
+        th_style = ParagraphStyle('JOTblHdr', fontName=font_bold, fontSize=8, leading=10, textColor=colors.HexColor('#52525B'))
+        th_right = ParagraphStyle('JOTblHdrR', fontName=font_bold, fontSize=8, leading=10, alignment=2, textColor=colors.HexColor('#52525B'))
+        td_style = ParagraphStyle('JOTblCell', fontName=font_reg, fontSize=8, leading=10.5, textColor=colors.HexColor('#111111'))
+        td_right = ParagraphStyle('JOTblCellR', fontName=font_reg, fontSize=8, leading=10.5, alignment=2, textColor=colors.HexColor('#111111'))
+        sec_hdr = ParagraphStyle('JOSecHdr', fontName=font_bold, fontSize=8.5, leading=11, textColor=colors.HexColor('#71717A'))
+
+        if vendors:
+            elements.append(Paragraph("LINKED VENDORS SUMMARY", sec_hdr))
+            elements.append(Spacer(1, 5.00))
+            v_rows = [[
+                Paragraph("Vendor", th_style),
+                Paragraph("Company / Group", th_style),
+                Paragraph("Billed (SAR)", th_right),
+                Paragraph("Paid (SAR)", th_right),
+                Paragraph("Due (SAR)", th_right),
+            ]]
+            for v in vendors:
+                v_rows.append([
+                    Paragraph(html.escape(sanitize_doc_text(v['name'])), td_style),
+                    Paragraph(html.escape(sanitize_doc_text(v.get('company_name') or v.get('business_group') or '-')), td_style),
+                    Paragraph(f"{v['total_billed']:,.2f}", td_right),
+                    Paragraph(f"{v['total_paid']:,.2f}", td_right),
+                    Paragraph(f"{v['balance_due']:,.2f}", td_right),
+                ])
+            v_tbl = Table(v_rows, colWidths=[145.0, 145.0, 75.0, 75.0, 75.03], repeatRows=1)
+            v_tbl.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#F4F4F5')),
+                ('BOX', (0, 0), (-1, -1), 0.6, colors.HexColor('#E4E4E4')),
+                ('LINEBELOW', (0, 0), (-1, -1), 0.4, colors.HexColor('#ECECEC')),
+                ('TOPPADDING', (0, 0), (-1, -1), 5),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+                ('LEFTPADDING', (0, 0), (-1, -1), 6),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ]))
+            elements.append(v_tbl)
+            elements.append(Spacer(1, 14.00))
+
+        if expenses:
+            elements.append(Paragraph("EXPENSES BREAKDOWN", sec_hdr))
+            elements.append(Spacer(1, 5.00))
+            e_rows = [[
+                Paragraph("Date", th_style),
+                Paragraph("Type / Category", th_style),
+                Paragraph("Vendor / Description", th_style),
+                Paragraph("Billed", th_right),
+                Paragraph("Paid", th_right),
+                Paragraph("Due", th_right),
+            ]]
+            for item in expenses:
+                desc_str = sanitize_doc_text(item.get('description') or '-')
+                v_str = sanitize_doc_text(item.get('vendor_name') or item.get('worker_name') or '')
+                combined_desc = f"<b>{html.escape(v_str)}</b> — {html.escape(desc_str)}" if v_str else html.escape(desc_str)
+                type_cat = html.escape(sanitize_doc_text(f"{item.get('type', '')}" + (f" ({item['category']})" if item.get('category') else '')))
+                e_rows.append([
+                    Paragraph(format_doc_date(item.get('date')) if item.get('date') else '-', td_style),
+                    Paragraph(type_cat, td_style),
+                    Paragraph(combined_desc, td_style),
+                    Paragraph(f"{item['billed_amount']:,.2f}", td_right),
+                    Paragraph(f"{item['paid_amount']:,.2f}", td_right),
+                    Paragraph(f"{item['due_amount']:,.2f}", td_right),
+                ])
+            e_tbl = Table(e_rows, colWidths=[65.0, 95.0, 175.03, 60.0, 60.0, 60.0], repeatRows=1)
+            e_tbl.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#F4F4F5')),
+                ('BOX', (0, 0), (-1, -1), 0.6, colors.HexColor('#E4E4E4')),
+                ('LINEBELOW', (0, 0), (-1, -1), 0.4, colors.HexColor('#ECECEC')),
+                ('TOPPADDING', (0, 0), (-1, -1), 5),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+                ('LEFTPADDING', (0, 0), (-1, -1), 6),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+                ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+            ]))
+            elements.append(e_tbl)
+            elements.append(Spacer(1, 14.00))
+
+        job_val = summary['job_order_value']
+        if job_val > 0:
+            words_text = self.number_to_words(job_val)
+            totals_block = self.build_reference_totals(
+                doc_width,
+                sub_total=None,
+                total=job_val,
+                words_text=words_text,
+                show_sar_symbol=True
+            )
+            totals_block.keepWithNext = True
+            elements.append(totals_block)
+            elements.append(Spacer(1, 12.00))
+
+        sigs = self.build_reference_signatures_and_notes(
+            doc_width,
+            notes=None,
+            signature_style='dual'
+        )
+        elements.extend(sigs)
+
+        doc.build(elements, canvasmaker=NumberedCanvas)
+        pdf_bytes = buffer.getvalue()
+        buffer.close()
+        return pdf_bytes
+
 universal_pdf_generator = UniversalPDFGenerator()

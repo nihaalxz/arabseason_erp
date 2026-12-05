@@ -152,33 +152,14 @@ export const ACCOUNTING_FEATURE_DEFINITIONS = [
         key: 'banks',
         label: 'Bank & Petty Cash',
         description: 'Bank account management, petty cash accounts, and custody balances.',
-        path: '/banks'
+        path: '/officebook?tab=bank_accounts'
       },
       {
         key: 'cashbook',
-        label: 'Cashbook',
-        description: 'Cash-in, cash-out, petty cash box, and running cash balances.',
-        path: '/cashbook'
+        label: 'Office Book',
+        description: 'Office ledger, cash-in, cash-out, petty cash box, and running balances.',
+        path: '/officebook'
       },
-    ]
-  }
-]
-
-export const OPERATIONS_FEATURE_DEFINITIONS = [
-  {
-    category: 'CRM',
-    items: [
-      {
-        key: 'enquiries',
-        label: 'Enquiries',
-        description: 'Incoming customer enquiries, lead tracking, conversion, and follow-ups.',
-        path: '/enquiries'
-      },
-    ]
-  },
-  {
-    category: 'Operations',
-    items: [
       {
         key: 'jobs',
         label: 'Job Orders',
@@ -186,16 +167,30 @@ export const OPERATIONS_FEATURE_DEFINITIONS = [
         path: '/jobs'
       },
       {
-        key: 'planning',
-        label: 'Project Planning',
-        description: 'Work schedules, worker assignments, and project planning.',
-        path: '/jobs?tab=planning'
-      },
-      {
         key: 'delivery_notes',
         label: 'Delivery Notes',
         description: 'Goods dispatch, proof of delivery, and site handover.',
         path: '/delivery-notes'
+      },
+    ]
+  }
+]
+
+export const OPERATIONS_FEATURE_DEFINITIONS = [
+  {
+    category: 'Office Book & Operations',
+    items: [
+      {
+        key: 'enquiries',
+        label: 'Enquiries',
+        description: 'Incoming customer enquiries, lead tracking, conversion, and follow-ups.',
+        path: '/officebook?tab=enquiries'
+      },
+      {
+        key: 'planning',
+        label: 'Project Planning',
+        description: 'Work schedules, worker assignments, and project planning.',
+        path: '/officebook?tab=planning'
       },
     ]
   }

@@ -315,7 +315,7 @@ const CredHomeView = ({
     <div className="cred-home-page" style={{ width: '100%', boxSizing: 'border-box' }}>
       {/* 1. SHARED PAGE HEADER (TASK B) */}
       <CredPageHeader
-        title="cash ledger"
+        title="office ledger"
         isMobile={isMobile}
         showScope={false}
         onExport={handleExportLedgerCSV}

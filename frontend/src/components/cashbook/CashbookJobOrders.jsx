@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback, Children } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { createPortal } from 'react-dom'
 import { 
   Plus, Search, X, RefreshCw, AlertCircle, Trash2, 
@@ -148,6 +149,7 @@ export default function CashbookJobOrders({
   onBack,
   onNavigate
 }) {
+  const navigate = useNavigate()
   const currentUser = currentUserProp || (() => {
     try {
       return JSON.parse(localStorage.getItem('user') || '{}')
@@ -1533,7 +1535,7 @@ export default function CashbookJobOrders({
               <div 
                 key={job.id} 
                 style={{ display: 'flex', flexDirection: 'column', cursor: 'pointer' }}
-                onClick={() => setSelectedJobForDetail(job)}
+                onClick={() => navigate(`/jobs/${job.id}?from=officebook`)}
               >
                 {/* Tier 1: Avatar | Title + Subline | Status dot + plain text */}
                 <div style={{
@@ -1862,7 +1864,7 @@ export default function CashbookJobOrders({
                         borderBottom: `1px solid ${borderColor}`,
                         cursor: 'pointer'
                       }}
-                      onClick={() => setSelectedJobForDetail(job)}
+                      onClick={() => navigate(`/jobs/${job.id}?from=officebook`)}
                     >
                       {/* Job Order / Title (Two-line cell: title ink, id muted below, no boxed id) */}
                       <td style={{ padding: '8px 8px', verticalAlign: 'middle' }}>
@@ -1956,7 +1958,7 @@ export default function CashbookJobOrders({
                           <CredRowIconButton
                             title="View Job Order & Contract Details"
                             ariaLabel="View Details"
-                            onClick={() => setSelectedJobForDetail(job)}
+                            onClick={() => navigate(`/jobs/${job.id}?from=officebook`)}
                           >
                             <Eye size={13} />
                           </CredRowIconButton>

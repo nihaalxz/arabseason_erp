@@ -12,26 +12,19 @@ import api from '../../api'
 import { canAccessPermission, isUserAdmin } from '../../constants/permissions'
 
 const MODULE_KEY_MAP = {
-  '/accounting': 'payments',
+  '/accounting': 'accounting',
   '/accounting/customers': 'customers',
   '/accounting/vendors': 'vendors',
   '/accounting/estimations': 'estimations',
   '/accounting/quotations': 'quotations',
-  '/enquiries': 'enquiries',
-  '/customers': 'customers',
-  '/vendors': 'vendors',
-  '/estimations': 'estimations',
-  '/quotations': 'quotations',
+  '/accounting/settings': 'accounting_settings',
   '/jobs': 'jobs',
-  '/jobs?tab=planning': 'planning',
   '/invoices': 'invoices',
   '/credit-notes': 'credit_notes',
   '/delivery-notes': 'delivery_notes',
-  '/banks': 'banks',
-  '/cashbook': 'cashbook',
+  '/officebook': 'cashbook',
   '/reports': 'reports',
-  '/settings': 'settings',
-  '/users': 'users',
+  '/salary': 'salary',
 }
 
 const Sidebar = ({ isOpen, isPinned, isMobile, onTogglePin, onClose, currentUser }) => {
@@ -92,41 +85,44 @@ const Sidebar = ({ isOpen, isPinned, isMobile, onTogglePin, onClose, currentUser
   }, [location.pathname])
 
   const checkIsActive = (itemPath) => {
-    if (itemPath === '/') {
-      return location.pathname === '/'
-    }
     if (itemPath === '/accounting') {
       return location.pathname === '/accounting'
     }
     if (itemPath === '/accounting/recycle-bin') {
       return location.pathname === '/accounting/recycle-bin'
     }
-    if (itemPath === '/erp/recycle-bin') {
-      return location.pathname === '/erp/recycle-bin'
+    if (itemPath === '/accounting/users') {
+      return location.pathname === '/accounting/users'
     }
-    if (itemPath === '/cashbook?tab=recycle_bin') {
-      return location.pathname === '/cashbook' && currentTab === 'recycle_bin'
+    if (itemPath === '/accounting/settings') {
+      return location.pathname === '/accounting/settings'
     }
-    if (itemPath === '/cashbook?tab=bank_accounts') {
-      return location.pathname === '/cashbook' && currentTab === 'bank_accounts'
+    if (itemPath === '/officebook?tab=recycle_bin') {
+      return location.pathname === '/officebook' && currentTab === 'recycle_bin'
     }
-    if (itemPath === '/cashbook?tab=vendors') {
-      return location.pathname === '/cashbook' && currentTab === 'vendors'
+    if (itemPath === '/officebook?tab=bank_accounts') {
+      return location.pathname === '/officebook' && currentTab === 'bank_accounts'
     }
-    if (itemPath === '/cashbook?tab=labour') {
-      return location.pathname === '/cashbook' && currentTab === 'labour'
+    if (itemPath === '/officebook?tab=vendors') {
+      return location.pathname === '/officebook' && currentTab === 'vendors'
     }
-    if (itemPath === '/cashbook?tab=job_orders') {
-      return location.pathname === '/cashbook' && currentTab === 'job_orders'
+    if (itemPath === '/officebook?tab=labour') {
+      return location.pathname === '/officebook' && currentTab === 'labour'
     }
-    if (itemPath === '/cashbook') {
-      return location.pathname === '/cashbook' && currentTab !== 'recycle_bin' && currentTab !== 'bank_accounts' && currentTab !== 'vendors' && currentTab !== 'labour' && currentTab !== 'job_orders'
+    if (itemPath === '/officebook?tab=job_orders') {
+      return (location.pathname === '/officebook' && currentTab === 'job_orders') || (location.pathname.startsWith('/jobs/') && searchParams.get('from') === 'officebook')
     }
-    if (itemPath === '/jobs?tab=planning') {
-      return location.pathname === '/jobs' && currentTab === 'planning'
+    if (itemPath === '/officebook?tab=enquiries') {
+      return location.pathname === '/officebook' && currentTab === 'enquiries'
+    }
+    if (itemPath === '/officebook?tab=planning') {
+      return location.pathname === '/officebook' && currentTab === 'planning'
+    }
+    if (itemPath === '/officebook') {
+      return location.pathname === '/officebook' && !['recycle_bin', 'bank_accounts', 'vendors', 'labour', 'job_orders', 'enquiries', 'planning'].includes(currentTab)
     }
     if (itemPath === '/jobs') {
-      return location.pathname === '/jobs' && currentTab !== 'planning'
+      return location.pathname === '/jobs' || location.pathname.startsWith('/jobs/')
     }
     if (itemPath === '/reports') {
       return location.pathname === '/reports'
@@ -137,19 +133,26 @@ const Sidebar = ({ isOpen, isPinned, isMobile, onTogglePin, onClose, currentUser
   // Define Navigation Items adapted to Active Module
   let allNavItems = []
 
-  if (activeModule === 'cashbook') {
+  if (activeModule === 'officebook') {
     allNavItems = [
-      { name: 'Cash Books (Shelf)', path: '/cashbook', icon: BookOpen, permission: 'cashbook' },
-      { name: 'Expenses', path: '/cashbook?tab=expenses', icon: Receipt, permission: 'expenses' },
-      { name: 'Vendors', path: '/cashbook?tab=vendors', icon: Building2, permission: 'vendors' },
-      { name: 'Labour', path: '/cashbook?tab=labour', icon: HardHat, permission: 'labour' },
-      { name: 'Job Orders', path: '/cashbook?tab=job_orders', icon: Briefcase, permission: 'jobs' },
-      { name: 'Bank & Petty Cash', path: '/cashbook?tab=bank_accounts', icon: Landmark, permission: 'banks' },
-      { type: 'divider', label: 'ADMINISTRATION' },
-      { name: 'Settings', path: '/settings', icon: Settings, permission: 'settings' },
-      { name: 'Recycle Bin', path: '/cashbook?tab=recycle_bin', icon: Trash2, permission: 'recycle_bin', count: recycleCounts.cashbook },
+      { name: 'Office Books (Shelf)', path: '/officebook', icon: BookOpen, permission: 'cashbook' },
+      { name: 'Expenses', path: '/officebook?tab=expenses', icon: Receipt, permission: 'expenses' },
+      { name: 'Vendors', path: '/officebook?tab=vendors', icon: Building2, permission: 'vendors' },
+      { name: 'Labour', path: '/officebook?tab=labour', icon: HardHat, permission: 'labour' },
+      { name: 'Job Orders', path: '/officebook?tab=job_orders', icon: Briefcase, permission: 'jobs' },
+      { name: 'Enquiries', path: '/officebook?tab=enquiries', icon: MessageSquareQuote, permission: 'enquiries', badge: dueEnquiriesCount },
+      { name: 'Project Planning', path: '/officebook?tab=planning', icon: Layers, permission: 'planning' },
+      { name: 'Bank & Petty Cash', path: '/officebook?tab=bank_accounts', icon: Landmark, permission: 'banks' },
+      { type: 'divider', label: 'RECYCLE BIN' },
+      { name: 'Recycle Bin', path: '/officebook?tab=recycle_bin', icon: Trash2, permission: 'recycle_bin', count: recycleCounts.cashbook },
     ]
-  } else if (activeModule === 'accounting') {
+  } else if (activeModule === 'hr') {
+    allNavItems = [
+      { type: 'divider', label: 'HR & PAYROLL' },
+      { name: 'Salary & Payroll', path: '/salary', icon: Banknote, permission: 'salary' },
+    ]
+  } else {
+    // 'accounting' (Accounts & Operations)
     allNavItems = [
       { name: 'Accounting Dashboard', path: '/accounting', icon: LayoutDashboard, permission: 'accounting' },
       { type: 'divider', label: 'SALES' },
@@ -158,26 +161,15 @@ const Sidebar = ({ isOpen, isPinned, isMobile, onTogglePin, onClose, currentUser
       { name: 'Quotations', path: '/accounting/quotations', icon: FileText, permission: 'quotations' },
       { name: 'Invoices', path: '/invoices', icon: Receipt, permission: 'invoices' },
       { name: 'Credit Notes', path: '/credit-notes', icon: RotateCcw, permission: 'credit_notes' },
-      { type: 'divider', label: 'PURCHASES' },
-      { name: 'Vendors', path: '/accounting/vendors', icon: Building2, permission: 'vendors' },
-      { name: 'Salary & Payroll', path: '/salary', icon: Banknote, permission: 'salary' },
-      { type: 'divider', label: 'REPORTS' },
-      { name: 'Financial Reports', path: '/reports', icon: FileBarChart, permission: 'reports' },
-      { name: 'Settings', path: '/accounting/settings', icon: Settings, permission: 'accounting_settings' },
-      ...(isAdmin ? [{ name: 'User Management', path: '/users', icon: UserCog, adminOnly: true }] : []),
-    ]
-  } else {
-    // Default: 'erp' (ERP Operations)
-    allNavItems = [
-      { name: 'ERP Dashboard', path: '/', icon: LayoutDashboard, permission: 'dashboard' },
-      { type: 'divider', label: 'CRM' },
-      { name: 'Enquiries', path: '/enquiries', icon: MessageSquareQuote, permission: 'enquiries' },
       { type: 'divider', label: 'OPERATIONS' },
       { name: 'Job Orders', path: '/jobs', icon: Briefcase, permission: 'jobs' },
-      { name: 'Project Planning', path: '/jobs?tab=planning', icon: Layers, permission: 'planning' },
       { name: 'Delivery Notes', path: '/delivery-notes', icon: Truck, permission: 'delivery_notes' },
-      { name: 'Settings', path: '/settings', icon: Settings, permission: 'settings' },
-      ...(isAdmin ? [{ name: 'User Management', path: '/users', icon: UserCog, adminOnly: true }] : []),
+      { type: 'divider', label: 'PURCHASES' },
+      { name: 'Vendors', path: '/accounting/vendors', icon: Building2, permission: 'vendors' },
+      { type: 'divider', label: 'REPORTS & ADMIN' },
+      { name: 'Financial Reports', path: '/reports', icon: FileBarChart, permission: 'reports' },
+      { name: 'Settings', path: '/accounting/settings', icon: Settings, permission: 'accounting_settings' },
+      ...(isAdmin ? [{ name: 'User Management', path: '/accounting/users', icon: UserCog, adminOnly: true }] : []),
     ]
   }
 

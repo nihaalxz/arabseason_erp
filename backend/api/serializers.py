@@ -14,7 +14,7 @@ from .models import (
 )
 from decimal import Decimal
 from django.db import models
-from django.db.models import Sum, Q
+from django.db.models import Sum, Q, Count, DecimalField
 from django.db.models.functions import Coalesce
 from django.contrib.auth import get_user_model
 
@@ -732,6 +732,267 @@ class JobOrderSerializer(serializers.ModelSerializer):
 
         return data
 
+
+def build_job_order_financial_details(job, request=None):
+    """Aggregate job value, expenses, profit/margin, linked vendors, and customer receipts."""
+    ctx = {'request': request} if request is not None else {}
+    job_data = JobOrderSerializer(job, context=ctx).data
+
+    job_value = float(job.total_amount or 0)
+    customer_paid = float(job_data.get('paid_amount') or 0)
+    customer_balance = max(0.0, round(job_value - customer_paid, 2))
+
+    labor_categories = {'labor', 'labour', 'vendor', 'subcontractor'}
+    expenses_qs = Expense.objects.filter(job_order=job).select_related(
+        'vendor', 'created_by'
+    ).order_by('-date', '-id')
+    labour_qs = Labour.objects.filter(job_order=job).select_related(
+        'vendor', 'created_by'
+    ).order_by('-date', '-id')
+    vendor_payments_qs = VendorPayment.objects.filter(job_order=job).select_related(
+        'vendor', 'created_by'
+    ).order_by('-payment_date', '-id')
+    standalone_cb_qs = CashBookEntry.objects.filter(
+        job_order=job,
+        entry_type='out',
+        expense__isnull=True,
+        vendor_payment__isnull=True,
+        labour__isnull=True,
+        customer_payment__isnull=True,
+        salary_payment__isnull=True,
+    ).exclude(approval_status='rejected').select_related(
+        'vendor', 'created_by'
+    ).order_by('-date', '-id')
+    customer_payments_qs = CustomerPayment.objects.filter(job_order=job).select_related(
+        'created_by'
+    ).order_by('-payment_date', '-id')
+
+    expense_cb_rows = CashBookEntry.objects.filter(
+        expense__in=expenses_qs,
+        entry_type='out'
+    ).exclude(approval_status='rejected').values('expense_id').annotate(
+        tot=Coalesce(Sum('amount'), Decimal('0.00'), output_field=DecimalField()),
+        cnt=Count('id')
+    )
+    expense_cb_map = {
+        row['expense_id']: (float(row['tot'] or 0), row['cnt'] or 0)
+        for row in expense_cb_rows
+    }
+
+    linked_vp_ids = set(
+        CashBookEntry.objects.filter(
+            vendor_payment__in=vendor_payments_qs,
+            expense__isnull=False
+        ).exclude(approval_status='rejected').values_list('vendor_payment_id', flat=True)
+    )
+
+    expense_items = []
+    purchase_expenses = 0.0
+    labor_expenses = 0.0
+    expenses_paid_total = 0.0
+    expenses_due_total = 0.0
+    vendor_map = {}
+
+    def _ensure_vendor(vendor_obj):
+        if not vendor_obj:
+            return None
+        if vendor_obj.id not in vendor_map:
+            vendor_map[vendor_obj.id] = {
+                'id': vendor_obj.id,
+                'name': vendor_obj.name,
+                'company_name': vendor_obj.company or '',
+                'phone': vendor_obj.phone or '',
+                'business_group': vendor_obj.business_group or '',
+                'total_billed': 0.0,
+                'total_paid': 0.0,
+                'balance_due': 0.0,
+                'entries_count': 0,
+            }
+        return vendor_map[vendor_obj.id]
+
+    if job.vendor:
+        _ensure_vendor(job.vendor)
+
+    for exp in expenses_qs:
+        billed = float(exp.amount or 0)
+        linked_paid, linked_cnt = expense_cb_map.get(exp.id, (0.0, 0))
+        is_vendor_bill = (exp.type or '').strip().lower() == 'vendor bill'
+        paid = linked_paid if (linked_cnt > 0 or is_vendor_bill) else billed
+        due = max(0.0, round(billed - paid, 2))
+
+        cat_name = exp.category or ''
+        if cat_name.strip().lower() in labor_categories:
+            labor_expenses += billed
+        else:
+            purchase_expenses += billed
+
+        expenses_paid_total += paid
+        expenses_due_total += due
+
+        v_entry = _ensure_vendor(exp.vendor)
+        if v_entry is not None:
+            v_entry['total_billed'] += billed
+            if linked_cnt == 0 and not is_vendor_bill:
+                v_entry['total_paid'] += billed
+            v_entry['entries_count'] += 1
+
+        expense_items.append({
+            'id': f'expense-{exp.id}',
+            'source': 'expense',
+            'source_id': exp.id,
+            'date': exp.date.isoformat() if exp.date else None,
+            'type': exp.type or 'Expense',
+            'category': cat_name,
+            'description': exp.description or '',
+            'vendor_id': exp.vendor_id,
+            'vendor_name': exp.vendor.name if exp.vendor else None,
+            'billed_amount': round(billed, 2),
+            'paid_amount': round(paid, 2),
+            'due_amount': due,
+            'created_by_name': exp.created_by.username if exp.created_by else None,
+        })
+
+    labour_total = 0.0
+    for lab in labour_qs:
+        billed = float(lab.payment_amount or 0)
+        paid = float(lab.paid_amount or 0)
+        due = max(0.0, round(billed - paid, 2))
+        labour_total += billed
+        expenses_paid_total += paid
+        expenses_due_total += due
+
+        v_entry = _ensure_vendor(lab.vendor)
+        if v_entry is not None:
+            v_entry['total_billed'] += billed
+            v_entry['total_paid'] += paid
+            v_entry['entries_count'] += 1
+
+        expense_items.append({
+            'id': f'labour-{lab.id}',
+            'source': 'labour',
+            'source_id': lab.id,
+            'date': lab.date.isoformat() if lab.date else None,
+            'type': 'Labour',
+            'category': 'Labour',
+            'description': lab.work_done or lab.notes or lab.name or 'Labour Work',
+            'worker_name': lab.name,
+            'vendor_id': lab.vendor_id,
+            'vendor_name': lab.vendor.name if lab.vendor else None,
+            'billed_amount': round(billed, 2),
+            'paid_amount': round(paid, 2),
+            'due_amount': due,
+            'created_by_name': lab.created_by.username if lab.created_by else None,
+        })
+
+    direct_vendor_payouts = 0.0
+    for vp in vendor_payments_qs:
+        amt = float(vp.amount or 0)
+        v_entry = _ensure_vendor(vp.vendor)
+        if v_entry is not None:
+            v_entry['total_paid'] += amt
+            v_entry['entries_count'] += 1
+
+        if vp.id not in linked_vp_ids:
+            direct_vendor_payouts += amt
+            expenses_paid_total += amt
+            expense_items.append({
+                'id': f'vp-{vp.id}',
+                'source': 'vendor_payment',
+                'source_id': vp.id,
+                'date': vp.payment_date.isoformat() if vp.payment_date else None,
+                'type': 'Vendor Payout',
+                'category': 'Vendor Payment',
+                'description': vp.notes or 'Direct Vendor Payment',
+                'vendor_id': vp.vendor_id,
+                'vendor_name': vp.vendor.name if vp.vendor else None,
+                'billed_amount': round(amt, 2),
+                'paid_amount': round(amt, 2),
+                'due_amount': 0.0,
+                'created_by_name': vp.created_by.username if vp.created_by else None,
+            })
+
+    cashbook_direct_total = 0.0
+    for cb in standalone_cb_qs:
+        amt = float(cb.amount or 0)
+        cashbook_direct_total += amt
+        expenses_paid_total += amt
+
+        v_entry = _ensure_vendor(cb.vendor)
+        if v_entry is not None:
+            v_entry['total_billed'] += amt
+            v_entry['total_paid'] += amt
+            v_entry['entries_count'] += 1
+
+        expense_items.append({
+            'id': f'cashbook-{cb.id}',
+            'source': 'cashbook',
+            'source_id': cb.id,
+            'date': cb.date.isoformat() if cb.date else None,
+            'type': 'Cashbook Outflow',
+            'category': cb.category or 'Cashbook',
+            'description': cb.remark or cb.party_name or '',
+            'vendor_id': cb.vendor_id,
+            'vendor_name': cb.vendor.name if cb.vendor else None,
+            'billed_amount': round(amt, 2),
+            'paid_amount': round(amt, 2),
+            'due_amount': 0.0,
+            'created_by_name': cb.created_by.username if cb.created_by else None,
+        })
+
+    vendor_labor_costs = labour_total + labor_expenses + direct_vendor_payouts
+    total_expenses = round(purchase_expenses + vendor_labor_costs + cashbook_direct_total, 2)
+    profit = round(job_value - total_expenses, 2)
+    margin_percentage = round((profit / job_value) * 100, 1) if job_value > 0 else 0.0
+
+    vendors_list = []
+    for v_entry in vendor_map.values():
+        billed = round(v_entry['total_billed'], 2)
+        paid = round(v_entry['total_paid'], 2)
+        due = max(0.0, round(billed - paid, 2))
+        v_entry['total_billed'] = billed
+        v_entry['total_paid'] = paid
+        v_entry['balance_due'] = due
+        vendors_list.append(v_entry)
+
+    vendors_list.sort(key=lambda x: (-x['total_billed'], -x['total_paid'], x['name'].lower()))
+    expense_items.sort(key=lambda x: x['date'] or '', reverse=True)
+
+    customer_payments = [
+        {
+            'id': cp.id,
+            'date': cp.payment_date.isoformat() if cp.payment_date else None,
+            'amount': round(float(cp.amount or 0), 2),
+            'payment_type': cp.payment_type or '',
+            'notes': cp.notes or '',
+            'created_by_name': cp.created_by.username if cp.created_by else None,
+        }
+        for cp in customer_payments_qs
+    ]
+
+    return {
+        'job': job_data,
+        'summary': {
+            'job_order_value': round(job_value, 2),
+            'customer_paid': round(customer_paid, 2),
+            'customer_balance': customer_balance,
+            'total_expenses': total_expenses,
+            'purchase_expenses': round(purchase_expenses, 2),
+            'vendor_labor_costs': round(vendor_labor_costs, 2),
+            'cashbook_direct_expenses': round(cashbook_direct_total, 2),
+            'expenses_paid': round(expenses_paid_total, 2),
+            'expenses_due': round(expenses_due_total, 2),
+            'profit': profit,
+            'margin_percentage': margin_percentage,
+            'vendors_count': len(vendors_list),
+            'expenses_count': len(expense_items),
+            'customer_payments_count': len(customer_payments),
+        },
+        'vendors': vendors_list,
+        'expenses': expense_items,
+        'customer_payments': customer_payments,
+    }
+
+
 class CustomerPaymentSerializer(serializers.ModelSerializer):
     customer_name = serializers.ReadOnlyField(source='customer.name')
     job_order_title = serializers.ReadOnlyField(source='job_order.title')
@@ -770,11 +1031,39 @@ class ExpenseSerializer(serializers.ModelSerializer):
     vendor_name = serializers.ReadOnlyField(source='vendor.name')
     job_order_title = serializers.ReadOnlyField(source='job_order.title')
     job_order_number = serializers.ReadOnlyField(source='job_order.order_id')
+    billed_amount = serializers.SerializerMethodField()
+    paid_amount = serializers.SerializerMethodField()
+    due_amount = serializers.SerializerMethodField()
 
     class Meta:
         model = Expense
         fields = '__all__'
         read_only_fields = ['created_by']
+
+    def _get_amounts(self, obj):
+        billed = float(obj.amount or 0)
+        if hasattr(obj, 'linked_paid'):
+            has_linked = (getattr(obj, 'linked_cb_count', 0) or 0) > 0
+            linked_paid = float(obj.linked_paid or 0)
+        else:
+            cb_qs = obj.cashbook_entries.filter(entry_type='out').exclude(approval_status='rejected')
+            has_linked = cb_qs.exists()
+            linked_paid = float(cb_qs.aggregate(
+                tot=Coalesce(Sum('amount'), Decimal('0.00'), output_field=models.DecimalField())
+            )['tot'] or 0)
+        is_vendor_bill = (obj.type or '').strip().lower() == 'vendor bill'
+        paid = linked_paid if (has_linked or is_vendor_bill) else billed
+        due = max(0.0, round(billed - paid, 2))
+        return billed, paid, due
+
+    def get_billed_amount(self, obj):
+        return self._get_amounts(obj)[0]
+
+    def get_paid_amount(self, obj):
+        return self._get_amounts(obj)[1]
+
+    def get_due_amount(self, obj):
+        return self._get_amounts(obj)[2]
 
     def validate_amount(self, value):
         if value is None or value <= Decimal('0.00'):

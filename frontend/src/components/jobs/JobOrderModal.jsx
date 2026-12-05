@@ -110,7 +110,6 @@ export default function JobOrderModal({
   const [projectOptions, setProjectOptions] = useState([])
   const [staffOptions, setStaffOptions] = useState([])
   const [customers, setCustomers] = useState([])
-  const [vendors, setVendors] = useState([])
   const [salespersons, setSalespersons] = useState([])
   const [assignableAdmins, setAssignableAdmins] = useState([])
   const [descriptions, setDescriptions] = useState([''])
@@ -143,14 +142,6 @@ export default function JobOrderModal({
       setCustomers(Array.isArray(data) ? data : (data?.results || []))
     } catch (err) {
       console.error('Failed to fetch customers:', err)
-    }
-
-    try {
-      const vRes = await api.get('vendors/', { params: { nopage: 'true' } })
-      const data = vRes.data
-      setVendors(Array.isArray(data) ? data : (data?.results || []))
-    } catch (err) {
-      console.error('Failed to fetch vendors:', err)
     }
 
     try {
@@ -697,9 +688,9 @@ export default function JobOrderModal({
         salesperson: formData.salesperson || null,
         salesperson_name: formData.salesperson_name || '',
         assigned_to: formData.assigned_to ? formData.assigned_to : null,
+        vendor: editingJob ? (editingJob.vendor || editingJob.vendor_id || null) : null,
         pending_job_order: selectedPendingForCreation?.id || null
       }
-      if (payload.vendor === '') payload.vendor = null
 
       if (editingJob) {
         const response = await api.put(`job-orders/${editingJob.id}/`, payload)
@@ -880,8 +871,8 @@ export default function JobOrderModal({
               </Field>
             </div>
 
-            {/* 3. Customer (required) with small "+ New" link & Vendor side by side */}
-            <div>
+            {/* 3. Customer (required, full width) with small "+ New" link */}
+            <div style={{ gridColumn: '1 / -1' }}>
               <Field
                 label="Customer"
                 required
@@ -936,33 +927,6 @@ export default function JobOrderModal({
                     Carried forward prior balance: {formatCurrency(editingJob.prior_balance)}
                   </div>
                 )}
-              </Field>
-            </div>
-
-            <div>
-              <Field label="Vendor">
-                <Select
-                  isClearable
-                  options={vendors.map(v => ({
-                    label: (v.company_name || v.company) ? `${v.name} (${v.company_name || v.company})` : v.name,
-                    value: v.id
-                  }))}
-                  value={formData.vendor ? {
-                    label: (() => {
-                      const v = vendors.find(x => String(x.id) === String(formData.vendor))
-                      return v ? ((v.company_name || v.company) ? `${v.name} (${v.company_name || v.company})` : v.name) : ''
-                    })(),
-                    value: formData.vendor
-                  } : null}
-                  onChange={(selected) => setFormData({ ...formData, vendor: selected ? selected.value : '' })}
-                  noOptionsMessage={() => 'No vendors found'}
-                  components={{ Option: CredOption }}
-                  styles={credSelectStyles}
-                  classNamePrefix="cred-react-select"
-                  menuPosition="fixed"
-                  menuPortalTarget={typeof document !== 'undefined' ? document.body : null}
-                  placeholder="Select vendor..."
-                />
               </Field>
             </div>
 

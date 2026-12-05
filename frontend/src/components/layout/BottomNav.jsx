@@ -30,80 +30,62 @@ const BottomNav = ({ onOpenMore, currentUser }) => {
     location.pathname.startsWith('/accounting/estimations/new') ||
     location.pathname.startsWith('/jobs/new')
 
-  if (location.pathname === '/cashbook' || location.pathname.startsWith('/cashbook/') || isBuilderPage) {
+  if (location.pathname === '/officebook' || location.pathname.startsWith('/officebook/') || isBuilderPage) {
     return null
   }
 
   const checkIsActive = (itemPath) => {
-    if (itemPath === '/') {
-      return location.pathname === '/'
-    }
     if (itemPath === '/accounting') {
       return location.pathname === '/accounting'
-    }
-    if (itemPath === '/jobs?tab=planning') {
-      return location.pathname === '/jobs' && currentTab === 'planning'
-    }
-    if (itemPath === '/jobs') {
-      return location.pathname === '/jobs' && currentTab !== 'planning'
     }
     if (itemPath === '/reports') {
       return location.pathname === '/reports'
     }
-    if (itemPath.startsWith('/cashbook')) {
-      return location.pathname === '/cashbook'
+    if (itemPath.startsWith('/officebook')) {
+      return location.pathname === '/officebook'
     }
     return location.pathname === itemPath || location.pathname.startsWith(itemPath + '/')
   }
 
-  // Define 4 primary tabs per module + More
   let navItems = []
 
-  if (activeModule === 'cashbook') {
+  if (activeModule === 'officebook') {
     navItems = [
-      { name: 'Cashbooks', path: '/cashbook?view=books', icon: BookOpen },
-      { name: 'Reports', path: '/reports?tab=cashbook', icon: Receipt },
-      { name: 'Settings', path: '/settings', icon: Settings },
+      { name: 'Office Books', path: '/officebook?view=books', icon: BookOpen },
+      { name: 'Enquiries', path: '/officebook?tab=enquiries', icon: MessageSquareQuote },
+      { name: 'Planning', path: '/officebook?tab=planning', icon: Layers },
+      { name: 'Reports', path: '/reports', icon: Receipt },
     ]
-  } else if (activeModule === 'accounting') {
+  } else if (activeModule === 'hr') {
     navItems = [
-      { name: 'Dashboard', path: '/accounting', icon: LayoutDashboard },
-      { name: 'Invoices', path: '/invoices', icon: Receipt },
-      { name: 'Quotations', path: '/accounting/quotations', icon: FileText },
-      { name: 'Reports', path: '/reports', icon: FileBarChart },
+      { name: 'Salary', path: '/salary', icon: Banknote },
     ]
   } else {
-    // Default ERP Operations
     navItems = [
-      { name: 'Dashboard', path: '/', icon: LayoutDashboard },
-      { name: 'Enquiries', path: '/enquiries', icon: MessageSquareQuote },
+      { name: 'Dashboard', path: '/accounting', icon: LayoutDashboard },
       { name: 'Jobs', path: '/jobs', icon: Briefcase },
-      { name: 'Planning', path: '/jobs?tab=planning', icon: Layers },
+      { name: 'Invoices', path: '/invoices', icon: Receipt },
+      { name: 'Reports', path: '/reports', icon: FileBarChart },
     ]
   }
 
   const MODULE_PATH_KEY = {
-    '/accounting': 'invoices',
+    '/accounting': 'accounting',
     '/accounting/customers': 'customers',
     '/accounting/vendors': 'vendors',
     '/accounting/estimations': 'estimations',
     '/accounting/quotations': 'quotations',
-    '/enquiries': 'enquiries',
-    '/customers': 'customers',
-    '/vendors': 'vendors',
-    '/estimations': 'estimations',
+    '/officebook?tab=enquiries': 'enquiries',
+    '/officebook?tab=planning': 'planning',
     '/jobs': 'jobs',
-    '/jobs?tab=planning': 'planning',
     '/invoices': 'invoices',
-    '/banks': 'banks',
-    '/cashbook': 'cashbook',
-    '/cashbook?view=books': 'cashbook',
+    '/officebook': 'cashbook',
+    '/officebook?view=books': 'cashbook',
     '/reports': 'reports',
-    '/reports?tab=cashbook': 'cashbook',
   }
 
   const visibleNavItems = navItems.filter(item => {
-    if (item.path === '/' || item.path === '/accounting' || item.path === '/settings') return true
+    if (item.path === '/accounting') return true
     const k = MODULE_PATH_KEY[item.path]
     return k ? isFeatureVisible(k) : true
   })

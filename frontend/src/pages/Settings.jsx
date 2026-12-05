@@ -44,7 +44,7 @@ const Settings = ({ mode }) => {
   } = useWorkspace()
 
   const activeFeatureDefs = isAccounting
-    ? (accountingFeatureDefinitions || [])
+    ? [...(accountingFeatureDefinitions || []), ...(operationsFeatureDefinitions || [])]
     : (operationsFeatureDefinitions || [])
 
   // Form States

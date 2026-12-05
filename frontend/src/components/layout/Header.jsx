@@ -25,7 +25,7 @@ const Header = ({ onToggleSidebar, onLogout, isMobile, currentUser, onOpenMenuSh
   const { activeModule, setActiveModule, currentModuleInfo, MODULES } = useModule()
   const isCashbook = isCashbookProp !== undefined 
     ? isCashbookProp 
-    : (location.pathname === '/cashbook' || location.pathname.startsWith('/cashbook/'))
+    : (location.pathname === '/officebook' || location.pathname.startsWith('/officebook/'))
   const { isFeatureVisible } = useWorkspace()
   const isAdmin = isUserAdmin(currentUser)
 
@@ -53,13 +53,16 @@ const Header = ({ onToggleSidebar, onLogout, isMobile, currentUser, onOpenMenuSh
 
   const isModuleActiveInWorkspace = (modKey) => {
     const k = modKey.toLowerCase()
-    if (k === 'cashbook') {
-      return (isAdmin || hasModuleAccess(currentUser, 'cashbook')) && isFeatureVisible('cashbook')
+    if (k === 'officebook') {
+      return (isAdmin || hasModuleAccess(currentUser, 'officebook')) && isFeatureVisible('cashbook')
     }
     if (k === 'accounting') {
       return hasModuleAccess(currentUser, 'accounting')
     }
-    return hasModuleAccess(currentUser, 'erp')
+    if (k === 'hr') {
+      return hasModuleAccess(currentUser, 'hr')
+    }
+    return false
   }
 
   useEffect(() => {
@@ -80,33 +83,36 @@ const Header = ({ onToggleSidebar, onLogout, isMobile, currentUser, onOpenMenuSh
   }
 
   useEffect(() => {
-    if (location.pathname === '/cashbook' || location.pathname.startsWith('/cashbook/')) {
-      if (activeModule !== 'cashbook') setActiveModule('cashbook')
+    const fromParam = new URLSearchParams(location.search).get('from')
+    if (
+      location.pathname === '/officebook' ||
+      location.pathname.startsWith('/officebook/') ||
+      (location.pathname.startsWith('/jobs/') && fromParam === 'officebook')
+    ) {
+      if (activeModule !== 'officebook') setActiveModule('officebook')
+    } else if (
+      location.pathname === '/salary' ||
+      location.pathname.startsWith('/salary/') ||
+      location.pathname === '/hr' ||
+      location.pathname.startsWith('/hr/')
+    ) {
+      if (activeModule !== 'hr') setActiveModule('hr')
     } else if (
       location.pathname === '/accounting' ||
       location.pathname.startsWith('/accounting/') ||
+      location.pathname === '/jobs' ||
+      location.pathname.startsWith('/jobs/') ||
+      location.pathname === '/delivery-notes' ||
+      location.pathname.startsWith('/delivery-notes/') ||
       location.pathname === '/invoices' ||
       location.pathname.startsWith('/invoices/') ||
       location.pathname === '/credit-notes' ||
       location.pathname.startsWith('/credit-notes/') ||
-      location.pathname === '/banks' ||
       location.pathname === '/reports'
     ) {
       if (activeModule !== 'accounting') setActiveModule('accounting')
-    } else if (
-      location.pathname === '/' ||
-      location.pathname === '/jobs' ||
-      location.pathname.startsWith('/jobs/') ||
-      location.pathname === '/enquiries' ||
-      location.pathname.startsWith('/enquiries/') ||
-      location.pathname === '/delivery-notes' ||
-      location.pathname.startsWith('/delivery-notes/') ||
-      location.pathname === '/settings' ||
-      location.pathname.startsWith('/settings/')
-    ) {
-      if (activeModule !== 'erp') setActiveModule('erp')
     }
-  }, [location.pathname])
+  }, [location.pathname, location.search])
 
   const displayName = currentUser?.first_name
     ? `${currentUser.first_name} ${currentUser.last_name || ''}`.trim()
@@ -191,8 +197,8 @@ const Header = ({ onToggleSidebar, onLogout, isMobile, currentUser, onOpenMenuSh
       api.post(`notifications/${notif.id}/mark_read/`).catch(() => {})
     }
     setShowNotifications(false)
-    const inCashbook = location.pathname.startsWith('/cashbook')
-    const targetRoute = resolveNotificationRoute(notif, inCashbook)
+    const inOfficebook = location.pathname.startsWith('/officebook')
+    const targetRoute = resolveNotificationRoute(notif, inOfficebook)
     navigate(targetRoute)
   }
 
@@ -213,7 +219,7 @@ const Header = ({ onToggleSidebar, onLogout, isMobile, currentUser, onOpenMenuSh
     <header className="header zoho-header" style={{ background: 'var(--black, #0A0A0A)', borderBottom: '1px solid rgba(255, 255, 255, 0.08)', color: '#FFFFFF', position: 'fixed', top: 0, left: 0, right: 0, width: '100%', height: '50px', zIndex: 1010, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: isMobile ? '0 0.85rem' : '0 1.25rem', boxSizing: 'border-box' }}>
       {/* Left: Logo + Module Switcher */}
       <div style={{ display: 'flex', alignItems: 'center', gap: isMobile ? '0.4rem' : '0.85rem', minWidth: 0 }}>
-        <Link to={isMobile ? "/cashbook" : "/"} className="header-logo-link" style={{ display: 'flex', alignItems: 'center', textDecoration: 'none', flexShrink: 0, marginRight: isMobile ? '0.2rem' : '0.4rem' }}>
+        <Link to="/officebook" className="header-logo-link" style={{ display: 'flex', alignItems: 'center', textDecoration: 'none', flexShrink: 0, marginRight: isMobile ? '0.2rem' : '0.4rem' }}>
           <img
             src="/logo.png"
             alt="Arab Season"
@@ -264,9 +270,9 @@ const Header = ({ onToggleSidebar, onLogout, isMobile, currentUser, onOpenMenuSh
                   title={mod.description}
                 >
                   <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'inherit' }}>
-                    {mod.id === 'erp' && <Building2 size={14} />}
+                    {mod.id === 'officebook' && <BookOpen size={14} />}
                     {mod.id === 'accounting' && <Receipt size={14} />}
-                    {mod.id === 'cashbook' && <BookOpen size={14} />}
+                    {mod.id === 'hr' && <Users size={14} />}
                   </span>
                   <span style={{ whiteSpace: 'nowrap' }}>{mod.name}</span>
                 </button>

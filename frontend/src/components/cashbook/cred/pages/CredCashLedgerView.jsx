@@ -186,7 +186,7 @@ const CredCashLedgerView = ({
             <ArrowLeft size={22} strokeWidth={1.5} />
           </button>
           <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 600, color: 'var(--text)', textTransform: 'lowercase' }}>
-            cash ledger
+            office ledger
           </h2>
         </div>
 

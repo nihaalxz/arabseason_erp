@@ -745,7 +745,7 @@ const CredBooksView = ({
         {/* Header */}
         <CredPageHeader
           title="books"
-          caption={`${books.length} ${books.length === 1 ? 'cash book' : 'cash books'}`}
+          caption={`${books.length} ${books.length === 1 ? 'office book' : 'office books'}`}
           actions={null}
           style={{ marginBottom: '14px' }}
         />
@@ -1343,7 +1343,7 @@ const CredBooksView = ({
       {/* 1. PAGE HEADER: Title "books", caption "N cash books", empty actions slot (16px bottom margin) */}
       <CredPageHeader
         title="books"
-        caption={`${books.length} ${books.length === 1 ? 'cash book' : 'cash books'}`}
+        caption={`${books.length} ${books.length === 1 ? 'office book' : 'office books'}`}
         actions={null}
         style={{ marginBottom: '16px' }}
       />
