@@ -67,8 +67,7 @@ const Customers = () => {
     email: '', 
     phone: '', 
     address: '', 
-    tax_number: '',
-    payable_amount: '' 
+    tax_number: '' 
   })
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState('')
@@ -144,20 +143,17 @@ const Customers = () => {
   const handleOpenModal = (customer = null) => {
     if (customer) {
       setEditingCustomer(customer)
-      const rawPa = customer.remaining_payable ?? customer.payable_amount
-      const pa = rawPa != null ? parseFloat(rawPa) : 0
       setFormData({ 
         name: customer.name || '', 
         company_name: customer.company_name || customer.company || '',
         email: customer.email || '', 
         phone: customer.phone || '', 
         address: customer.address || '',
-        tax_number: customer.tax_number || '',
-        payable_amount: pa > 0 ? String(pa) : (rawPa != null && String(rawPa).trim() !== '' ? String(rawPa) : '')
+        tax_number: customer.tax_number || ''
       })
     } else {
       setEditingCustomer(null)
-      setFormData({ name: '', company_name: '', email: '', phone: '', address: '', tax_number: '', payable_amount: '' })
+      setFormData({ name: '', company_name: '', email: '', phone: '', address: '', tax_number: '' })
     }
     setFormError('')
     setIsModalOpen(true)
@@ -175,18 +171,16 @@ const Customers = () => {
       setFormError('')
 
       const payload = {
-        ...formData,
         name: formData.name.trim(),
         company_name: formData.company_name.trim(),
         email: formData.email.trim(),
         phone: formData.phone.trim(),
         address: formData.address.trim(),
-        tax_number: (formData.tax_number || '').trim(),
-        payable_amount: formData.payable_amount !== '' ? parseFloat(formData.payable_amount) || 0 : 0
+        tax_number: (formData.tax_number || '').trim()
       }
       
       if (editingCustomer) {
-        const response = await api.put(`customers/${editingCustomer.id}/`, payload)
+        const response = await api.patch(`customers/${editingCustomer.id}/`, payload)
         setCustomers(prev => prev.map(c => c.id === editingCustomer.id ? response.data : c))
         showToast('Customer record updated', 'success')
       } else {
@@ -197,7 +191,7 @@ const Customers = () => {
       fetchSummary()
       
       setIsModalOpen(false)
-      setFormData({ name: '', company_name: '', email: '', phone: '', address: '', payable_amount: '' })
+      setFormData({ name: '', company_name: '', email: '', phone: '', address: '', tax_number: '' })
       setEditingCustomer(null)
     } catch (err) {
       const errorData = err.response?.data
@@ -473,7 +467,6 @@ const Customers = () => {
                         <th style={{ minWidth: '150px', padding: '10px 14px', fontSize: '12px', fontWeight: 500, color: 'var(--text-muted, #8C8C8C)', textAlign: 'right', textTransform: 'none', whiteSpace: 'nowrap' }}>Total billed</th>
                         <th style={{ minWidth: '150px', padding: '10px 14px', fontSize: '12px', fontWeight: 500, color: 'var(--text-muted, #8C8C8C)', textAlign: 'right', textTransform: 'none', whiteSpace: 'nowrap' }}>Amount paid</th>
                         <th style={{ minWidth: '150px', padding: '10px 14px', fontSize: '12px', fontWeight: 500, color: 'var(--text-muted, #8C8C8C)', textAlign: 'right', textTransform: 'none', whiteSpace: 'nowrap' }}>Receivables due</th>
-                        <th style={{ minWidth: '150px', padding: '10px 14px', fontSize: '12px', fontWeight: 500, color: 'var(--text-muted, #8C8C8C)', textAlign: 'right', textTransform: 'none', whiteSpace: 'nowrap' }}>Payables owed</th>
                         <th style={{ width: '80px', minWidth: '80px', padding: '10px 14px', fontSize: '12px', fontWeight: 500, color: 'var(--text-muted, #8C8C8C)', textAlign: 'right', textTransform: 'none', whiteSpace: 'nowrap' }}>Actions</th>
                       </tr>
                     </thead>
@@ -537,11 +530,6 @@ const Customers = () => {
                             {/* Receivables Due */}
                             <td style={{ minWidth: '150px', padding: '12px 14px', verticalAlign: 'middle', textAlign: 'right', fontSize: '13px', fontVariantNumeric: 'tabular-nums', color: (customer.pending_balance || 0) > 0 ? 'var(--danger, #DC2626)' : 'var(--text, #111111)', whiteSpace: 'nowrap' }}>
                               {formatCurrency(customer.pending_balance || 0)}
-                            </td>
-
-                            {/* Payables Owed */}
-                            <td style={{ minWidth: '150px', padding: '12px 14px', verticalAlign: 'middle', textAlign: 'right', fontSize: '13px', fontVariantNumeric: 'tabular-nums', color: 'var(--text, #111111)', whiteSpace: 'nowrap' }}>
-                              {formatCurrency(payableBal)}
                             </td>
 
                             {/* Actions */}
@@ -647,12 +635,6 @@ const Customers = () => {
                             <span style={{ display: 'block', fontSize: '11px', color: 'var(--text-muted, #8C8C8C)' }}>Receivables Due</span>
                             <span style={{ fontSize: '13px', fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: hasDue ? 'var(--danger, #DC2626)' : 'var(--text, #111111)' }}>
                               {formatCurrency(customer.pending_balance || 0)}
-                            </span>
-                          </div>
-                          <div>
-                            <span style={{ display: 'block', fontSize: '11px', color: 'var(--text-muted, #8C8C8C)' }}>Payables Owed</span>
-                            <span style={{ fontSize: '13px', fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: hasPayable ? 'var(--text, #111111)' : 'var(--text-muted, #8C8C8C)' }}>
-                              {formatCurrency(payableBal)}
                             </span>
                           </div>
                         </div>
@@ -775,24 +757,6 @@ const Customers = () => {
                 />
               </Field>
             </div>
-
-            <Field
-              label="Payable Amount (SAR)"
-              rightAction={
-                <span style={{ fontSize: '11px', color: 'var(--text-muted, #8C8C8C)' }}>
-                  {editingCustomer ? 'Amount company owes to customer' : 'Initial payable balance owed'}
-                </span>
-              }
-            >
-              <NumberInput
-                step="0.01"
-                min="0"
-                prefix="SAR"
-                placeholder="0.00"
-                value={formData.payable_amount}
-                onChange={(e) => setFormData({ ...formData, payable_amount: e.target.value })}
-              />
-            </Field>
 
             <Field label="Complete Address">
               <Textarea

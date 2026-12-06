@@ -281,7 +281,6 @@ const CredCustomersView = ({
       { header: 'TOTAL BILLED (SAR)', dataKey: 'billed', align: 'right' },
       { header: 'COLLECTED (SAR)', dataKey: 'paid', align: 'right' },
       { header: 'CREDIT DUE (SAR)', dataKey: 'due', align: 'right' },
-      { header: 'PAYABLES (SAR)', dataKey: 'payable', align: 'right' },
       { header: 'STATUS', dataKey: 'status' }
     ];
 
@@ -299,7 +298,6 @@ const CredCustomersView = ({
         billed: formatCurrency(b),
         paid: formatCurrency(p),
         due: formatCurrency(d),
-        payable: formatCurrency(py),
         status
       };
     });
@@ -316,7 +314,6 @@ const CredCustomersView = ({
         billed: formatCurrency(filteredTotals.billed),
         paid: formatCurrency(filteredTotals.paid),
         due: formatCurrency(filteredTotals.due),
-        payable: formatCurrency(filteredTotals.payable),
         status: ''
       }
     });
@@ -917,42 +914,14 @@ const CredCustomersView = ({
                   </div>
                 </div>
 
-                {/* Row actions: Payable column on left, minimal print and edit buttons on right */}
+                {/* Row actions: minimal print and edit buttons */}
                 <div style={{
                   display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'space-between',
+                  justifyContent: 'flex-end',
                   gap: '12px',
                   padding: '4px 0 10px 56px'
                 }}>
-                  {/* PAYABLE column */}
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{
-                      fontSize: '9px',
-                      fontWeight: 500,
-                      letterSpacing: '0.04em',
-                      textTransform: 'uppercase',
-                      color: 'var(--text-muted, #8C8C8C)',
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      marginBottom: '2px'
-                    }}>
-                      Payable
-                    </div>
-                    <div style={{ 
-                      fontSize: getAmountFontSize(payable), 
-                      fontWeight: 500, 
-                      fontVariantNumeric: 'tabular-nums',
-                      color: hasPayable ? 'var(--text, #0A0A0A)' : 'var(--text-muted, #8C8C8C)',
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis'
-                    }}>
-                      <Money value={payable.toFixed(2)} />
-                    </div>
-                  </div>
-
                   {/* Actions: Print and Edit buttons */}
                   <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
                     <VoucherPrintBtn
@@ -1023,14 +992,13 @@ const CredCustomersView = ({
                     background: isDarkMode ? '#141517' : '#f8fafc'
                   }}
                 >
-                  <th style={{ ...headerCellStyle, width: '22%' }}>CLIENT / COMPANY</th>
-                  <th style={{ ...headerCellStyle, width: '18%' }}>CONTACT INFO</th>
-                  <th style={{ ...headerCellStyle, width: '11%' }}>TOTAL BILLED</th>
+                  <th style={{ ...headerCellStyle, width: '26%' }}>CLIENT / COMPANY</th>
+                  <th style={{ ...headerCellStyle, width: '20%' }}>CONTACT INFO</th>
+                  <th style={{ ...headerCellStyle, width: '12%' }}>TOTAL BILLED</th>
                   <th style={{ ...headerCellStyle, width: '12%' }}>CASH COLLECTED</th>
-                  <th style={{ ...headerCellStyle, width: '11%' }}>CREDIT DUE</th>
-                  <th style={{ ...headerCellStyle, width: '11%' }}>PAYABLE (SAR)</th>
-                  <th style={{ ...headerCellStyle, width: '9%' }}>STATUS</th>
-                  <th style={{ ...headerCellStyle, width: '6%', textAlign: 'right' }}>ACTIONS</th>
+                  <th style={{ ...headerCellStyle, width: '12%' }}>CREDIT DUE</th>
+                  <th style={{ ...headerCellStyle, width: '11%' }}>STATUS</th>
+                  <th style={{ ...headerCellStyle, width: '7%', textAlign: 'right' }}>ACTIONS</th>
                 </tr>
               </thead>
               <tbody>
@@ -1162,22 +1130,6 @@ const CredCustomersView = ({
                       >
                         {hasDue ? (
                           <Money value={due.toFixed(2)} />
-                        ) : (
-                          'SAR 0.00'
-                        )}
-                      </td>
-
-                      {/* PAYABLE (SAR) (all numeric cells use ink, remove blue) */}
-                      <td 
-                        style={{ 
-                          ...bodyCellStyle, 
-                          fontSize: '13px', 
-                          fontWeight: 600, 
-                          color: 'var(--text, #0A0A0A)' 
-                        }}
-                      >
-                        {hasPayable ? (
-                          <Money value={payable.toFixed(2)} />
                         ) : (
                           'SAR 0.00'
                         )}

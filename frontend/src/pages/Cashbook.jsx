@@ -697,7 +697,7 @@ const Cashbook = ({ currentUser = null }) => {
   const [customerSummary, setCustomerSummary] = useState({ total_billed: 0, paid_amount: 0, pending_balance: 0, total_count: 0, pending_count: 0 })
   const [isCustomerModalOpen, setIsCustomerModalOpen] = useState(false)
   const [editingCustomer, setEditingCustomer] = useState(null)
-  const [customerFormData, setCustomerFormData] = useState({ name: '', email: '', phone: '', address: '', payable_amount: '' })
+  const [customerFormData, setCustomerFormData] = useState({ name: '', company_name: '', email: '', phone: '', address: '' })
   const [customerFormError, setCustomerFormError] = useState('')
   const [customerSubmitting, setCustomerSubmitting] = useState(false)
   const [customerPayments, setCustomerPayments] = useState([])
@@ -1241,15 +1241,12 @@ const Cashbook = ({ currentUser = null }) => {
   const handleOpenCustomerModal = (cust = null) => {
     if (cust) {
       setEditingCustomer(cust)
-      const rawPa = cust.remaining_payable ?? cust.payable_amount
-      const pa = rawPa != null ? parseFloat(rawPa) : 0
       setCustomerFormData({
         name: cust.name || '',
         company_name: cust.company_name || cust.company || '',
         email: cust.email || '',
         phone: cust.phone || '',
-        address: cust.address || '',
-        payable_amount: pa > 0 ? String(pa) : (rawPa != null && String(rawPa).trim() !== '' ? String(rawPa) : '')
+        address: cust.address || ''
       })
     } else {
       setEditingCustomer(null)
@@ -1258,8 +1255,7 @@ const Cashbook = ({ currentUser = null }) => {
         company_name: '',
         email: '',
         phone: '',
-        address: '',
-        payable_amount: ''
+        address: ''
       })
     }
     setCustomerFormError('')
@@ -1280,11 +1276,10 @@ const Cashbook = ({ currentUser = null }) => {
         company_name: (customerFormData.company_name || '').trim(),
         email: customerFormData.email.trim(),
         phone: customerFormData.phone.trim(),
-        address: customerFormData.address.trim(),
-        payable_amount: customerFormData.payable_amount !== '' ? parseFloat(customerFormData.payable_amount) || 0 : 0
+        address: customerFormData.address.trim()
       }
       if (editingCustomer) {
-        const res = await api.put(`customers/${editingCustomer.id}/`, payload)
+        const res = await api.patch(`customers/${editingCustomer.id}/`, payload)
         setCustomers(prev => prev.map(c => c.id === editingCustomer.id ? { ...c, ...res.data } : c))
         showSuccess(`Customer "${customerFormData.name}" updated successfully!`)
       } else {
@@ -1294,7 +1289,7 @@ const Cashbook = ({ currentUser = null }) => {
       }
       fetchCustomersSummary()
       setIsCustomerModalOpen(false)
-      setCustomerFormData({ name: '', email: '', phone: '', address: '', payable_amount: '' })
+      setCustomerFormData({ name: '', company_name: '', email: '', phone: '', address: '' })
       setEditingCustomer(null)
     } catch (err) {
       console.error('Failed to save customer:', err)
@@ -12715,41 +12710,6 @@ const Cashbook = ({ currentUser = null }) => {
                       e.currentTarget.style.boxShadow = 'none'
                     }}
                   />
-                </div>
-
-                {/* Payable Amount */}
-                <div style={{ marginBottom: '1rem' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.45rem' }}>
-                    <label style={{ ...fieldLabelStyle, marginBottom: 0 }}>
-                      Payable Amount (SAR)
-                    </label>
-                    <span style={{ fontSize: '0.72rem', color: textMuted, fontWeight: '600' }}>
-                      {editingCustomer ? 'Payable balance owed' : 'Initial payable owed to client'}
-                    </span>
-                  </div>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    autoComplete="off"
-                    value={customerFormData.payable_amount}
-                    onChange={(e) => setCustomerFormData(prev => ({ ...prev, payable_amount: e.target.value }))}
-                    className="cb-customer-modal-input"
-                    style={inputControlStyle}
-                    onFocus={(e) => {
-                      e.currentTarget.style.background = isDarkMode ? '#1a1d22' : '#ffffff'
-                      e.currentTarget.style.borderColor = isDarkMode ? '#3b82f6' : '#2563eb'
-                      e.currentTarget.style.boxShadow = isDarkMode ? '0 0 0 3px rgba(59, 130, 246, 0.25)' : '0 0 0 3px rgba(37, 99, 235, 0.15)'
-                    }}
-                    onBlur={(e) => {
-                      e.currentTarget.style.background = isDarkMode ? '#17191d' : '#f8fafc'
-                      e.currentTarget.style.borderColor = isDarkMode ? '#282b32' : '#cbd5e1'
-                      e.currentTarget.style.boxShadow = 'none'
-                    }}
-                  />
-                  <p style={{ margin: '0.35rem 0 0', fontSize: '0.72rem', color: textMuted }}>
-                    Amount owed by the company to this customer (for refund, deposit return, or cash out payout).
-                  </p>
                 </div>
 
                 {/* Address */}
