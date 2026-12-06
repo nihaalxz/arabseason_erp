@@ -2170,21 +2170,99 @@ class DashboardAPIView(views.APIView):
             })
             curr += datetime.timedelta(days=1)
 
-        total_cust_cn = CreditNote.objects.exclude(status__in=['Draft', 'Cancelled']).aggregate(tot=Coalesce(Sum('total_amount'), Decimal('0'), output_field=DecimalField()))['tot']
-        total_cust_billed = (job_qs.aggregate(tot=Coalesce(Sum('total_amount'), Decimal('0'), output_field=DecimalField()))['tot'] +
-                             Invoice.objects.filter(job_order__isnull=True).aggregate(tot=Coalesce(Sum('total_amount'), Decimal('0'), output_field=DecimalField()))['tot'] -
-                             total_cust_cn)
-        total_cust_paid = cust_pay_qs.aggregate(tot=Coalesce(Sum('amount'), Decimal('0'), output_field=DecimalField()))['tot']
-        total_receivables = float(max(Decimal('0'), total_cust_billed - total_cust_paid))
-
-        total_vend_billed = exp_qs.aggregate(tot=Coalesce(Sum('amount'), Decimal('0'), output_field=DecimalField()))['tot']
-        total_vend_paid = (VendorPayment.objects.all().aggregate(tot=Coalesce(Sum('amount'), Decimal('0'), output_field=DecimalField()))['tot'] +
-                           pay_req_qs.filter(status='Approved').aggregate(tot=Coalesce(Sum('amount'), Decimal('0'), output_field=DecimalField()))['tot'])
         from django.db.models import F
-        labour_payables = Labour.objects.filter(status__in=['pending', 'partially_paid']).aggregate(
-            tot=Coalesce(Sum(F('payment_amount') - F('paid_amount')), Decimal('0'), output_field=DecimalField())
-        )['tot']
-        total_payables = float(max(Decimal('0'), (total_vend_billed - total_vend_paid) + max(Decimal('0'), labour_payables)))
+        today = timezone.localdate()
+
+        # Per-customer receivables matching CustomerViewSet (excludes Cancelled jobs, Draft/Cancelled invoices, refunds)
+        active_job_qs = job_qs.exclude(status='Cancelled')
+        inv_scope_qs = Invoice.objects.all() if is_admin else Invoice.objects.filter(Q(created_by=request.user) | Q(customer__created_by=request.user))
+        cn_scope_qs = CreditNote.objects.all() if is_admin else CreditNote.objects.filter(Q(created_by=request.user) | Q(customer__created_by=request.user))
+
+        jobs_by_cust = {
+            r['customer_id']: r['tot']
+            for r in active_job_qs.values('customer_id').annotate(tot=Coalesce(Sum('total_amount'), Decimal('0'), output_field=DecimalField()))
+            if r['customer_id'] is not None
+        }
+        invs_by_cust = {
+            r['customer_id']: r['tot']
+            for r in inv_scope_qs.filter(job_order__isnull=True).exclude(status__in=['Draft', 'Cancelled']).values('customer_id').annotate(tot=Coalesce(Sum('total_amount'), Decimal('0'), output_field=DecimalField()))
+            if r['customer_id'] is not None
+        }
+        cns_by_cust = {
+            r['customer_id']: r['tot']
+            for r in cn_scope_qs.exclude(status__in=['Draft', 'Cancelled']).values('customer_id').annotate(tot=Coalesce(Sum('total_amount'), Decimal('0'), output_field=DecimalField()))
+            if r['customer_id'] is not None
+        }
+        pays_by_cust = {
+            r['customer_id']: r['tot']
+            for r in cust_pay_qs.exclude(payment_type__in=['refund', 'credit_note']).values('customer_id').annotate(tot=Coalesce(Sum('amount'), Decimal('0'), output_field=DecimalField()))
+            if r['customer_id'] is not None
+        }
+        all_cust_ids = set(jobs_by_cust) | set(invs_by_cust) | set(cns_by_cust) | set(pays_by_cust)
+        total_receivables_dec = Decimal('0')
+        for cid in all_cust_ids:
+            cust_billed = max(
+                Decimal('0'),
+                jobs_by_cust.get(cid, Decimal('0')) + invs_by_cust.get(cid, Decimal('0')) - cns_by_cust.get(cid, Decimal('0'))
+            )
+            cust_paid = max(Decimal('0'), pays_by_cust.get(cid, Decimal('0')))
+            total_receivables_dec += max(Decimal('0'), cust_billed - cust_paid)
+        total_receivables = float(round(total_receivables_dec, 2))
+
+        # Formal Tax Invoice receivables & overdue breakdown
+        active_invs = inv_scope_qs.exclude(status__in=['Draft', 'Cancelled']).prefetch_related('payments', 'credit_notes')
+        invoice_receivables_dec = Decimal('0')
+        overdue_receivables_dec = Decimal('0')
+        for inv in active_invs:
+            inv_paid = sum((Decimal(str(p.amount or 0)) for p in inv.payments.all()), Decimal('0'))
+            inv_cn = sum((Decimal(str(cn.total_amount or 0)) for cn in inv.credit_notes.all() if cn.status not in ('Draft', 'Cancelled')), Decimal('0'))
+            inv_bal = max(Decimal('0'), Decimal(str(inv.total_amount or 0)) - inv_paid - inv_cn)
+            invoice_receivables_dec += inv_bal
+            if inv_bal > Decimal('0') and (inv.status == 'Overdue' or (inv.due_date and inv.due_date < today)):
+                overdue_receivables_dec += inv_bal
+
+        # Per-vendor payables matching VendorViewSet (excludes non-vendor expenses & Cancelled jobs) + unassigned Labour dues
+        total_vendor_payables_dec = Decimal('0')
+        if is_admin:
+            for v in Vendor.objects.all().prefetch_related('labours', 'job_orders', 'job_orders__expenses', 'expenses', 'payments'):
+                lab_sum = sum((Decimal(str(l.payment_amount or 0)) for l in v.labours.all()), Decimal('0'))
+                ob = Decimal(str(v.opening_balance or 0))
+                assigned_jobs = [j for j in v.job_orders.all() if j.status != 'Cancelled']
+                assigned_job_ids = {j.id for j in assigned_jobs}
+                job_assigned_sum = sum(
+                    (
+                        Decimal(str(j.total_amount or 0)) +
+                        sum((Decimal(str(e.amount or 0)) for e in j.expenses.all() if e.vendor_id == v.id), Decimal('0'))
+                        for j in assigned_jobs
+                    ),
+                    Decimal('0')
+                )
+                other_exp_sum = sum(
+                    (Decimal(str(e.amount or 0)) for e in v.expenses.all() if e.job_order_id not in assigned_job_ids),
+                    Decimal('0')
+                )
+                v_billed = job_assigned_sum + other_exp_sum + lab_sum + ob
+                v_paid = sum((Decimal(str(p.amount or 0)) for p in v.payments.all()), Decimal('0'))
+                total_vendor_payables_dec += max(Decimal('0'), v_billed - v_paid)
+            unassigned_labour_payables = Labour.objects.filter(
+                vendor__isnull=True,
+                status__in=['pending', 'partially_paid']
+            ).aggregate(
+                tot=Coalesce(Sum(F('payment_amount') - F('paid_amount')), Decimal('0'), output_field=DecimalField())
+            )['tot']
+        else:
+            vend_exp_billed = exp_qs.filter(vendor__isnull=False).aggregate(tot=Coalesce(Sum('amount'), Decimal('0'), output_field=DecimalField()))['tot']
+            vend_paid_scoped = VendorPayment.objects.filter(Q(created_by=request.user) | Q(job_order__created_by=request.user)).aggregate(
+                tot=Coalesce(Sum('amount'), Decimal('0'), output_field=DecimalField())
+            )['tot']
+            total_vendor_payables_dec = max(Decimal('0'), vend_exp_billed - vend_paid_scoped)
+            unassigned_labour_payables = labour_qs.filter(
+                status__in=['pending', 'partially_paid']
+            ).aggregate(
+                tot=Coalesce(Sum(F('payment_amount') - F('paid_amount')), Decimal('0'), output_field=DecimalField())
+            )['tot']
+
+        total_payables = float(round(total_vendor_payables_dec + max(Decimal('0'), unassigned_labour_payables), 2))
 
         cb_cash_opening = CashBook.objects.aggregate(tot=Coalesce(Sum('opening_balance'), Decimal('0'), output_field=DecimalField()))['tot']
         cb_cash_in = CashBookEntry.objects.filter(entry_type='in', cashbook__isnull=False, bank_account__isnull=True, petty_cash_account__isnull=True).exclude(approval_status='rejected').aggregate(tot=Coalesce(Sum('amount'), Decimal('0'), output_field=DecimalField()))['tot']
@@ -2202,6 +2280,8 @@ class DashboardAPIView(views.APIView):
             'total_income': float(total_income),
             'total_outgoing': total_outgoing,
             'total_receivables': total_receivables,
+            'invoice_receivables': float(round(invoice_receivables_dec, 2)),
+            'overdue_receivables': float(round(overdue_receivables_dec, 2)),
             'total_payables': total_payables,
             'cash_balance': total_cash_balance,
             'jobs_by_status': jobs_by_status,

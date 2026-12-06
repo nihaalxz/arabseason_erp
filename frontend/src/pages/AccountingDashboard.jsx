@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useSettings } from '../contexts/SettingsContext'
-import { 
+import {
   RefreshCw, AlertCircle
 } from '../components/icons'
 import api from '../api'
@@ -145,7 +145,7 @@ const AccountingDashboard = () => {
 
   return (
     <div className="dashboard-page erp-page-container erp-page-transition" style={{ maxWidth: '1600px', margin: '0 auto', width: '100%', minWidth: 0, paddingBottom: '3rem' }}>
-      
+
       {/* ── TOP HEADER / FILTER BAR ── */}
       <div className="dashboard-filter-bar" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px', flexWrap: 'wrap', gap: '14px', position: 'relative', zIndex: 50 }}>
         <div>
@@ -177,10 +177,10 @@ const AccountingDashboard = () => {
           </span>
 
           {/* Icon-only refresh button matching Cashbook header strip style */}
-          <button 
+          <button
             type="button"
-            className="cred-topstrip-icon-btn" 
-            onClick={fetchFinancialData} 
+            className="cred-topstrip-icon-btn"
+            onClick={fetchFinancialData}
             title="Refresh Data"
             aria-label="Refresh Data"
             style={{
@@ -204,7 +204,7 @@ const AccountingDashboard = () => {
 
       {/* ── ROW 1: MONEY TO COLLECT & MONEY TO PAY (CRED KPI CARDS) ── */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 360px), 1fr))', gap: '20px', marginBottom: '24px' }}>
-        
+
         {/* Card 1: Receivable */}
         <div style={{
           background: 'var(--bg-card, #FFFFFF)',
@@ -221,26 +221,30 @@ const AccountingDashboard = () => {
               <span style={{ fontSize: '11px', fontWeight: 500, color: 'var(--text-muted, #8C8C8C)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
                 RECEIVABLE
               </span>
-              <CredViewAll onClick={() => navigate('/invoices')} label="view invoices" />
+              {invoices.length > 0 ? (
+                <CredViewAll onClick={() => navigate('/invoices')} label="view invoices" />
+              ) : (
+                <CredViewAll onClick={() => navigate('/accounting/customers')} label="view customers" />
+              )}
             </div>
 
             <div style={{ margin: '12px 0 20px' }}>
-              <Money 
+              <Money
                 mask={!isAdmin}
-                value={totalReceivables} 
-                currency="SAR" 
-                style={{ fontSize: '32px', fontWeight: 600, color: 'var(--text, #0A0A0A)', letterSpacing: '-0.02em' }} 
+                value={totalReceivables}
+                currency="SAR"
+                style={{ fontSize: '32px', fontWeight: 600, color: 'var(--text, #0A0A0A)', letterSpacing: '-0.02em' }}
               />
             </div>
           </div>
 
           {/* Clear Breakdown Rows Beneath (No progress bars, no tinted boxes) */}
-          <div style={{ 
-            display: 'flex', 
-            justifyContent: 'space-between', 
-            alignItems: 'center', 
-            paddingTop: '16px', 
-            borderTop: '1px dotted var(--divider-dotted, #D9D9D9)' 
+          <div style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            paddingTop: '16px',
+            borderTop: '1px dotted var(--divider-dotted, #D9D9D9)'
           }}>
             <div>
               <div style={{ fontSize: '11px', fontWeight: 500, color: 'var(--text-muted, #8C8C8C)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>Current</div>
@@ -251,11 +255,11 @@ const AccountingDashboard = () => {
             <div style={{ textAlign: 'right' }}>
               <div style={{ fontSize: '11px', fontWeight: 500, color: 'var(--text-muted, #8C8C8C)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>Overdue</div>
               <div style={{ marginTop: '4px' }}>
-                <Money 
+                <Money
                   mask={!isAdmin}
-                  value={overdueReceivables} 
-                  currency="SAR" 
-                  style={{ fontSize: '15px', fontWeight: 500, color: overdueReceivables > 0 ? 'var(--danger, #DC2626)' : 'var(--text, #0A0A0A)' }} 
+                  value={overdueReceivables}
+                  currency="SAR"
+                  style={{ fontSize: '15px', fontWeight: 500, color: overdueReceivables > 0 ? 'var(--danger, #DC2626)' : 'var(--text, #0A0A0A)' }}
                 />
               </div>
             </div>
@@ -282,22 +286,22 @@ const AccountingDashboard = () => {
             </div>
 
             <div style={{ margin: '12px 0 20px' }}>
-              <Money 
+              <Money
                 mask={!isAdmin}
-                value={totalPayables} 
-                currency="SAR" 
-                style={{ fontSize: '32px', fontWeight: 600, color: 'var(--text, #0A0A0A)', letterSpacing: '-0.02em' }} 
+                value={totalPayables}
+                currency="SAR"
+                style={{ fontSize: '32px', fontWeight: 600, color: 'var(--text, #0A0A0A)', letterSpacing: '-0.02em' }}
               />
             </div>
           </div>
 
           {/* Clear Breakdown Rows Beneath (No progress bars, no tinted boxes) */}
-          <div style={{ 
-            display: 'flex', 
-            justifyContent: 'space-between', 
-            alignItems: 'center', 
-            paddingTop: '16px', 
-            borderTop: '1px dotted var(--divider-dotted, #D9D9D9)' 
+          <div style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            paddingTop: '16px',
+            borderTop: '1px dotted var(--divider-dotted, #D9D9D9)'
           }}>
             <div>
               <div style={{ fontSize: '11px', fontWeight: 500, color: 'var(--text-muted, #8C8C8C)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>Current</div>
@@ -308,11 +312,11 @@ const AccountingDashboard = () => {
             <div style={{ textAlign: 'right' }}>
               <div style={{ fontSize: '11px', fontWeight: 500, color: 'var(--text-muted, #8C8C8C)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>Overdue</div>
               <div style={{ marginTop: '4px' }}>
-                <Money 
+                <Money
                   mask={!isAdmin}
-                  value={overduePayables} 
-                  currency="SAR" 
-                  style={{ fontSize: '15px', fontWeight: 500, color: overduePayables > 0 ? 'var(--danger, #DC2626)' : 'var(--text, #0A0A0A)' }} 
+                  value={overduePayables}
+                  currency="SAR"
+                  style={{ fontSize: '15px', fontWeight: 500, color: overduePayables > 0 ? 'var(--danger, #DC2626)' : 'var(--text, #0A0A0A)' }}
                 />
               </div>
             </div>
@@ -322,7 +326,7 @@ const AccountingDashboard = () => {
 
       {/* ── ROW 2: QUOTATIONS & PROPOSALS + CUSTOMERS & VENDORS (RELOCATED TO ACCOUNTING) ── */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 360px), 1fr))', gap: '20px', marginBottom: '24px' }}>
-        
+
         {/* Card 1: Quotations & Proposals */}
         <div style={{
           background: 'var(--bg-card, #FFFFFF)',
@@ -343,22 +347,22 @@ const AccountingDashboard = () => {
             </div>
 
             <div style={{ margin: '12px 0 20px' }}>
-              <Money 
+              <Money
                 mask={!isAdmin}
-                value={totalQuotesValuation} 
-                currency="SAR" 
-                style={{ fontSize: '32px', fontWeight: 600, color: 'var(--text, #0A0A0A)', letterSpacing: '-0.02em' }} 
+                value={totalQuotesValuation}
+                currency="SAR"
+                style={{ fontSize: '32px', fontWeight: 600, color: 'var(--text, #0A0A0A)', letterSpacing: '-0.02em' }}
               />
             </div>
           </div>
 
           {/* Breakdown Rows */}
-          <div style={{ 
-            display: 'flex', 
-            justifyContent: 'space-between', 
-            alignItems: 'center', 
-            paddingTop: '16px', 
-            borderTop: '1px dotted var(--divider-dotted, #D9D9D9)' 
+          <div style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            paddingTop: '16px',
+            borderTop: '1px dotted var(--divider-dotted, #D9D9D9)'
           }}>
             <div>
               <div style={{ fontSize: '11px', fontWeight: 500, color: 'var(--text-muted, #8C8C8C)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>Accepted</div>
@@ -403,7 +407,7 @@ const AccountingDashboard = () => {
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', paddingTop: '16px', borderTop: '1px dotted var(--divider-dotted, #D9D9D9)' }}>
-            <div 
+            <div
               onClick={() => navigate('/accounting/customers')}
               style={{
                 display: 'flex',
@@ -422,7 +426,7 @@ const AccountingDashboard = () => {
               <CredViewAll onClick={() => navigate('/accounting/customers')} label="open" />
             </div>
 
-            <div 
+            <div
               onClick={() => navigate('/accounting/vendors')}
               style={{
                 display: 'flex',
@@ -541,7 +545,7 @@ const AccountingDashboard = () => {
 
       {/* ── ROW 3: RECENT INVOICES & RECENT PAYMENTS RECEIVED ── */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 460px), 1fr))', gap: '20px' }}>
-        
+
         {/* Recent Invoices */}
         <div style={{
           background: 'var(--bg-card, #FFFFFF)',
@@ -571,13 +575,13 @@ const AccountingDashboard = () => {
                 {invoices.slice(0, 5).map((inv, idx) => (
                   <tr key={inv.id || idx} style={{ borderBottom: '1px dotted var(--divider-dotted, #D9D9D9)' }}>
                     <td style={{ padding: '12px' }}>
-                      <Link 
-                        to={`/invoices/${inv.id}/edit`} 
-                        style={{ 
-                          color: 'var(--text, #0A0A0A)', 
-                          textDecoration: 'none', 
-                          fontFamily: 'var(--font-mono, "Geist Mono", monospace)', 
-                          fontSize: '12px' 
+                      <Link
+                        to={`/invoices/${inv.id}/edit`}
+                        style={{
+                          color: 'var(--text, #0A0A0A)',
+                          textDecoration: 'none',
+                          fontFamily: 'var(--font-mono, "Geist Mono", monospace)',
+                          fontSize: '12px'
                         }}
                       >
                         {inv.invoice_number || `INV-${inv.id}`}
@@ -651,8 +655,8 @@ const AccountingDashboard = () => {
                 {quotations.slice(0, 5).map((q) => (
                   <tr key={q.id} style={{ borderBottom: '1px dotted var(--divider-dotted, #D9D9D9)' }}>
                     <td style={{ padding: '12px' }}>
-                      <Link 
-                        to={`/accounting/quotations/${q.id}/edit`} 
+                      <Link
+                        to={`/accounting/quotations/${q.id}/edit`}
                         style={{
                           fontWeight: 500,
                           fontSize: '12px',
