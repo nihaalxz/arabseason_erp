@@ -92,7 +92,7 @@ WSGI_APPLICATION = 'config.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/6.0/ref/settings/#databases
 
-_active_db_url = env('OVERRIDE_DATABASE_URL') or env('DATABASE_URL') or f"sqlite:///{BASE_DIR / 'db.sqlite3'}"
+_active_db_url = env('DATABASE_URL') or f"sqlite:///{BASE_DIR / 'db.sqlite3'}"
 DATABASES = {
     'default': dj_database_url.parse(
         _active_db_url,
