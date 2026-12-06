@@ -92,20 +92,37 @@ function App() {
       lastChecked = Date.now()
       checkAuth()
     }
+    const handleStorage = (e) => {
+      if (e.key && e.key !== 'access_token' && e.key !== 'refresh_token') return
+      if (e.key === 'access_token' && !e.newValue) {
+        setIsAuthenticated(false)
+        setCurrentUser(null)
+        return
+      }
+      lastChecked = Date.now()
+      checkAuth()
+    }
+    const handleAuthExpired = () => {
+      setIsAuthenticated(false)
+      setCurrentUser(null)
+      setLoading(false)
+    }
     const handleFocusSync = () => {
       if (document.visibilityState === 'hidden') return
-      if (Date.now() - lastChecked > 10000) {
+      if (Date.now() - lastChecked > 30000) {
         lastChecked = Date.now()
         checkAuth()
       }
     }
     window.addEventListener('app:refresh', handleRefresh)
-    window.addEventListener('storage', handleRefresh)
+    window.addEventListener('storage', handleStorage)
+    window.addEventListener('auth:expired', handleAuthExpired)
     window.addEventListener('focus', handleFocusSync)
     document.addEventListener('visibilitychange', handleFocusSync)
     return () => {
       window.removeEventListener('app:refresh', handleRefresh)
-      window.removeEventListener('storage', handleRefresh)
+      window.removeEventListener('storage', handleStorage)
+      window.removeEventListener('auth:expired', handleAuthExpired)
       window.removeEventListener('focus', handleFocusSync)
       document.removeEventListener('visibilitychange', handleFocusSync)
     }
@@ -115,21 +132,34 @@ function App() {
     const token = localStorage.getItem('access_token')
     if (!token) {
       setIsAuthenticated(false)
+      setCurrentUser(null)
       setLoading(false)
       return
     }
 
     try {
-      const response = await api.get('accounts/check-auth/', { timeout: 8000 })
+      const response = await api.get('accounts/check-auth/', { timeout: 10000 })
       if (response.data.is_authenticated) {
         setIsAuthenticated(true)
         setCurrentUser(response.data.user)
-        try { localStorage.setItem('user', JSON.stringify(response.data.user)) } catch(e) {}
+        try { localStorage.setItem('user', JSON.stringify(response.data.user)) } catch (e) { }
       } else {
+        localStorage.removeItem('access_token')
+        localStorage.removeItem('refresh_token')
+        localStorage.removeItem('user')
         setIsAuthenticated(false)
+        setCurrentUser(null)
       }
     } catch (error) {
-      setIsAuthenticated(false)
+      const status = error.response?.status
+      // Only log out on explicit auth rejection; ignore transient timeouts, 429 throttles, or 5xx restarts
+      if (status === 401 || status === 403) {
+        localStorage.removeItem('access_token')
+        localStorage.removeItem('refresh_token')
+        localStorage.removeItem('user')
+        setIsAuthenticated(false)
+        setCurrentUser(null)
+      }
     } finally {
       setLoading(false)
     }
@@ -143,7 +173,7 @@ function App() {
         localStorage.setItem('refresh_token', response.data.refresh)
         setIsAuthenticated(true)
         setCurrentUser(response.data.user)
-        try { localStorage.setItem('user', JSON.stringify(response.data.user)) } catch(e) {}
+        try { localStorage.setItem('user', JSON.stringify(response.data.user)) } catch (e) { }
         return { success: true }
       }
     } catch (error) {
@@ -173,8 +203,8 @@ function App() {
         errMsg = 'No account found with the given credentials. Please verify your username/email and password.'
       }
 
-      return { 
-        success: false, 
+      return {
+        success: false,
         message: errMsg
       }
     }
@@ -183,11 +213,13 @@ function App() {
   const handleLogout = () => {
     localStorage.removeItem('access_token')
     localStorage.removeItem('refresh_token')
+    localStorage.removeItem('user')
+    delete api.defaults.headers.common['Authorization']
     setIsAuthenticated(false)
     setCurrentUser(null)
   }
 
-  
+
 
   // Helper: check if current user can access a module
   const canAccess = (moduleKey) => {
@@ -233,210 +265,210 @@ function App() {
   return (
     <ErrorBoundary>
       <ThemeProvider>
-      <WorkspaceProvider>
-        <ModuleProvider>
-          <Router>
-          <Suspense fallback={<PageLoader />}>
-          <Routes>
-            <Route 
-              path="/login" 
-              element={!isAuthenticated ? <Login onLogin={handleLogin} /> : <Navigate to="/" replace />} 
-            />
-            
-            <Route 
-              path="/" 
-              element={
-                isAuthenticated ? (
-                  <SettingsProvider>
-                    <DashboardLayout onLogout={handleLogout} currentUser={currentUser} />
-                  </SettingsProvider>
-                ) : (
-                  <Navigate to="/login" replace />
-                )
-              }
-            >
-              <Route index element={<Navigate to={getUserInitialRoute(currentUser)} replace />} />
+        <WorkspaceProvider>
+          <ModuleProvider>
+            <Router>
+              <Suspense fallback={<PageLoader />}>
+                <Routes>
+                  <Route
+                    path="/login"
+                    element={!isAuthenticated ? <Login onLogin={handleLogin} /> : <Navigate to="/" replace />}
+                  />
 
-              {/* Accounting Module Root & Sections */}
-              <Route path="accounting" element={
-                <RouteGuard moduleId="accounting" permission="accounting" currentUser={currentUser}>
-                  <AccountingDashboard />
-                </RouteGuard>
-              } />
-              <Route path="accounting/customers" element={
-                <RouteGuard permission="customers" currentUser={currentUser}>
-                  <Customers />
-                </RouteGuard>
-              } />
-              <Route path="accounting/customers/:id" element={
-                <RouteGuard permission="customers" currentUser={currentUser}>
-                  <CustomerDetail />
-                </RouteGuard>
-              } />
-              <Route path="accounting/vendors" element={
-                <RouteGuard permission="vendors" currentUser={currentUser}>
-                  <Vendors />
-                </RouteGuard>
-              } />
-              <Route path="accounting/vendors/:id" element={
-                <RouteGuard permission="vendors" currentUser={currentUser}>
-                  <VendorDetail />
-                </RouteGuard>
-              } />
-              <Route path="accounting/estimations" element={
-                <RouteGuard permission="estimations" currentUser={currentUser}>
-                  <Estimations />
-                </RouteGuard>
-              } />
-              <Route path="accounting/estimations/new" element={
-                <RouteGuard permission="estimations" currentUser={currentUser}>
-                  <EstimateBuilder />
-                </RouteGuard>
-              } />
-              <Route path="accounting/estimations/:id/edit" element={
-                <RouteGuard permission="estimations" currentUser={currentUser}>
-                  <EstimateBuilder />
-                </RouteGuard>
-              } />
-              <Route path="accounting/quotations" element={
-                <RouteGuard permission="quotations" currentUser={currentUser}>
-                  <Quotations />
-                </RouteGuard>
-              } />
-              <Route path="accounting/quotations/new" element={
-                <RouteGuard permission="quotations" currentUser={currentUser}>
-                  <QuotationBuilder />
-                </RouteGuard>
-              } />
-              <Route path="accounting/quotations/:id/edit" element={
-                <RouteGuard permission="quotations" currentUser={currentUser}>
-                  <QuotationBuilder />
-                </RouteGuard>
-              } />
-              <Route path="accounting/banks" element={<Navigate to="/officebook?tab=bank_accounts" replace />} />
-              <Route path="accounting/settings" element={
-                <RouteGuard permission="accounting_settings" currentUser={currentUser}>
-                  <Settings mode="accounting" />
-                </RouteGuard>
-              } />
-              <Route path="accounting/users" element={
-                <RouteGuard adminOnly currentUser={currentUser}>
-                  <UserManagement />
-                </RouteGuard>
-              } />
-              <Route path="accounting/recycle-bin" element={
-                <RouteGuard moduleId="accounting" permission="accounting" currentUser={currentUser}>
-                  <RecycleBin module="accounting" currentUser={currentUser} />
-                </RouteGuard>
-              } />
+                  <Route
+                    path="/"
+                    element={
+                      isAuthenticated ? (
+                        <SettingsProvider>
+                          <DashboardLayout onLogout={handleLogout} currentUser={currentUser} />
+                        </SettingsProvider>
+                      ) : (
+                        <Navigate to="/login" replace />
+                      )
+                    }
+                  >
+                    <Route index element={<Navigate to={getUserInitialRoute(currentUser)} replace />} />
 
-              {/* Accounting Operations (Job Orders & Delivery Notes) */}
-              <Route path="jobs" element={
-                <RouteGuard permission={['jobs', 'planning']} currentUser={currentUser}>
-                  <JobOrders currentUser={currentUser} />
-                </RouteGuard>
-              } />
-              <Route path="jobs/:id" element={
-                <RouteGuard permission={['jobs', 'planning', 'cashbook', 'officebook', 'cash_staff', 'expenses', 'labour', 'accounting']} currentUser={currentUser}>
-                  <JobOrderDetail currentUser={currentUser} />
-                </RouteGuard>
-              } />
+                    {/* Accounting Module Root & Sections */}
+                    <Route path="accounting" element={
+                      <RouteGuard moduleId="accounting" permission="accounting" currentUser={currentUser}>
+                        <AccountingDashboard />
+                      </RouteGuard>
+                    } />
+                    <Route path="accounting/customers" element={
+                      <RouteGuard permission="customers" currentUser={currentUser}>
+                        <Customers />
+                      </RouteGuard>
+                    } />
+                    <Route path="accounting/customers/:id" element={
+                      <RouteGuard permission="customers" currentUser={currentUser}>
+                        <CustomerDetail />
+                      </RouteGuard>
+                    } />
+                    <Route path="accounting/vendors" element={
+                      <RouteGuard permission="vendors" currentUser={currentUser}>
+                        <Vendors />
+                      </RouteGuard>
+                    } />
+                    <Route path="accounting/vendors/:id" element={
+                      <RouteGuard permission="vendors" currentUser={currentUser}>
+                        <VendorDetail />
+                      </RouteGuard>
+                    } />
+                    <Route path="accounting/estimations" element={
+                      <RouteGuard permission="estimations" currentUser={currentUser}>
+                        <Estimations />
+                      </RouteGuard>
+                    } />
+                    <Route path="accounting/estimations/new" element={
+                      <RouteGuard permission="estimations" currentUser={currentUser}>
+                        <EstimateBuilder />
+                      </RouteGuard>
+                    } />
+                    <Route path="accounting/estimations/:id/edit" element={
+                      <RouteGuard permission="estimations" currentUser={currentUser}>
+                        <EstimateBuilder />
+                      </RouteGuard>
+                    } />
+                    <Route path="accounting/quotations" element={
+                      <RouteGuard permission="quotations" currentUser={currentUser}>
+                        <Quotations />
+                      </RouteGuard>
+                    } />
+                    <Route path="accounting/quotations/new" element={
+                      <RouteGuard permission="quotations" currentUser={currentUser}>
+                        <QuotationBuilder />
+                      </RouteGuard>
+                    } />
+                    <Route path="accounting/quotations/:id/edit" element={
+                      <RouteGuard permission="quotations" currentUser={currentUser}>
+                        <QuotationBuilder />
+                      </RouteGuard>
+                    } />
+                    <Route path="accounting/banks" element={<Navigate to="/officebook?tab=bank_accounts" replace />} />
+                    <Route path="accounting/settings" element={
+                      <RouteGuard permission="accounting_settings" currentUser={currentUser}>
+                        <Settings mode="accounting" />
+                      </RouteGuard>
+                    } />
+                    <Route path="accounting/users" element={
+                      <RouteGuard adminOnly currentUser={currentUser}>
+                        <UserManagement />
+                      </RouteGuard>
+                    } />
+                    <Route path="accounting/recycle-bin" element={
+                      <RouteGuard moduleId="accounting" permission="accounting" currentUser={currentUser}>
+                        <RecycleBin module="accounting" currentUser={currentUser} />
+                      </RouteGuard>
+                    } />
 
-              {/* Invoices */}
-              <Route path="invoices" element={
-                <RouteGuard permission="invoices" currentUser={currentUser}>
-                  <Invoices />
-                </RouteGuard>
-              } />
-              <Route path="invoices/new" element={
-                <RouteGuard permission="invoices" currentUser={currentUser}>
-                  <InvoiceBuilder />
-                </RouteGuard>
-              } />
-              <Route path="invoices/:id/edit" element={
-                <RouteGuard permission="invoices" currentUser={currentUser}>
-                  <InvoiceBuilder />
-                </RouteGuard>
-              } />
+                    {/* Accounting Operations (Job Orders & Delivery Notes) */}
+                    <Route path="jobs" element={
+                      <RouteGuard permission={['jobs', 'planning']} currentUser={currentUser}>
+                        <JobOrders currentUser={currentUser} />
+                      </RouteGuard>
+                    } />
+                    <Route path="jobs/:id" element={
+                      <RouteGuard permission={['jobs', 'planning', 'cashbook', 'officebook', 'cash_staff', 'expenses', 'labour', 'accounting']} currentUser={currentUser}>
+                        <JobOrderDetail currentUser={currentUser} />
+                      </RouteGuard>
+                    } />
 
-              {/* Credit Notes */}
-              <Route path="credit-notes" element={
-                <RouteGuard permission="credit_notes" currentUser={currentUser}>
-                  <CreditNotes />
-                </RouteGuard>
-              } />
-              <Route path="credit-notes/new" element={
-                <RouteGuard permission="credit_notes" currentUser={currentUser}>
-                  <CreditNoteBuilder />
-                </RouteGuard>
-              } />
-              <Route path="credit-notes/:id/edit" element={
-                <RouteGuard permission="credit_notes" currentUser={currentUser}>
-                  <CreditNoteBuilder />
-                </RouteGuard>
-              } />
+                    {/* Invoices */}
+                    <Route path="invoices" element={
+                      <RouteGuard permission="invoices" currentUser={currentUser}>
+                        <Invoices />
+                      </RouteGuard>
+                    } />
+                    <Route path="invoices/new" element={
+                      <RouteGuard permission="invoices" currentUser={currentUser}>
+                        <InvoiceBuilder />
+                      </RouteGuard>
+                    } />
+                    <Route path="invoices/:id/edit" element={
+                      <RouteGuard permission="invoices" currentUser={currentUser}>
+                        <InvoiceBuilder />
+                      </RouteGuard>
+                    } />
 
-              {/* Delivery Notes */}
-              <Route path="delivery-notes" element={
-                <RouteGuard permission="delivery_notes" currentUser={currentUser}>
-                  <DeliveryNotes />
-                </RouteGuard>
-              } />
-              <Route path="delivery-notes/new" element={
-                <RouteGuard permission="delivery_notes" currentUser={currentUser}>
-                  <DeliveryNoteBuilder />
-                </RouteGuard>
-              } />
-              <Route path="delivery-notes/:id/edit" element={
-                <RouteGuard permission="delivery_notes" currentUser={currentUser}>
-                  <DeliveryNoteBuilder />
-                </RouteGuard>
-              } />
+                    {/* Credit Notes */}
+                    <Route path="credit-notes" element={
+                      <RouteGuard permission="credit_notes" currentUser={currentUser}>
+                        <CreditNotes />
+                      </RouteGuard>
+                    } />
+                    <Route path="credit-notes/new" element={
+                      <RouteGuard permission="credit_notes" currentUser={currentUser}>
+                        <CreditNoteBuilder />
+                      </RouteGuard>
+                    } />
+                    <Route path="credit-notes/:id/edit" element={
+                      <RouteGuard permission="credit_notes" currentUser={currentUser}>
+                        <CreditNoteBuilder />
+                      </RouteGuard>
+                    } />
 
-              {/* Office Book Module */}
-              <Route path="officebook" element={
-                <RouteGuard moduleId="officebook" currentUser={currentUser}>
-                  <Cashbook currentUser={currentUser} />
-                </RouteGuard>
-              } />
+                    {/* Delivery Notes */}
+                    <Route path="delivery-notes" element={
+                      <RouteGuard permission="delivery_notes" currentUser={currentUser}>
+                        <DeliveryNotes />
+                      </RouteGuard>
+                    } />
+                    <Route path="delivery-notes/new" element={
+                      <RouteGuard permission="delivery_notes" currentUser={currentUser}>
+                        <DeliveryNoteBuilder />
+                      </RouteGuard>
+                    } />
+                    <Route path="delivery-notes/:id/edit" element={
+                      <RouteGuard permission="delivery_notes" currentUser={currentUser}>
+                        <DeliveryNoteBuilder />
+                      </RouteGuard>
+                    } />
 
-              {/* Financial Reports & Payroll */}
-              <Route path="reports" element={
-                <RouteGuard permission="reports" currentUser={currentUser}>
-                  <Reports />
-                </RouteGuard>
-              } />
-              {/* HR & Payroll */}
-              <Route path="hr" element={<Navigate to="/salary" replace />} />
-              <Route path="salary" element={
-                <RouteGuard permission="salary" currentUser={currentUser}>
-                  <Salary />
-                </RouteGuard>
-              } />
+                    {/* Office Book Module */}
+                    <Route path="officebook" element={
+                      <RouteGuard moduleId="officebook" currentUser={currentUser}>
+                        <Cashbook currentUser={currentUser} />
+                      </RouteGuard>
+                    } />
 
-              {/* Search & Active Recycle Bin */}
-              <Route path="search" element={
-                <RouteGuard currentUser={currentUser}>
-                  <SearchResults />
-                </RouteGuard>
-              } />
-              <Route path="recycle-bin" element={
-                <RouteGuard currentUser={currentUser}>
-                  <RedirectToActiveRecycleBin />
-                </RouteGuard>
-              } />
+                    {/* Financial Reports & Payroll */}
+                    <Route path="reports" element={
+                      <RouteGuard permission="reports" currentUser={currentUser}>
+                        <Reports />
+                      </RouteGuard>
+                    } />
+                    {/* HR & Payroll */}
+                    <Route path="hr" element={<Navigate to="/salary" replace />} />
+                    <Route path="salary" element={
+                      <RouteGuard permission="salary" currentUser={currentUser}>
+                        <Salary />
+                      </RouteGuard>
+                    } />
 
-              {/* Wildcard Fallback */}
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Route>
-          </Routes>
-          </Suspense>
-        </Router>
-      </ModuleProvider>
-    </WorkspaceProvider>
-  </ThemeProvider>
+                    {/* Search & Active Recycle Bin */}
+                    <Route path="search" element={
+                      <RouteGuard currentUser={currentUser}>
+                        <SearchResults />
+                      </RouteGuard>
+                    } />
+                    <Route path="recycle-bin" element={
+                      <RouteGuard currentUser={currentUser}>
+                        <RedirectToActiveRecycleBin />
+                      </RouteGuard>
+                    } />
+
+                    {/* Wildcard Fallback */}
+                    <Route path="*" element={<Navigate to="/" replace />} />
+                  </Route>
+                </Routes>
+              </Suspense>
+            </Router>
+          </ModuleProvider>
+        </WorkspaceProvider>
+      </ThemeProvider>
     </ErrorBoundary>
-)
+  )
 }
 
 export default App

@@ -55,10 +55,18 @@ api.interceptors.response.use(
   (response) => response,
   async (error) => {
     const originalRequest = error.config;
-    
+
     if (error.response?.status === 401 && !originalRequest._retry && !originalRequest.url.includes('accounts/token/')) {
+      const sentAuth = originalRequest.headers?.['Authorization'] || '';
+      const latestAccessToken = localStorage.getItem('access_token');
+      if (latestAccessToken && sentAuth && sentAuth !== `Bearer ${latestAccessToken}`) {
+        originalRequest._retry = true;
+        originalRequest.headers['Authorization'] = `Bearer ${latestAccessToken}`;
+        return api(originalRequest);
+      }
+
       if (isRefreshing) {
-        return new Promise(function(resolve, reject) {
+        return new Promise(function (resolve, reject) {
           failedQueue.push({ resolve, reject });
         })
           .then(token => {
@@ -78,8 +86,8 @@ api.interceptors.response.use(
         try {
           const response = await axios.post(`${API_URL}accounts/token/refresh/`, {
             refresh: refreshToken
-          });
-          
+          }, { timeout: 15000 });
+
           const newToken = response.data.access;
           localStorage.setItem('access_token', newToken);
           if (response.data.refresh) {
@@ -87,17 +95,22 @@ api.interceptors.response.use(
           }
           api.defaults.headers.common['Authorization'] = `Bearer ${newToken}`;
           originalRequest.headers['Authorization'] = `Bearer ${newToken}`;
-          
+
           processQueue(null, newToken);
           return api(originalRequest);
         } catch (refreshError) {
           processQueue(refreshError, null);
-          localStorage.removeItem('access_token');
-          localStorage.removeItem('refresh_token');
-          if (typeof window !== 'undefined') {
-            window.dispatchEvent(new CustomEvent('auth:expired'));
-            if (!window.location.pathname.includes('/login')) {
-              window.location.href = '/login?expired=1';
+          const refreshStatus = refreshError.response?.status;
+          // Only log out when refresh token is actually rejected (401/403), not on transient 5xx/network/timeout
+          if (refreshStatus === 401 || refreshStatus === 403) {
+            localStorage.removeItem('access_token');
+            localStorage.removeItem('refresh_token');
+            localStorage.removeItem('user');
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('auth:expired'));
+              if (!window.location.pathname.includes('/login')) {
+                window.location.href = '/login?expired=1';
+              }
             }
           }
           return Promise.reject(refreshError);
@@ -109,7 +122,9 @@ api.interceptors.response.use(
         processQueue(error, null);
         localStorage.removeItem('access_token');
         localStorage.removeItem('refresh_token');
+        localStorage.removeItem('user');
         if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('auth:expired'));
           if (!window.location.pathname.includes('/login')) {
             window.location.href = '/login?expired=1';
           }

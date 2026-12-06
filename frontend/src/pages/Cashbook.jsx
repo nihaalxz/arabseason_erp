@@ -2784,12 +2784,6 @@ const Cashbook = ({ currentUser = null }) => {
   }, [activeTab])
 
   useEffect(() => {
-    if ((activeTab === 'ledger' || activeTab === 'home' || activeTab === 'cash_ledger') && allCashEntries.length === 0 && !allEntriesLoading) {
-      fetchDashboardData()
-    }
-  }, [activeTab, allCashEntries.length, allEntriesLoading])
-
-  useEffect(() => {
     fetchBankFlow()
   }, [bankFlowDuration, bankFlowBankId, bankFlowType, bankFlowSearch])
 
