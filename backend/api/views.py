@@ -3532,19 +3532,13 @@ class CashBookEntryViewSet(viewsets.ModelViewSet):
 
         qp = getattr(self.request, 'query_params', getattr(self.request, 'GET', {}))
 
-        # Admins see all cashbook__isnull=True plus personal books they created;
-        # Cash staff see entries created by them, attributed to them, or for their accounts
-        if is_admin_user(user):
-            qs = CashBookEntry.objects.filter(
-                Q(cashbook__isnull=True) | Q(cashbook__created_by=user) | Q(created_by=user)
-            ).select_related('cashbook', 'created_by')
-        else:
-            qs = CashBookEntry.objects.filter(
-                Q(created_by=user) |
-                Q(staff_user=user) |
-                Q(petty_cash_account__owner=user) |
-                Q(petty_cash_account__primary_user=user)
-            ).select_related('cashbook', 'created_by')
+        # Strict user isolation for EVERY user regardless of admin privilege
+        qs = CashBookEntry.objects.filter(
+            Q(created_by=user) |
+            Q(staff_user=user) |
+            Q(petty_cash_account__owner=user) |
+            Q(petty_cash_account__primary_user=user)
+        ).select_related('cashbook', 'created_by')
 
         book_id = qp.get('cashbook')
         if book_id:
@@ -5285,7 +5279,9 @@ class CashBookEntryViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['post'], url_path='reject')
     def reject_entry(self, request, pk=None):
-        entry = self.get_object()
+        entry = CashBookEntry.objects.filter(pk=pk).first()
+        if not entry:
+            return Response({'detail': 'Entry not found.'}, status=status.HTTP_404_NOT_FOUND)
         if entry.approval_status == 'rejected':
             return Response({'detail': 'Entry is already rejected.'}, status=status.HTTP_400_BAD_REQUEST)
         if entry.approval_status == 'approved':
