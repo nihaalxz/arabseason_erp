@@ -25,6 +25,8 @@ services:
       context: ./backend
       dockerfile: Dockerfile
     restart: always
+    expose:
+      - "8000"
     command: sh -c "python manage.py migrate && gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 4 --worker-class gthread --threads 4 --timeout 120"
     environment:
       - DEBUG=False
@@ -32,7 +34,7 @@ services:
       - DATABASE_URL=${DATABASE_URL:-mysql://erp_user:ArabSeasonSecure2026!@db:3306/erp_db}
       - ALLOWED_HOSTS=*
       - CORS_ALLOW_ALL_ORIGINS=True
-      - CSRF_TRUSTED_ORIGINS=https://erp.arabseason.info,https://arabseason.info,http://localhost
+      - CSRF_TRUSTED_ORIGINS=https://erp.arabseason.info,https://www.erp.arabseason.info,https://api.arabseason.info,https://www.api.arabseason.info,https://arabseason.info,http://localhost
     depends_on:
       db:
         condition: service_healthy

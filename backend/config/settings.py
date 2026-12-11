@@ -34,7 +34,7 @@ SECRET_KEY = env('SECRET_KEY', 'django-insecure-n#x&-sd_1uc34ix29@jc5yqs9wqmepy(
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = env('DEBUG', 'False') == 'True'
-ALLOWED_HOSTS = ['*'] if DEBUG else env('ALLOWED_HOSTS', 'api.arabseason.info,erp.arabseason.info,arabseason.info,erp-arab-season.onrender.com,erp-arab-season-1.onrender.com,localhost,127.0.0.1,testserver,192.168.20.9,192.168.20.28').split(',')
+ALLOWED_HOSTS = ['*'] if DEBUG else env('ALLOWED_HOSTS', 'api.arabseason.info,www.api.arabseason.info,erp.arabseason.info,www.erp.arabseason.info,arabseason.info,erp-arab-season.onrender.com,erp-arab-season-1.onrender.com,localhost,127.0.0.1,testserver,192.168.20.9,192.168.20.28').split(',')
 
 
 # Application definition
@@ -151,18 +151,18 @@ AUTH_USER_MODEL = 'accounts.CustomUser'
 CORS_ALLOWED_ORIGINS = [
     origin.strip() for origin in env(
         'CORS_ALLOWED_ORIGINS',
-        "https://erp.arabseason.info,https://arabseason.info,https://api.arabseason.info,"
+        "https://erp.arabseason.info,https://www.erp.arabseason.info,https://arabseason.info,https://api.arabseason.info,https://www.api.arabseason.info,"
         "http://localhost:5173,http://127.0.0.1:5173,"
         "http://localhost:5174,http://127.0.0.1:5174,"
         "http://localhost:5175,http://127.0.0.1:5175,"
         "http://192.168.20.9:5174,http://192.168.20.28:5174"
     ).split(',') if origin.strip()
 ]
-CORS_ALLOW_ALL_ORIGINS = DEBUG
+CORS_ALLOW_ALL_ORIGINS = DEBUG or (str(env('CORS_ALLOW_ALL_ORIGINS', 'False')).strip().lower() == 'true')
 CORS_ALLOW_CREDENTIALS = True
 CORS_EXPOSE_HEADERS = ['Content-Disposition']
 
-_raw_csrf = env('CSRF_TRUSTED_ORIGINS', "https://erp.arabseason.info,https://arabseason.info,https://api.arabseason.info,http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174,http://192.168.20.9:5174,http://192.168.20.9:8000,http://192.168.20.28:5174,http://192.168.20.28:8000").split(',')
+_raw_csrf = env('CSRF_TRUSTED_ORIGINS', "https://erp.arabseason.info,https://www.erp.arabseason.info,https://arabseason.info,https://api.arabseason.info,https://www.api.arabseason.info,http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174,http://192.168.20.9:5174,http://192.168.20.9:8000,http://192.168.20.28:5174,http://192.168.20.28:8000").split(',')
 CSRF_TRUSTED_ORIGINS = list({o.strip() for o in _raw_csrf if o.strip()} | {'https://*.ngrok-free.app', 'https://*.ngrok.app', 'https://*.ngrok.io'})
 
 SESSION_COOKIE_SAMESITE = 'None'

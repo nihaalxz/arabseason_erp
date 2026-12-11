@@ -6,6 +6,9 @@ const getBaseApiUrl = () => {
     if (hostname.includes('ngrok') || hostname.includes('localtunnel') || hostname.includes('trycloudflare.com')) {
       return '/api/';
     }
+    if (hostname === 'erp.arabseason.info' || hostname === 'www.erp.arabseason.info' || hostname === 'arabseason.info') {
+      return 'https://api.arabseason.info/api/';
+    }
   }
   if (import.meta.env.VITE_API_URL) {
     return import.meta.env.VITE_API_URL;
