@@ -13,7 +13,8 @@ import {
   Trash2,
   ChevronRight,
   Calendar,
-  X
+  X,
+  ArrowLeft
 } from 'lucide-react';
 import api from '../../../../api';
 import CredPageHeader from '../CredPageHeader';
@@ -63,6 +64,12 @@ const CredMyHistoryView = ({
   isDarkMode = false,
   isMobile = false,
   currentUser = null,
+  onBack = null,
+  embedded = false,
+  externalSearch = undefined,
+  externalDuration = undefined,
+  refreshTick = 0,
+  onCountChange = null,
 }) => {
   const navigate = useNavigate();
   const tableTopRef = useRef(null);
@@ -91,35 +98,60 @@ const CredMyHistoryView = ({
     return () => clearTimeout(t);
   }, [searchInput]);
 
+  useEffect(() => {
+    if (!embedded) return;
+    setPage(1);
+  }, [embedded, externalSearch, externalDuration]);
+
+  const effectiveSearch = embedded && externalSearch !== undefined ? String(externalSearch).trim() : debouncedSearch;
+
+  const getEffectiveDates = () => {
+    if (embedded && externalDuration) {
+      if (externalDuration === 'all') return { start: '', end: '' };
+      const now = new Date();
+      const pad = (n) => String(n).padStart(2, '0');
+      const todayStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+      if (externalDuration === 'today') return { start: todayStr, end: todayStr };
+      if (externalDuration === 'this_month') {
+        return { start: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-01`, end: todayStr };
+      }
+    }
+    return { start: startDate, end: endDate };
+  };
+
   const fetchHistory = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
+      const { start, end } = getEffectiveDates();
       const params = {
         category,
         page,
         page_size: pageSize,
       };
-      if (debouncedSearch) params.search = debouncedSearch;
-      if (startDate) params.start_date = startDate;
-      if (endDate) params.end_date = endDate;
+      if (effectiveSearch) params.search = effectiveSearch;
+      if (start) params.start_date = start;
+      if (end) params.end_date = end;
 
       const res = await api.get('my-history/', { params });
       const data = res?.data || {};
+      const nextTotal = Number(data.total || 0);
       setItems(Array.isArray(data.results) ? data.results : []);
       setCounts(data.counts || {});
-      setTotal(Number(data.total || 0));
+      setTotal(nextTotal);
+      if (onCountChange) onCountChange(nextTotal);
     } catch (err) {
       setError(err?.response?.data?.error || 'Could not load activity history.');
       setItems([]);
+      if (onCountChange) onCountChange(0);
     } finally {
       setLoading(false);
     }
-  }, [category, debouncedSearch, startDate, endDate, page, pageSize]);
+  }, [category, effectiveSearch, startDate, endDate, embedded, externalDuration, page, pageSize]);
 
   useEffect(() => {
     fetchHistory();
-  }, [fetchHistory]);
+  }, [fetchHistory, refreshTick]);
 
   const handleCategoryChange = (nextCat) => {
     setCategory(nextCat);
@@ -163,48 +195,76 @@ const CredMyHistoryView = ({
   const primaryText = isDarkMode ? '#F9FAFB' : '#0A0A0A';
 
   return (
-    <div style={{ padding: isMobile ? '0 0 88px' : '0 0 56px' }}>
-      <CredPageHeader
-        title="my history"
-        caption={`activity log for ${displayName}`}
-        dateHeadline="personal activity feed"
-        isDarkMode={isDarkMode}
-        isMobile={isMobile}
-        actions={
-          <button
-            type="button"
-            onClick={fetchHistory}
-            disabled={loading}
-            style={{
-              height: '40px',
-              padding: '0 16px',
-              borderRadius: '999px',
-              border: `1px solid ${isDarkMode ? '#3A3A3A' : '#E4E4E4'}`,
-              background: surfaceBg,
-              color: primaryText,
-              fontSize: '13px',
-              fontWeight: 600,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '8px',
-              cursor: loading ? 'wait' : 'pointer',
-              opacity: loading ? 0.7 : 1,
-            }}
-          >
-            <RefreshCw
-              size={14}
-              strokeWidth={2}
-              style={loading ? { animation: 'spin 0.9s linear infinite' } : undefined}
-            />
-            <span>refresh</span>
-          </button>
-        }
-      />
+    <div style={{ padding: embedded ? '0 0 24px' : (isMobile ? '0 0 88px' : '0 0 56px') }}>
+      {!embedded && (
+        <CredPageHeader
+          title="my history"
+          caption={`activity log for ${displayName}`}
+          dateHeadline="personal activity feed"
+          isDarkMode={isDarkMode}
+          isMobile={isMobile}
+          actions={
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+              {onBack && (
+                <button
+                  type="button"
+                  onClick={onBack}
+                  style={{
+                    height: '40px',
+                    padding: '0 14px',
+                    borderRadius: '999px',
+                    border: `1px solid ${isDarkMode ? '#3A3A3A' : '#E4E4E4'}`,
+                    background: surfaceBg,
+                    color: primaryText,
+                    fontSize: '13px',
+                    fontWeight: 600,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <ArrowLeft size={14} strokeWidth={2} />
+                  <span>ledger</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={fetchHistory}
+                disabled={loading}
+                style={{
+                  height: '40px',
+                  padding: '0 16px',
+                  borderRadius: '999px',
+                  border: `1px solid ${isDarkMode ? '#3A3A3A' : '#E4E4E4'}`,
+                  background: surfaceBg,
+                  color: primaryText,
+                  fontSize: '13px',
+                  fontWeight: 600,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  cursor: loading ? 'wait' : 'pointer',
+                  opacity: loading ? 0.7 : 1,
+                }}
+              >
+                <RefreshCw
+                  size={14}
+                  strokeWidth={2}
+                  style={loading ? { animation: 'spin 0.9s linear infinite' } : undefined}
+                />
+                <span>refresh</span>
+              </button>
+            </div>
+          }
+        />
+      )}
 
       {/* Category Tabs */}
       <div
+        ref={embedded ? tableTopRef : undefined}
         style={{
-          marginBottom: '16px',
+          marginBottom: '14px',
           overflowX: 'auto',
           WebkitOverflowScrolling: 'touch',
           paddingBottom: '4px',
@@ -215,22 +275,23 @@ const CredMyHistoryView = ({
           value={category}
           onChange={handleCategoryChange}
           ariaLabel="Activity category filter"
-          layoutId="cred-my-history-tabs"
+          layoutId={embedded ? 'cred-inline-my-history-tabs' : 'cred-my-history-tabs'}
         />
       </div>
 
-      {/* Filters Toolbar */}
-      <div
-        ref={tableTopRef}
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: '10px',
-          marginBottom: '16px',
-        }}
-      >
+      {/* Filters Toolbar (shown in standalone page mode; embedded mode uses shared CredHomeView toolbar) */}
+      {!embedded && (
+        <div
+          ref={tableTopRef}
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '10px',
+            marginBottom: '16px',
+          }}
+        >
         <CredSearchInput
           value={searchInput}
           onChange={(e) => setSearchInput(e.target.value)}
@@ -350,6 +411,7 @@ const CredMyHistoryView = ({
           )}
         </div>
       </div>
+      )}
 
       {/* Content */}
       {error ? (

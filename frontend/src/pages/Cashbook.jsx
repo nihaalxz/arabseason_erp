@@ -13312,6 +13312,7 @@ const Cashbook = ({ currentUser = null }) => {
             isLoading={allEntriesLoading}
             isCashStaff={isCashStaff}
             onPrintVoucher={(entry) => setPreviewVoucherData(buildEntryVoucherPayload(entry))}
+            onOpenMyHistory={() => navigateToTab('my_history')}
           />
         ) : activeTab === 'books' || activeTab === 'book' ? (
           <CredBooksView
@@ -13657,6 +13658,7 @@ const Cashbook = ({ currentUser = null }) => {
             isMobile={isMobileScreen}
             isDarkMode={isDarkMode}
             currentUser={user}
+            onBack={() => navigateToTab('ledger')}
           />
         ) : activeTab === 'recycle_bin' ? (
           <div style={{ padding: isMobileScreen ? '0 0 80px' : '0 0 60px' }}>
@@ -13700,6 +13702,7 @@ const Cashbook = ({ currentUser = null }) => {
             isLoading={allEntriesLoading}
             isCashStaff={isCashStaff}
             onPrintVoucher={(entry) => setPreviewVoucherData(buildEntryVoucherPayload(entry))}
+            onOpenMyHistory={() => navigateToTab('my_history')}
           />
         )}
       </AppShell>
@@ -14752,6 +14755,7 @@ const Cashbook = ({ currentUser = null }) => {
             isMobile={isMobileScreen}
             isDarkMode={isDarkMode}
             currentUser={user}
+            onBack={() => navigateToTab('ledger')}
           />
         ) : activeTab === 'recycle_bin' ? (
                   <Trash2 size={18} strokeWidth={2.2} style={{ color: '#ef4444' }} />
@@ -14790,6 +14794,7 @@ const Cashbook = ({ currentUser = null }) => {
             isMobile={isMobileScreen}
             isDarkMode={isDarkMode}
             currentUser={user}
+            onBack={() => navigateToTab('ledger')}
           />
         ) : activeTab === 'recycle_bin' ? (
                     <span>Recycle Bin</span>
@@ -15415,6 +15420,7 @@ const Cashbook = ({ currentUser = null }) => {
             isMobile={isMobileScreen}
             isDarkMode={isDarkMode}
             currentUser={user}
+            onBack={() => navigateToTab('ledger')}
           />
         ) : activeTab === 'recycle_bin' ? (
           <div style={{ padding: isMobileScreen ? '0 0 80px' : '1.25rem 1.75rem', maxWidth: '1440px', width: '100%', margin: '0 auto', boxSizing: 'border-box' }}>

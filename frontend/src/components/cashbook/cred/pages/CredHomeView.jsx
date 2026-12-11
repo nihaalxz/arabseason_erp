@@ -11,6 +11,7 @@ import Money from '../Money';
 import CredCardCarousel from '../CredCardCarousel';
 import CredPagination from '../CredPagination';
 import CredMobileTxList from '../CredMobileTxList';
+import CredMyHistoryView from './CredMyHistoryView';
 import { showWarning, showSuccess } from '../../../../utils/swal';
 import { usePagination, PAGE_SIZE_DESKTOP, PAGE_SIZE_MOBILE, sortNewestFirst } from '../usePagination';
 import { 
@@ -30,7 +31,8 @@ import {
   Receipt,
   ArrowLeftRight,
   Layers,
-  FileText
+  FileText,
+  History
 } from 'lucide-react';
 
 /**
@@ -67,7 +69,8 @@ const CredHomeView = ({
   onScopeChange = () => {},
   isLoading = false,
   isCashStaff = undefined,
-  onPrintVoucher = null
+  onPrintVoucher = null,
+  onOpenMyHistory = null
 }) => {
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -87,9 +90,11 @@ const CredHomeView = ({
     }
   }, [searchParams]);
 
-  // Table payment type filter from dropdown: 'all' | 'in' | 'out' | 'transfer'
+  // Table payment type filter from dropdown: 'all' | 'customer' | 'vendor' | 'labour' | 'job_order' | 'expense' | 'my_history'
   const [paymentTypeFilter, setPaymentTypeFilter] = useState('all');
   const [isPaymentDropdownOpen, setIsPaymentDropdownOpen] = useState(false);
+  const [myHistoryTotal, setMyHistoryTotal] = useState(0);
+  const [myHistoryRefreshTick, setMyHistoryRefreshTick] = useState(0);
 
   // Card summary values from KPI (these remain constant when a card filter is selected)
   const {
@@ -240,7 +245,7 @@ const CredHomeView = ({
     total
   } = usePagination(sortedEntries, isMobile ? PAGE_SIZE_MOBILE : PAGE_SIZE_DESKTOP, resetKey);
 
-  // Payment entity dropdown options (Task 1: All Payments, Customers, Vendors, Labour, Job Orders, Expenses)
+  // Payment entity dropdown options (Task 1: All Payments, Customers, Vendors, Labour, Job Orders, Expenses, My History)
   const paymentEntityOptions = useMemo(() => [
     { value: 'all', id: 'all', label: 'all payments', icon: Layers },
     { value: 'customer', id: 'customer', label: 'customers', icon: User },
@@ -248,6 +253,7 @@ const CredHomeView = ({
     { value: 'labour', id: 'labour', label: 'labour', icon: HardHat },
     { value: 'job_order', id: 'job_order', label: 'job orders', icon: FileText },
     { value: 'expense', id: 'expense', label: 'expenses', icon: Receipt },
+    { value: 'my_history', id: 'my_history', label: 'my history', icon: History },
   ], []);
 
   const handleExportLedgerCSV = () => {
@@ -322,7 +328,12 @@ const CredHomeView = ({
         onOpenCashIn={onOpenCashIn}
         onOpenCashOut={onOpenCashOut}
         onOpenTransfer={onOpenTransfer}
-        onRefresh={onRefresh}
+        onRefresh={() => {
+          if (paymentTypeFilter === 'my_history') {
+            setMyHistoryRefreshTick((t) => t + 1);
+          }
+          onRefresh();
+        }}
         isRefreshing={isRefreshing}
         isDarkMode={isDarkMode}
         onToggleTheme={onToggleTheme}
@@ -456,47 +467,64 @@ const CredHomeView = ({
               fontWeight: 500 
             }}
           >
-            {entriesWithBalance.length} {entriesWithBalance.length === 1 ? 'entry' : 'entries'}
+            {(() => {
+              const countVal = paymentTypeFilter === 'my_history' ? myHistoryTotal : entriesWithBalance.length;
+              return `${countVal} ${countVal === 1 ? 'entry' : 'entries'}`;
+            })()}
           </span>
         </div>
       </div>
 
-      {/* 5. DENSE CRED TABLE (TASK C.5) */}
-      {isMobile ? (
-        <CredMobileTxList
-          entries={pageItems}
-          isClickable={false}
-          showBalance={false}
-          isLoading={isLoading}
-          emptyMessage="no entries match these filters"
-          onClearFilters={handleClearAllFilters}
-          isAnyFilterActive={isAnyFilterActive}
-          onPrintVoucher={onPrintVoucher}
+      {/* 5. DENSE CRED TABLE OR INLINE MY HISTORY VIEW */}
+      {paymentTypeFilter === 'my_history' ? (
+        <CredMyHistoryView
+          embedded={true}
+          isDarkMode={isDarkMode}
+          isMobile={isMobile}
+          externalSearch={searchQuery}
+          externalDuration={duration}
+          refreshTick={myHistoryRefreshTick}
+          onCountChange={setMyHistoryTotal}
         />
       ) : (
-        <CredLedgerTable
-          entries={pageItems}
-          columns={['date', 'particulars', 'relation', 'channel', 'category', 'flow', 'amount']}
-          isClickable={true}
-          onOpenEntry={onOpenEntry}
-          isLoading={isLoading}
-          emptyMessage="no entries match these filters"
-          onClearFilters={handleClearAllFilters}
-          isAnyFilterActive={isAnyFilterActive}
-          onPrintVoucher={onPrintVoucher}
-        />
-      )}
+        <>
+          {isMobile ? (
+            <CredMobileTxList
+              entries={pageItems}
+              isClickable={false}
+              showBalance={false}
+              isLoading={isLoading}
+              emptyMessage="no entries match these filters"
+              onClearFilters={handleClearAllFilters}
+              isAnyFilterActive={isAnyFilterActive}
+              onPrintVoucher={onPrintVoucher}
+            />
+          ) : (
+            <CredLedgerTable
+              entries={pageItems}
+              columns={['date', 'particulars', 'relation', 'channel', 'category', 'flow', 'amount']}
+              isClickable={true}
+              onOpenEntry={onOpenEntry}
+              isLoading={isLoading}
+              emptyMessage="no entries match these filters"
+              onClearFilters={handleClearAllFilters}
+              isAnyFilterActive={isAnyFilterActive}
+              onPrintVoucher={onPrintVoucher}
+            />
+          )}
 
-      {/* 6. PAGINATION (Directly below table/list, 16px gap, outside table card) */}
-      <CredPagination
-        page={page}
-        totalPages={totalPages}
-        rangeStart={rangeStart}
-        rangeEnd={rangeEnd}
-        total={total}
-        onPageChange={setPage}
-        isMobile={isMobile}
-      />
+          {/* 6. PAGINATION (Directly below table/list, 16px gap, outside table card) */}
+          <CredPagination
+            page={page}
+            totalPages={totalPages}
+            rangeStart={rangeStart}
+            rangeEnd={rangeEnd}
+            total={total}
+            onPageChange={setPage}
+            isMobile={isMobile}
+          />
+        </>
+      )}
     </div>
   );
 };
