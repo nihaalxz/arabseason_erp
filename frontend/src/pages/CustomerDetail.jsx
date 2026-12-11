@@ -246,6 +246,21 @@ export default function CustomerDetail() {
                   <MapPin size={13} /> {customer.address}
                 </span>
               )}
+              {customer?.salesperson_name && (
+                <span style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  padding: '2px 8px',
+                  borderRadius: '999px',
+                  background: 'var(--bg-subtle, #F5F5F5)',
+                  border: '1px solid var(--border, #E4E4E4)',
+                  color: 'var(--text, #111111)',
+                  fontWeight: 500
+                }}>
+                  Salesman: {customer.salesperson_name}
+                </span>
+              )}
             </div>
           </div>
         </div>

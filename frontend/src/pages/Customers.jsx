@@ -14,7 +14,8 @@ import {
   Field,
   TextInput,
   NumberInput,
-  Textarea
+  Textarea,
+  Select as CredSelect
 } from '../components/common/FormPrimitives'
 import { showConfirm, showError, showToast } from '../utils/swal'
 import { isCurrentUserAdmin } from '../constants/permissions'
@@ -35,6 +36,7 @@ const Customers = () => {
 
   // Primary Data State
   const [customers, setCustomers] = useState([])
+  const [salespersons, setSalespersons] = useState([])
   const [summary, setSummary] = useState({ 
     total_billed: 0, 
     paid_amount: 0, 
@@ -67,7 +69,8 @@ const Customers = () => {
     email: '', 
     phone: '', 
     address: '', 
-    tax_number: '' 
+    tax_number: '',
+    salesperson: ''
   })
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState('')
@@ -76,6 +79,12 @@ const Customers = () => {
     fetchCustomers()
     fetchSummary()
   }, [page, searchQuery, activeSection])
+
+  useEffect(() => {
+    api.get('salespersons/?nopage=true')
+      .then(res => setSalespersons(res.data?.results || res.data || []))
+      .catch(() => {})
+  }, [])
 
   const fetchSummary = async () => {
     try {
@@ -149,11 +158,12 @@ const Customers = () => {
         email: customer.email || '', 
         phone: customer.phone || '', 
         address: customer.address || '',
-        tax_number: customer.tax_number || ''
+        tax_number: customer.tax_number || '',
+        salesperson: customer.salesperson ? String(customer.salesperson) : ''
       })
     } else {
       setEditingCustomer(null)
-      setFormData({ name: '', company_name: '', email: '', phone: '', address: '', tax_number: '' })
+      setFormData({ name: '', company_name: '', email: '', phone: '', address: '', tax_number: '', salesperson: '' })
     }
     setFormError('')
     setIsModalOpen(true)
@@ -176,7 +186,8 @@ const Customers = () => {
         email: formData.email.trim(),
         phone: formData.phone.trim(),
         address: formData.address.trim(),
-        tax_number: (formData.tax_number || '').trim()
+        tax_number: (formData.tax_number || '').trim(),
+        salesperson: formData.salesperson ? parseInt(formData.salesperson, 10) : null
       }
       
       if (editingCustomer) {
@@ -191,7 +202,7 @@ const Customers = () => {
       fetchSummary()
       
       setIsModalOpen(false)
-      setFormData({ name: '', company_name: '', email: '', phone: '', address: '', tax_number: '' })
+      setFormData({ name: '', company_name: '', email: '', phone: '', address: '', tax_number: '', salesperson: '' })
       setEditingCustomer(null)
     } catch (err) {
       const errorData = err.response?.data
@@ -498,7 +509,7 @@ const Customers = () => {
                                 {customer.name}
                               </div>
                               <div style={{ fontSize: '11px', color: 'var(--text-muted, #8C8C8C)', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
-                                CID-{customer.id.toString().padStart(5, '0')}
+                                CID-{customer.id.toString().padStart(5, '0')}{customer.salesperson_name ? ` • Rep: ${customer.salesperson_name}` : ''}
                               </div>
                             </td>
 
@@ -614,9 +625,10 @@ const Customers = () => {
                                   {customer.company_name}
                                 </div>
                               )}
-                              <div style={{ fontSize: '11px', color: 'var(--text-muted, #8C8C8C)', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                              <div style={{ fontSize: '11px', color: 'var(--text-muted, #8C8C8C)', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                                 <span>CID-{customer.id.toString().padStart(5, '0')}</span>
                                 {customer.phone && <span>&bull; {customer.phone}</span>}
+                                {customer.salesperson_name && <span>&bull; Rep: {customer.salesperson_name}</span>}
                               </div>
                             </div>
                           </div>
@@ -757,6 +769,22 @@ const Customers = () => {
                 />
               </Field>
             </div>
+
+            <Field label="Salesman">
+              <CredSelect
+                value={formData.salesperson || ''}
+                onChange={(e) => setFormData({ ...formData, salesperson: e.target.value })}
+              >
+                <option value="">-- Select Salesman (Optional) --</option>
+                {salespersons
+                  .filter(s => s.is_active !== false || String(s.id) === String(formData.salesperson))
+                  .map(s => (
+                    <option key={s.id} value={String(s.id)}>
+                      {s.name}{s.phone ? ` (${s.phone})` : ''}{s.is_active === false ? ' [Inactive]' : ''}
+                    </option>
+                  ))}
+              </CredSelect>
+            </Field>
 
             <Field label="Complete Address">
               <Textarea

@@ -228,7 +228,8 @@ const CredCustomersView = ({
         const phone = (c.phone || '').toLowerCase();
         const email = (c.email || '').toLowerCase();
         const address = (c.address || '').toLowerCase();
-        return name.includes(q) || company.includes(q) || phone.includes(q) || email.includes(q) || address.includes(q);
+        const spName = (c.salesperson_name || '').toLowerCase();
+        return name.includes(q) || company.includes(q) || phone.includes(q) || email.includes(q) || address.includes(q) || spName.includes(q);
       }
       return true;
     });
@@ -800,7 +801,7 @@ const CredCustomersView = ({
                         marginTop: '2px',
                         lineHeight: 1.3
                       }}>
-                        {c.phone || c.company_name || c.company || 'Customer'}
+                        {[c.phone || c.company_name || c.company || 'Customer', c.salesperson_name ? `Rep: ${c.salesperson_name}` : null].filter(Boolean).join(' · ')}
                       </div>
                     </div>
                   </div>
@@ -1056,7 +1057,7 @@ const CredCustomersView = ({
                             >
                               {c.name || '—'}
                             </div>
-                            {(c.company_name || c.company) && (
+                            {(c.company_name || c.company || c.salesperson_name) && (
                               <div 
                                 style={{ 
                                   fontSize: '11px', 
@@ -1067,9 +1068,9 @@ const CredCustomersView = ({
                                   whiteSpace: 'nowrap',
                                   maxWidth: '180px'
                                 }}
-                                title={c.company_name || c.company}
+                                title={[c.company_name || c.company, c.salesperson_name ? `Rep: ${c.salesperson_name}` : ''].filter(Boolean).join(' · ')}
                               >
-                                {c.company_name || c.company}
+                                {[c.company_name || c.company, c.salesperson_name ? `Rep: ${c.salesperson_name}` : null].filter(Boolean).join(' · ')}
                               </div>
                             )}
                           </div>

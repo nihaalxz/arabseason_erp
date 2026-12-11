@@ -100,20 +100,22 @@ const CashbookEntryModal = ({
   dueLimitNotice,
   safeFormatAmount
 }) => {
-  const borderCol = isDarkMode ? '#262930' : '#e2e8f0'
+  const borderCol = isDarkMode ? '#475569' : '#94a3b8'
+  const panelBorderCol = isDarkMode ? '#3f4451' : '#cbd5e1'
   const inputBg = isDarkMode ? '#181a1f' : '#ffffff'
-  const mutedText = isDarkMode ? '#94a3b8' : '#64748b'
-  const primaryText = isDarkMode ? '#f8fafc' : '#0f172a'
+  const labelText = isDarkMode ? '#f1f5f9' : '#1e293b'
+  const mutedText = isDarkMode ? '#cbd5e1' : '#334155'
+  const primaryText = isDarkMode ? '#ffffff' : '#090d16'
   const panelBg = isDarkMode ? '#101215' : '#f8fafc'
 
   const labelStyle = {
     display: 'block',
     margin: 0,
     fontSize: '11px',
-    fontWeight: 700,
+    fontWeight: 800,
     textTransform: 'uppercase',
     letterSpacing: '0.04em',
-    color: mutedText,
+    color: labelText,
     lineHeight: 1.2
   }
 
@@ -121,8 +123,28 @@ const CashbookEntryModal = ({
     height: '40px',
     minHeight: '40px',
     borderRadius: '10px',
+    border: `2px solid ${borderCol}`,
+    background: inputBg,
+    color: primaryText,
+    fontSize: '13.5px',
+    fontWeight: 600,
     boxSizing: 'border-box',
     width: '100%'
+  }
+
+  const selectTriggerStyle = {
+    border: `2px solid ${borderCol}`,
+    borderRadius: '10px',
+    fontWeight: 600,
+    color: primaryText,
+    background: inputBg
+  }
+
+  const twoColGridStyle = {
+    display: 'grid',
+    gridTemplateColumns: isMobileScreen ? '1fr' : 'repeat(2, minmax(0, 1fr))',
+    gap: '12px',
+    alignItems: 'start'
   }
 
   const paidAmt = parseFloat(entryFormData.amount || 0) || 0
@@ -199,11 +221,11 @@ const CashbookEntryModal = ({
           height: '40px',
           padding: '0 16px',
           borderRadius: '10px',
-          border: `1px solid ${borderCol}`,
+          border: `2px solid ${borderCol}`,
           background: isDarkMode ? '#181a1f' : '#ffffff',
           color: primaryText,
           fontSize: '13px',
-          fontWeight: 600,
+          fontWeight: 700,
           cursor: 'pointer',
           width: stacked ? '100%' : 'auto'
         }}
@@ -285,6 +307,7 @@ const CashbookEntryModal = ({
           variant="modal-field"
           ariaLabel="Category"
           isDark={isDarkMode}
+          triggerStyle={selectTriggerStyle}
         />
       ) : (
         <div style={{ display: 'flex', gap: '6px', alignItems: 'center', height: '40px' }}>
@@ -383,6 +406,7 @@ const CashbookEntryModal = ({
           variant="modal-field"
           ariaLabel="Payment Mode"
           isDark={isDarkMode}
+          triggerStyle={selectTriggerStyle}
         />
       </div>
     )
@@ -406,7 +430,7 @@ const CashbookEntryModal = ({
             height: '40px',
             borderRadius: '10px',
             background: isDarkMode ? '#181a1f' : '#f8fafc',
-            border: `1px solid ${borderCol}`,
+            border: `2px solid ${borderCol}`,
             fontSize: '13px',
             color: primaryText,
             fontWeight: 600,
@@ -465,6 +489,7 @@ const CashbookEntryModal = ({
               variant="modal-field"
               ariaLabel="Select Bank Account"
               isDark={isDarkMode}
+              triggerStyle={selectTriggerStyle}
             />
           )}
         </div>
@@ -613,11 +638,29 @@ const CashbookEntryModal = ({
             variant="modal-field"
             ariaLabel="Select Petty Cash Account"
             isDark={isDarkMode}
+            triggerStyle={selectTriggerStyle}
           />
         )}
       </div>
     )
   }
+
+  const renderRemarkField = () => (
+    <div className="form-group" style={{ margin: 0 }}>
+      <div style={{ height: '18px', display: 'flex', alignItems: 'center', marginBottom: '5px' }}>
+        <label style={labelStyle}>Remark *</label>
+      </div>
+      <input
+        type="text"
+        className="cred-input"
+        placeholder={entryType === 'in' ? 'Part payment for office branding' : (entryFormData.debit_type === 'CUSTOMER' ? 'Refund payout, deposit return...' : 'e.g. Office supplies, travel, fuel...')}
+        value={entryFormData.remark}
+        onChange={(e) => setEntryFormData(prev => ({ ...prev, remark: e.target.value }))}
+        required
+        style={fieldInputStyle}
+      />
+    </div>
+  )
 
   // Compute live right-panel account balance forecast across Cash In & Cash Out
   const getAccountForecast = () => {
@@ -874,7 +917,7 @@ const CashbookEntryModal = ({
         justifyContent: 'space-between',
         height: '100%',
         background: panelBg,
-        border: `1px solid ${borderCol}`,
+        border: `1.5px solid ${panelBorderCol}`,
         borderRadius: '14px',
         padding: '16px',
         boxSizing: 'border-box',
@@ -908,35 +951,6 @@ const CashbookEntryModal = ({
             )}
           </div>
 
-          {showProgress && (
-            <div>
-              <div style={{
-                height: '8px',
-                borderRadius: '999px',
-                background: isDarkMode ? '#23262d' : '#e2e8f0',
-                overflow: 'hidden',
-                display: 'flex'
-              }}>
-                {basePct > 0 && (
-                  <div style={{ width: `${basePct}%`, background: isDarkMode ? '#64748b' : '#334155', transition: 'width 0.2s ease' }} />
-                )}
-                {deltaPct > 0 && (
-                  <div style={{ width: `${deltaPct}%`, background: deltaColor, transition: 'width 0.2s ease' }} />
-                )}
-              </div>
-              <div style={{ display: 'flex', gap: '12px', marginTop: '6px', fontSize: '11px', color: mutedText }}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                  <span style={{ width: '7px', height: '7px', borderRadius: '2px', background: isDarkMode ? '#64748b' : '#334155' }} />
-                  {baseLegend}
-                </span>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                  <span style={{ width: '7px', height: '7px', borderRadius: '2px', background: deltaColor }} />
-                  {deltaLegend}
-                </span>
-              </div>
-            </div>
-          )}
-
           <div style={{ display: 'flex', flexDirection: 'column', gap: '7px', paddingTop: '2px' }}>
             {rows.map((r, idx) => (
               <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12.5px' }}>
@@ -948,7 +962,7 @@ const CashbookEntryModal = ({
             ))}
           </div>
 
-          <div style={{ borderTop: `1px solid ${borderCol}`, paddingTop: '10px' }}>
+          <div style={{ borderTop: `1.5px solid ${panelBorderCol}`, paddingTop: '10px' }}>
             <div style={{ fontSize: '11.5px', color: mutedText, marginBottom: '2px' }}>{heroLabel}</div>
             <div
               onClick={() => {
@@ -976,8 +990,8 @@ const CashbookEntryModal = ({
                 ? (isDarkMode ? 'rgba(239, 68, 68, 0.14)' : '#fef2f2')
                 : (isDarkMode ? '#16181d' : '#ffffff'),
               border: isInsufficientCashoutBalance
-                ? '1px solid #fca5a5'
-                : `1px solid ${borderCol}`,
+                ? '1.5px solid #fca5a5'
+                : `1.5px solid ${panelBorderCol}`,
               borderRadius: '10px',
               padding: '9px 11px',
               fontSize: '12px',
@@ -1009,24 +1023,24 @@ const CashbookEntryModal = ({
 
   return (
     <Modal
-      className="cred-modal-shell"
+      className="cred-modal-shell cashbook-entry-modal"
       isOpen={isOpen}
       onClose={onClose}
       title={(
         <div>
-          <div style={{ fontSize: '1.1rem', fontWeight: 700, lineHeight: 1.25 }}>
+          <div style={{ fontSize: '1.1rem', fontWeight: 700, lineHeight: 1.25, color: primaryText }}>
             {editingEntry ? (isCashStaff ? 'Edit expense' : 'Edit transaction') : 'Add transaction'}
           </div>
-          <div style={{ fontSize: '0.76rem', fontWeight: 400, color: mutedText, marginTop: '2px' }}>
+          <div style={{ fontSize: '0.78rem', fontWeight: 500, color: mutedText, marginTop: '2px' }}>
             Record money coming in or going out
           </div>
         </div>
       )}
-      maxWidth={isMobileScreen ? '680px' : '920px'}
+      maxWidth={isMobileScreen ? '680px' : '940px'}
       style={{
         borderRadius: '20px',
         background: isDarkMode ? '#141517' : '#ffffff',
-        border: `1px solid ${borderCol}`,
+        border: `1.5px solid ${panelBorderCol}`,
         color: primaryText,
         boxShadow: isDarkMode ? '0 24px 64px rgba(0, 0, 0, 0.8)' : '0 20px 48px rgba(0, 0, 0, 0.16)'
       }}
@@ -1058,9 +1072,9 @@ const CashbookEntryModal = ({
         }}>
           {/* LEFT COLUMN: FORM INPUTS */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', minWidth: 0 }}>
-            {/* Admin Credit/Debit Toggle + Debit Type (stacked) */}
+            {/* Admin Credit/Debit Toggle + Debit Type (side by side for Debit) */}
             {!isCashStaff ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div style={entryType === 'out' ? twoColGridStyle : { display: 'flex', flexDirection: 'column', gap: '12px' }}>
                 <div style={{ minWidth: 0 }}>
                   <div style={{ height: '18px', display: 'flex', alignItems: 'center', marginBottom: '5px' }}>
                     <label style={labelStyle}>Designation *</label>
@@ -1081,11 +1095,11 @@ const CashbookEntryModal = ({
                           padding: '0 12px',
                           boxSizing: 'border-box',
                           borderRadius: '10px',
-                          border: '1px solid #16a34a',
+                          border: '2px solid #15803d',
                           background: '#16a34a',
                           color: '#ffffff',
-                          fontWeight: 600,
-                          fontSize: '12.5px',
+                          fontWeight: 700,
+                          fontSize: '13px',
                           lineHeight: 1,
                           whiteSpace: 'nowrap',
                           display: 'flex',
@@ -1112,11 +1126,11 @@ const CashbookEntryModal = ({
                           padding: '0 12px',
                           boxSizing: 'border-box',
                           borderRadius: '10px',
-                          border: '1px solid #dc2626',
+                          border: '2px solid #b91c1c',
                           background: '#dc2626',
                           color: '#ffffff',
-                          fontWeight: 600,
-                          fontSize: '12.5px',
+                          fontWeight: 700,
+                          fontSize: '13px',
                           lineHeight: 1,
                           whiteSpace: 'nowrap',
                           display: 'flex',
@@ -1166,6 +1180,7 @@ const CashbookEntryModal = ({
                       variant="modal-field"
                       ariaLabel="Debit Type"
                       isDark={isDarkMode}
+                      triggerStyle={selectTriggerStyle}
                     />
                   </div>
                 )}
@@ -1214,7 +1229,7 @@ const CashbookEntryModal = ({
                   onChange={(e) => setEntryFormData(prev => ({ ...prev, reference_number: e.target.value }))}
                   style={{
                     ...fieldInputStyle,
-                    background: entryFormData.reference_number ? inputBg : (isDarkMode ? '#14161a' : '#f1f5f9')
+                    background: inputBg
                   }}
                 />
               </div>
@@ -1223,72 +1238,74 @@ const CashbookEntryModal = ({
             {/* Entity Selection */}
             {!isCashStaff && entryType === 'in' && (
               <>
-                <div className="form-group" style={{ margin: 0 }}>
-                  <div style={{ height: '18px', display: 'flex', alignItems: 'center', marginBottom: '5px' }}>
-                    <label style={labelStyle}>Customer *</label>
-                  </div>
-                  <CustomerCombobox
-                    value={entryFormData.party_name}
-                    onChange={(name) => {
-                      setEntryError('')
-                      const qName = (name || '').trim().toLowerCase()
-                      const matchedCust = customers.find(c => (c.name || '').trim().toLowerCase() === qName)
-                      setEntryFormData(prev => ({
-                        ...prev,
-                        party_name: name,
-                        customer: matchedCust ? matchedCust.id : (prev.customer && prev.party_name === name ? prev.customer : ''),
-                        vendor: '',
-                        job_order: '',
-                        job_order_title: '',
-                        pending_job_order: '',
-                        rough_job_title: '',
-                        rough_job_description: '',
-                        rough_job_attachment: '',
-                        rough_job_attachment_name: '',
-                        rough_job_attachment_type: '',
-                        is_creating_rough_job: false
-                      }))
-                    }}
-                    onSelectCustomer={(cust) => {
-                      setEntryError('')
-                      if (cust) {
+                <div style={twoColGridStyle}>
+                  <div className="form-group" style={{ margin: 0 }}>
+                    <div style={{ height: '18px', display: 'flex', alignItems: 'center', marginBottom: '5px' }}>
+                      <label style={labelStyle}>Customer *</label>
+                    </div>
+                    <CustomerCombobox
+                      value={entryFormData.party_name}
+                      onChange={(name) => {
+                        setEntryError('')
+                        const qName = (name || '').trim().toLowerCase()
+                        const matchedCust = customers.find(c => (c.name || '').trim().toLowerCase() === qName)
                         setEntryFormData(prev => ({
                           ...prev,
-                          party_name: cust.name,
-                          customer: cust.id,
+                          party_name: name,
+                          customer: matchedCust ? matchedCust.id : (prev.customer && prev.party_name === name ? prev.customer : ''),
+                          vendor: '',
+                          job_order: '',
+                          job_order_title: '',
+                          pending_job_order: '',
+                          rough_job_title: '',
+                          rough_job_description: '',
+                          rough_job_attachment: '',
+                          rough_job_attachment_name: '',
+                          rough_job_attachment_type: '',
+                          is_creating_rough_job: false
+                        }))
+                      }}
+                      onSelectCustomer={(cust) => {
+                        setEntryError('')
+                        if (cust) {
+                          setEntryFormData(prev => ({
+                            ...prev,
+                            party_name: cust.name,
+                            customer: cust.id,
+                            vendor: '',
+                            job_order: '',
+                            job_order_title: ''
+                          }))
+                        }
+                      }}
+                      onCustomerCreated={(newCust) => {
+                        setEntryError('')
+                        setCustomers(prev => [newCust, ...prev.filter(c => c.id !== newCust.id)])
+                        setEntryFormData(prev => ({
+                          ...prev,
+                          party_name: newCust.name,
+                          customer: newCust.id,
                           vendor: '',
                           job_order: '',
                           job_order_title: ''
                         }))
-                      }
-                    }}
-                    onCustomerCreated={(newCust) => {
-                      setEntryError('')
-                      setCustomers(prev => [newCust, ...prev.filter(c => c.id !== newCust.id)])
-                      setEntryFormData(prev => ({
-                        ...prev,
-                        party_name: newCust.name,
-                        customer: newCust.id,
-                        vendor: '',
-                        job_order: '',
-                        job_order_title: ''
-                      }))
-                    }}
-                    customers={customers}
-                    jobOrders={jobOrdersList.length > 0 ? jobOrdersList : jobOrders}
-                    invoices={invoicesList}
-                    dueAmount={displayedCustomerDue}
-                    invoiceDue={displayedCustomerInvoiceDue}
-                    jobOrderDue={activeJobOrderDue}
-                    isDarkMode={isDarkMode}
-                    onCompanyChange={(comp) => setEntryFormData(prev => ({ ...prev, customer_company_name: comp }))}
-                    customerCompanyName={entryFormData.customer_company_name || ''}
-                    required
-                  />
-                </div>
+                      }}
+                      customers={customers}
+                      jobOrders={jobOrdersList.length > 0 ? jobOrdersList : jobOrders}
+                      invoices={invoicesList}
+                      dueAmount={displayedCustomerDue}
+                      invoiceDue={displayedCustomerInvoiceDue}
+                      jobOrderDue={activeJobOrderDue}
+                      isDarkMode={isDarkMode}
+                      onCompanyChange={(comp) => setEntryFormData(prev => ({ ...prev, customer_company_name: comp }))}
+                      customerCompanyName={entryFormData.customer_company_name || ''}
+                      inputHeight="40px"
+                      strongContrast
+                      placeholder="Select customer..."
+                      required
+                    />
+                  </div>
 
-                {/* Dedicated JOB ORDER Row + CATEGORY Row */}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                   <div className="form-group" style={{ margin: 0 }}>
                     <div style={{ height: '18px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '5px' }}>
                       <label style={labelStyle}>Job Order *</label>
@@ -1307,7 +1324,7 @@ const CashbookEntryModal = ({
                             rough_job_attachment_name: '',
                             rough_job_attachment_type: ''
                           }))}
-                          style={{ background: 'none', border: 'none', color: mutedText, fontSize: '10.5px', cursor: 'pointer', padding: 0 }}
+                          style={{ background: 'none', border: 'none', color: mutedText, fontSize: '10.5px', fontWeight: 700, cursor: 'pointer', padding: 0 }}
                         >
                           ✕ Existing
                         </button>
@@ -1366,10 +1383,9 @@ const CashbookEntryModal = ({
                       variant="modal-field"
                       ariaLabel="Select Job Order"
                       isDark={isDarkMode}
+                      triggerStyle={selectTriggerStyle}
                     />
                   </div>
-
-                  {renderCategoryField()}
                 </div>
 
                 {/* Inline New Job Order Details */}
@@ -1378,7 +1394,7 @@ const CashbookEntryModal = ({
                     padding: '10px 12px',
                     borderRadius: '10px',
                     background: isDarkMode ? '#181a1f' : '#f8fafc',
-                    border: `1px solid ${borderCol}`,
+                    border: `1.5px solid ${panelBorderCol}`,
                     display: 'grid',
                     gridTemplateColumns: isMobileScreen ? '1fr' : 'repeat(2, minmax(0, 1fr))',
                     gap: '10px'
@@ -1452,7 +1468,7 @@ const CashbookEntryModal = ({
                           padding: '0 8px',
                           height: '36px',
                           borderRadius: '8px',
-                          border: `1px solid ${borderCol}`,
+                          border: `2px solid ${borderCol}`,
                           background: inputBg,
                           fontSize: '12px'
                         }}>
@@ -1474,7 +1490,7 @@ const CashbookEntryModal = ({
                         <div
                           onClick={() => roughJobFileInputRef.current?.click()}
                           style={{
-                            border: `1px dashed ${borderCol}`,
+                            border: `1.5px dashed ${borderCol}`,
                             borderRadius: '8px',
                             height: '36px',
                             display: 'flex',
@@ -1483,6 +1499,7 @@ const CashbookEntryModal = ({
                             gap: '5px',
                             fontSize: '11.5px',
                             color: mutedText,
+                            fontWeight: 600,
                             cursor: 'pointer'
                           }}
                         >
@@ -1492,6 +1509,11 @@ const CashbookEntryModal = ({
                     </div>
                   </div>
                 )}
+
+                <div style={twoColGridStyle}>
+                  {renderCategoryField()}
+                  {renderRemarkField()}
+                </div>
               </>
             )}
 
@@ -1500,53 +1522,54 @@ const CashbookEntryModal = ({
               <>
                 {!isCashStaff && entryFormData.debit_type === 'VENDOR' ? (
                   <>
-                    <div className="form-group" style={{ margin: 0 }}>
-                      <div style={{ height: '18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '5px' }}>
-                        <label style={labelStyle}>Vendor / Payee Name *</label>
-                        <span style={{ fontSize: '10.5px', color: mutedText }}>Select vendor to pay</span>
-                      </div>
-                      <VendorCombobox
-                        value={entryFormData.party_name}
-                        onChange={(name) => {
-                          const qName = (name || '').trim().toLowerCase()
-                          const matchedVen = vendors.find(v => (v.name || '').trim().toLowerCase() === qName)
-                          setEntryFormData(prev => ({
-                            ...prev,
-                            party_name: name,
-                            vendor: matchedVen ? matchedVen.id : '',
-                            customer: ''
-                          }))
-                        }}
-                        onSelectVendor={(v) => {
-                          if (v) {
+                    <div style={twoColGridStyle}>
+                      <div className="form-group" style={{ margin: 0 }}>
+                        <div style={{ height: '18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '5px' }}>
+                          <label style={labelStyle}>Vendor / Payee *</label>
+                        </div>
+                        <VendorCombobox
+                          value={entryFormData.party_name}
+                          onChange={(name) => {
+                            const qName = (name || '').trim().toLowerCase()
+                            const matchedVen = vendors.find(v => (v.name || '').trim().toLowerCase() === qName)
                             setEntryFormData(prev => ({
                               ...prev,
-                              party_name: v.name,
-                              vendor: v.id,
+                              party_name: name,
+                              vendor: matchedVen ? matchedVen.id : '',
                               customer: ''
                             }))
-                          }
-                        }}
-                        onVendorCreated={(newV) => {
-                          setVendors(prev => [newV, ...prev.filter(v => v.id !== newV.id)])
-                          setEntryFormData(prev => ({
-                            ...prev,
-                            party_name: newV.name,
-                            vendor: newV.id,
-                            customer: ''
-                          }))
-                        }}
-                        onCompanyChange={(comp) => setEntryFormData(prev => ({ ...prev, vendor_company_name: comp }))}
-                        vendorCompanyName={entryFormData.vendor_company_name || ''}
-                        vendors={vendors}
-                        isDarkMode={isDarkMode}
-                        required
-                        showPayable={true}
-                        onFillAmount={(due) => setEntryFormData(prev => ({ ...prev, amount: due.toFixed(2) }))}
-                      />
-                    </div>
+                          }}
+                          onSelectVendor={(v) => {
+                            if (v) {
+                              setEntryFormData(prev => ({
+                                ...prev,
+                                party_name: v.name,
+                                vendor: v.id,
+                                customer: ''
+                              }))
+                            }
+                          }}
+                          onVendorCreated={(newV) => {
+                            setVendors(prev => [newV, ...prev.filter(v => v.id !== newV.id)])
+                            setEntryFormData(prev => ({
+                              ...prev,
+                              party_name: newV.name,
+                              vendor: newV.id,
+                              customer: ''
+                            }))
+                          }}
+                          onCompanyChange={(comp) => setEntryFormData(prev => ({ ...prev, vendor_company_name: comp }))}
+                          vendorCompanyName={entryFormData.vendor_company_name || ''}
+                          vendors={vendors}
+                          isDarkMode={isDarkMode}
+                          required
+                          showPayable={true}
+                          inputHeight="40px"
+                          strongContrast
+                          onFillAmount={(due) => setEntryFormData(prev => ({ ...prev, amount: due.toFixed(2) }))}
+                        />
+                      </div>
 
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                       <div className="form-group" style={{ margin: 0 }}>
                         <div style={{ height: '18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '5px' }}>
                           <label style={labelStyle}>Job Order</label>
@@ -1554,7 +1577,7 @@ const CashbookEntryModal = ({
                             <button
                               type="button"
                               onClick={() => setEntryFormData(prev => ({ ...prev, job_order: '', job_order_title: '' }))}
-                              style={{ background: 'none', border: 'none', color: mutedText, fontSize: '10.5px', cursor: 'pointer', padding: 0 }}
+                              style={{ background: 'none', border: 'none', color: mutedText, fontSize: '10.5px', fontWeight: 700, cursor: 'pointer', padding: 0 }}
                             >
                               ✕ Clear
                             </button>
@@ -1588,88 +1611,93 @@ const CashbookEntryModal = ({
                           variant="modal-field"
                           ariaLabel="Select Job Order"
                           isDark={isDarkMode}
+                          triggerStyle={selectTriggerStyle}
                         />
                       </div>
+                    </div>
 
+                    <div style={twoColGridStyle}>
                       {renderCategoryField()}
+                      {renderRemarkField()}
                     </div>
                   </>
                 ) : !isCashStaff && entryFormData.debit_type === 'LABOUR' ? (
                   <>
-                    <div className="form-group" style={{ margin: 0 }}>
-                      <div style={{ height: '18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '5px' }}>
-                        <label style={labelStyle}>Labourer *</label>
-                        {!isAddingLabourer && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setIsAddingLabourer(true)
-                              setNewLabourerName('')
-                              setNewLabourerPhone('')
+                    <div style={twoColGridStyle}>
+                      <div className="form-group" style={{ margin: 0 }}>
+                        <div style={{ height: '18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '5px' }}>
+                          <label style={labelStyle}>Labourer *</label>
+                          {!isAddingLabourer && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIsAddingLabourer(true)
+                                setNewLabourerName('')
+                                setNewLabourerPhone('')
+                              }}
+                              style={{ background: 'none', border: 'none', color: isDarkMode ? '#60a5fa' : '#2563eb', fontSize: '11px', fontWeight: 700, cursor: 'pointer', padding: 0 }}
+                            >
+                              + Add New
+                            </button>
+                          )}
+                        </div>
+                        {isAddingLabourer ? (
+                          <div style={{ padding: '10px', borderRadius: '10px', border: `1.5px solid ${panelBorderCol}`, background: panelBg, display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                              <input
+                                type="text"
+                                className="cred-input"
+                                placeholder="Labourer Name *"
+                                value={newLabourerName}
+                                onChange={(e) => setNewLabourerName(e.target.value)}
+                                style={{ height: '36px', borderRadius: '8px' }}
+                                autoFocus
+                              />
+                              <input
+                                type="text"
+                                className="cred-input"
+                                placeholder="Contact No"
+                                value={newLabourerPhone}
+                                onChange={(e) => setNewLabourerPhone(e.target.value)}
+                                style={{ height: '36px', borderRadius: '8px' }}
+                              />
+                            </div>
+                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '6px' }}>
+                              <button type="button" onClick={() => setIsAddingLabourer(false)} className="cred-modal-cancel-btn" style={{ padding: '4px 10px', fontSize: '12px' }}>Cancel</button>
+                              <button type="button" onClick={handleCreateLabourerInline} disabled={savingLabourer || !newLabourerName.trim()} className="btn btn-primary" style={{ padding: '4px 12px', fontSize: '12px', borderRadius: '8px' }}>
+                                {savingLabourer ? 'Saving...' : 'Save Labourer'}
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <CashbookSelect
+                            value={entryFormData.party_name}
+                            onChange={(selectedName) => {
+                              if (selectedName === '__create_new_labourer__') {
+                                setIsAddingLabourer(true)
+                                setNewLabourerName('')
+                                setNewLabourerPhone('')
+                              } else {
+                                handleSelectLabourer(selectedName)
+                              }
                             }}
-                            style={{ background: 'none', border: 'none', color: '#2563eb', fontSize: '11px', fontWeight: 700, cursor: 'pointer', padding: 0 }}
-                          >
-                            + Add New
-                          </button>
+                            options={[
+                              { id: '', label: labourLoading ? 'Loading labourers...' : (pendingLabourers.length === 0 ? '-- No Labourers Recorded --' : '-- Select Labourer --') },
+                              ...pendingLabourers.map(l => ({
+                                id: l.name,
+                                label: `${l.name}${l.phone ? ` (${l.phone})` : ''} — Due: SAR ${l.totalDue.toLocaleString('en-US', { minimumFractionDigits: 2 })}`
+                              })),
+                              { id: '__create_new_labourer__', label: '+ Create New Labourer...' }
+                            ]}
+                            variant="modal-field"
+                            ariaLabel="Select Labourer"
+                            isDark={isDarkMode}
+                            triggerStyle={selectTriggerStyle}
+                          />
                         )}
                       </div>
-                      {isAddingLabourer ? (
-                        <div style={{ padding: '10px', borderRadius: '10px', border: `1px solid ${borderCol}`, background: panelBg, display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-                            <input
-                              type="text"
-                              className="cred-input"
-                              placeholder="Labourer Name *"
-                              value={newLabourerName}
-                              onChange={(e) => setNewLabourerName(e.target.value)}
-                              style={{ height: '36px', borderRadius: '8px' }}
-                              autoFocus
-                            />
-                            <input
-                              type="text"
-                              className="cred-input"
-                              placeholder="Contact No"
-                              value={newLabourerPhone}
-                              onChange={(e) => setNewLabourerPhone(e.target.value)}
-                              style={{ height: '36px', borderRadius: '8px' }}
-                            />
-                          </div>
-                          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '6px' }}>
-                            <button type="button" onClick={() => setIsAddingLabourer(false)} className="cred-modal-cancel-btn" style={{ padding: '4px 10px', fontSize: '12px' }}>Cancel</button>
-                            <button type="button" onClick={handleCreateLabourerInline} disabled={savingLabourer || !newLabourerName.trim()} className="btn btn-primary" style={{ padding: '4px 12px', fontSize: '12px', borderRadius: '8px' }}>
-                              {savingLabourer ? 'Saving...' : 'Save Labourer'}
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <CashbookSelect
-                          value={entryFormData.party_name}
-                          onChange={(selectedName) => {
-                            if (selectedName === '__create_new_labourer__') {
-                              setIsAddingLabourer(true)
-                              setNewLabourerName('')
-                              setNewLabourerPhone('')
-                            } else {
-                              handleSelectLabourer(selectedName)
-                            }
-                          }}
-                          options={[
-                            { id: '', label: labourLoading ? 'Loading labourers...' : (pendingLabourers.length === 0 ? '-- No Labourers Recorded --' : '-- Select Labourer --') },
-                            ...pendingLabourers.map(l => ({
-                              id: l.name,
-                              label: `${l.name}${l.phone ? ` (${l.phone})` : ''} — Due: SAR ${l.totalDue.toLocaleString('en-US', { minimumFractionDigits: 2 })}`
-                            })),
-                            { id: '__create_new_labourer__', label: '+ Create New Labourer...' }
-                          ]}
-                          variant="modal-field"
-                          ariaLabel="Select Labourer"
-                          isDark={isDarkMode}
-                        />
-                      )}
-                    </div>
 
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                      {selectedLabourer && selectedLabourer.entries.length > 0 && (
+                      {selectedLabourer && selectedLabourer.entries.length > 0 ? (
                         <div className="form-group" style={{ margin: 0 }}>
                           <div style={{ height: '18px', display: 'flex', alignItems: 'center', marginBottom: '5px' }}>
                             <label style={labelStyle}>Work Order / Job Order</label>
@@ -1693,66 +1721,83 @@ const CashbookEntryModal = ({
                             variant="modal-field"
                             ariaLabel="Select Work Order"
                             isDark={isDarkMode}
+                            triggerStyle={selectTriggerStyle}
                           />
                         </div>
+                      ) : (
+                        renderCategoryField()
                       )}
-                      {renderCategoryField()}
                     </div>
+
+                    {selectedLabourer && selectedLabourer.entries.length > 0 ? (
+                      <div style={twoColGridStyle}>
+                        {renderCategoryField()}
+                        {renderRemarkField()}
+                      </div>
+                    ) : (
+                      renderRemarkField()
+                    )}
                   </>
                 ) : !isCashStaff && entryFormData.debit_type === 'CUSTOMER' ? (
                   <>
-                    <div className="form-group" style={{ margin: 0 }}>
-                      <div style={{ height: '18px', display: 'flex', alignItems: 'center', marginBottom: '5px' }}>
-                        <label style={labelStyle}>Customer Name (Refund / Cash Out) *</label>
-                      </div>
-                      <CustomerCombobox
-                        value={entryFormData.party_name}
-                        mode="payable"
-                        onChange={(name) => {
-                          setEntryError('')
-                          const qName = (name || '').trim().toLowerCase()
-                          const matchedCust = customers.find(c => (c.name || '').trim().toLowerCase() === qName)
-                          setEntryFormData(prev => ({
-                            ...prev,
-                            party_name: name,
-                            customer: matchedCust ? matchedCust.id : '',
-                            vendor: '',
-                            job_order: '',
-                            job_order_title: ''
-                          }))
-                        }}
-                        onSelectCustomer={(cust) => {
-                          setEntryError('')
-                          if (cust) {
-                            const payable = Math.max(0, parseFloat(cust.remaining_payable ?? cust.payable_amount) || 0)
+                    <div style={twoColGridStyle}>
+                      <div className="form-group" style={{ margin: 0 }}>
+                        <div style={{ height: '18px', display: 'flex', alignItems: 'center', marginBottom: '5px' }}>
+                          <label style={labelStyle}>Customer (Refund) *</label>
+                        </div>
+                        <CustomerCombobox
+                          value={entryFormData.party_name}
+                          mode="payable"
+                          onChange={(name) => {
+                            setEntryError('')
+                            const qName = (name || '').trim().toLowerCase()
+                            const matchedCust = customers.find(c => (c.name || '').trim().toLowerCase() === qName)
                             setEntryFormData(prev => ({
                               ...prev,
-                              party_name: cust.name,
-                              customer: cust.id,
+                              party_name: name,
+                              customer: matchedCust ? matchedCust.id : '',
                               vendor: '',
-                              amount: (prev.amount && parseFloat(prev.amount) > 0) ? prev.amount : (payable > 0 ? payable.toFixed(2) : prev.amount),
-                              remark: prev.remark ? prev.remark : `Refund / payout to ${cust.name}`
+                              job_order: '',
+                              job_order_title: ''
                             }))
-                          }
-                        }}
-                        onCustomerCreated={(newCust) => {
-                          setEntryError('')
-                          setCustomers(prev => [newCust, ...prev.filter(c => c.id !== newCust.id)])
-                          setEntryFormData(prev => ({ ...prev, party_name: newCust.name, customer: newCust.id, vendor: '', job_order: '', job_order_title: '' }))
-                        }}
-                        customers={customers}
-                        isDarkMode={isDarkMode}
-                        onCompanyChange={(comp) => setEntryFormData(prev => ({ ...prev, customer_company_name: comp }))}
-                        customerCompanyName={entryFormData.customer_company_name || ''}
-                        required
-                        onFillAmount={(amt) => setEntryFormData(prev => ({ ...prev, amount: typeof amt === 'number' ? amt.toFixed(2) : String(amt) }))}
-                      />
+                          }}
+                          onSelectCustomer={(cust) => {
+                            setEntryError('')
+                            if (cust) {
+                              const payable = Math.max(0, parseFloat(cust.remaining_payable ?? cust.payable_amount) || 0)
+                              setEntryFormData(prev => ({
+                                ...prev,
+                                party_name: cust.name,
+                                customer: cust.id,
+                                vendor: '',
+                                amount: (prev.amount && parseFloat(prev.amount) > 0) ? prev.amount : (payable > 0 ? payable.toFixed(2) : prev.amount),
+                                remark: prev.remark ? prev.remark : `Refund / payout to ${cust.name}`
+                              }))
+                            }
+                          }}
+                          onCustomerCreated={(newCust) => {
+                            setEntryError('')
+                            setCustomers(prev => [newCust, ...prev.filter(c => c.id !== newCust.id)])
+                            setEntryFormData(prev => ({ ...prev, party_name: newCust.name, customer: newCust.id, vendor: '', job_order: '', job_order_title: '' }))
+                          }}
+                          customers={customers}
+                          isDarkMode={isDarkMode}
+                          onCompanyChange={(comp) => setEntryFormData(prev => ({ ...prev, customer_company_name: comp }))}
+                          customerCompanyName={entryFormData.customer_company_name || ''}
+                          inputHeight="40px"
+                          strongContrast
+                          placeholder="Select customer..."
+                          required
+                          onFillAmount={(amt) => setEntryFormData(prev => ({ ...prev, amount: typeof amt === 'number' ? amt.toFixed(2) : String(amt) }))}
+                        />
+                      </div>
+                      {renderCategoryField()}
                     </div>
-                    {renderCategoryField()}
+                    {renderRemarkField()}
                   </>
                 ) : !isCashStaff && entryFormData.debit_type === 'SALARY' ? (
                   <>
-                    <div style={{ display: 'grid', gridTemplateColumns: isMobileScreen ? '1fr' : 'repeat(2, minmax(0, 1fr))', gap: '10px' }}>
+                    <div style={twoColGridStyle}>
                       <div className="form-group" style={{ margin: 0 }}>
                         <div style={{ height: '18px', display: 'flex', alignItems: 'center', marginBottom: '5px' }}>
                           <label style={labelStyle}>Staff / User *</label>
@@ -1780,6 +1825,7 @@ const CashbookEntryModal = ({
                           variant="modal-field"
                           ariaLabel="Select Staff / User"
                           isDark={isDarkMode}
+                          triggerStyle={selectTriggerStyle}
                         />
                       </div>
 
@@ -1794,6 +1840,7 @@ const CashbookEntryModal = ({
                           variant="modal-field"
                           ariaLabel="Salary Month"
                           isDark={isDarkMode}
+                          triggerStyle={selectTriggerStyle}
                         />
                       </div>
                     </div>
@@ -1836,45 +1883,37 @@ const CashbookEntryModal = ({
                         )}
                       </div>
                     )}
-                    {renderCategoryField()}
+                    <div style={twoColGridStyle}>
+                      {renderCategoryField()}
+                      {renderRemarkField()}
+                    </div>
                   </>
                 ) : (
                   /* Company Expense (Admin or Staff) */
-                  <div style={{ display: 'grid', gridTemplateColumns: isMobileScreen ? '1fr' : 'repeat(2, minmax(0, 1fr))', gap: '10px' }}>
-                    <div className="form-group" style={{ margin: 0 }}>
-                      <div style={{ height: '18px', display: 'flex', alignItems: 'center', marginBottom: '5px' }}>
-                        <label style={labelStyle}>Payee / Recipient (Optional)</label>
+                  <>
+                    <div style={twoColGridStyle}>
+                      <div className="form-group" style={{ margin: 0 }}>
+                        <div style={{ height: '18px', display: 'flex', alignItems: 'center', marginBottom: '5px' }}>
+                          <label style={labelStyle}>Payee / Recipient (Optional)</label>
+                        </div>
+                        <input
+                          type="text"
+                          className="cred-input"
+                          placeholder="e.g. Fuel, stationery, vendor..."
+                          value={entryFormData.party_name}
+                          onChange={(e) => setEntryFormData(prev => ({ ...prev, party_name: e.target.value }))}
+                          style={fieldInputStyle}
+                        />
                       </div>
-                      <input
-                        type="text"
-                        className="cred-input"
-                        placeholder="e.g. Fuel, stationery, vendor..."
-                        value={entryFormData.party_name}
-                        onChange={(e) => setEntryFormData(prev => ({ ...prev, party_name: e.target.value }))}
-                        style={fieldInputStyle}
-                      />
+                      {renderCategoryField()}
                     </div>
-                    {renderCategoryField()}
-                  </div>
+                    {renderRemarkField()}
+                  </>
                 )}
               </>
             )}
 
             {/* REMARK */}
-            <div className="form-group" style={{ margin: 0 }}>
-              <div style={{ height: '18px', display: 'flex', alignItems: 'center', marginBottom: '5px' }}>
-                <label style={labelStyle}>Remark *</label>
-              </div>
-              <input
-                type="text"
-                className="cred-input"
-                placeholder={entryType === 'in' ? 'Part payment for office branding' : (entryFormData.debit_type === 'CUSTOMER' ? 'Refund payout, deposit return...' : 'e.g. Office supplies, travel, fuel...')}
-                value={entryFormData.remark}
-                onChange={(e) => setEntryFormData(prev => ({ ...prev, remark: e.target.value }))}
-                required
-                style={fieldInputStyle}
-              />
-            </div>
 
             {/* Duplicate Vendor Bill Warning */}
             {entryType === 'out' && entryFormData.debit_type === 'VENDOR' && recentDuplicateBill && (
@@ -1944,7 +1983,7 @@ const CashbookEntryModal = ({
                       step="0.01"
                       min="0"
                       max={activeDueLimit !== null ? activeDueLimit.max.toFixed(2) : undefined}
-                      className="cred-input"
+                      className={`cred-input ${(isInsufficientCashoutBalance || isOverDueAmount || dueLimitNotice) ? 'cb-input-error' : ''}`.trim()}
                       placeholder="0.00"
                       value={entryFormData.amount}
                       onChange={(e) => handlePaidAmountChange(e.target.value)}
@@ -1952,7 +1991,7 @@ const CashbookEntryModal = ({
                         ...fieldInputStyle,
                         fontSize: '1rem',
                         fontWeight: 700,
-                        border: (isInsufficientCashoutBalance || isOverDueAmount || dueLimitNotice) ? '1.5px solid #ef4444' : undefined
+                        border: (isInsufficientCashoutBalance || isOverDueAmount || dueLimitNotice) ? '2px solid #ef4444' : fieldInputStyle.border
                       }}
                     />
                     <div style={{ display: 'flex', gap: '6px', marginTop: '6px', flexWrap: 'wrap' }}>
@@ -2028,7 +2067,7 @@ const CashbookEntryModal = ({
                       step="0.01"
                       min={entryType === 'out' && isCashStaff ? '0.01' : '0'}
                       max={activeDueLimit !== null ? activeDueLimit.max.toFixed(2) : undefined}
-                      className="cred-input"
+                      className={`cred-input ${(isInsufficientCashoutBalance || isOverDueAmount || dueLimitNotice) ? 'cb-input-error' : ''}`.trim()}
                       placeholder="0.00"
                       value={entryFormData.amount}
                       onChange={(e) => handlePaidAmountChange(e.target.value)}
@@ -2037,7 +2076,7 @@ const CashbookEntryModal = ({
                         ...fieldInputStyle,
                         fontSize: '1.05rem',
                         fontWeight: 800,
-                        border: (isInsufficientCashoutBalance || isOverDueAmount || dueLimitNotice) ? '1.5px solid #ef4444' : undefined
+                        border: (isInsufficientCashoutBalance || isOverDueAmount || dueLimitNotice) ? '2px solid #ef4444' : fieldInputStyle.border
                       }}
                     />
                   </div>

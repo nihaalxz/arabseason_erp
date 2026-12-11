@@ -75,6 +75,7 @@ import CredAccountsView from '../components/cashbook/cred/pages/CredAccountsView
 import CredCustomerChartView from '../components/cashbook/cred/pages/CredCustomerChartView'
 import CredVendorPriceChartView from '../components/cashbook/cred/pages/CredVendorPriceChartView'
 import CredLabourChartView from '../components/cashbook/cred/pages/CredLabourChartView'
+import CredMyHistoryView from '../components/cashbook/cred/pages/CredMyHistoryView'
 import Snackbar from '../components/cashbook/cred/Snackbar'
 import Enquiries from './Enquiries'
 import ProjectPlanning from '../components/planning/ProjectPlanning'
@@ -583,6 +584,7 @@ const Cashbook = ({ currentUser = null }) => {
   const [searchQuery, setSearchQuery] = useState('')
 
   const getPermittedTab = useCallback((reqTab) => {
+    if (reqTab === 'my_history') return 'my_history'
     if (isAdmin) return reqTab || 'ledger'
     if (reqTab === 'recycle_bin') {
       return canAccessPermission(user, 'recycle_bin') ? 'recycle_bin' : (canAccessPermission(user, 'cashbook') ? 'ledger' : 'expenses')
@@ -657,6 +659,8 @@ const Cashbook = ({ currentUser = null }) => {
 
   // Bank Flow Dashboard State
   const [bankFlowData, setBankFlowData] = useState(null)
+  const [reportsAllEntries, setReportsAllEntries] = useState([])
+  const [reportsEditedEntries, setReportsEditedEntries] = useState([])
   const [bankFlowLoading, setBankFlowLoading] = useState(false)
   const [bankFlowDuration, setBankFlowDuration] = useState('all')
   const [bankFlowBankId, setBankFlowBankId] = useState('all')
@@ -697,7 +701,7 @@ const Cashbook = ({ currentUser = null }) => {
   const [customerSummary, setCustomerSummary] = useState({ total_billed: 0, paid_amount: 0, pending_balance: 0, total_count: 0, pending_count: 0 })
   const [isCustomerModalOpen, setIsCustomerModalOpen] = useState(false)
   const [editingCustomer, setEditingCustomer] = useState(null)
-  const [customerFormData, setCustomerFormData] = useState({ name: '', company_name: '', email: '', phone: '', address: '' })
+  const [customerFormData, setCustomerFormData] = useState({ name: '', company_name: '', email: '', phone: '', address: '', salesperson: '' })
   const [customerFormError, setCustomerFormError] = useState('')
   const [customerSubmitting, setCustomerSubmitting] = useState(false)
   const [customerPayments, setCustomerPayments] = useState([])
@@ -1246,7 +1250,8 @@ const Cashbook = ({ currentUser = null }) => {
         company_name: cust.company_name || cust.company || '',
         email: cust.email || '',
         phone: cust.phone || '',
-        address: cust.address || ''
+        address: cust.address || '',
+        salesperson: cust.salesperson ? String(cust.salesperson) : ''
       })
     } else {
       setEditingCustomer(null)
@@ -1255,7 +1260,8 @@ const Cashbook = ({ currentUser = null }) => {
         company_name: '',
         email: '',
         phone: '',
-        address: ''
+        address: '',
+        salesperson: ''
       })
     }
     setCustomerFormError('')
@@ -1276,7 +1282,8 @@ const Cashbook = ({ currentUser = null }) => {
         company_name: (customerFormData.company_name || '').trim(),
         email: customerFormData.email.trim(),
         phone: customerFormData.phone.trim(),
-        address: customerFormData.address.trim()
+        address: customerFormData.address.trim(),
+        salesperson: customerFormData.salesperson ? parseInt(customerFormData.salesperson, 10) : null
       }
       if (editingCustomer) {
         const res = await api.patch(`customers/${editingCustomer.id}/`, payload)
@@ -1289,7 +1296,7 @@ const Cashbook = ({ currentUser = null }) => {
       }
       fetchCustomersSummary()
       setIsCustomerModalOpen(false)
-      setCustomerFormData({ name: '', company_name: '', email: '', phone: '', address: '' })
+      setCustomerFormData({ name: '', company_name: '', email: '', phone: '', address: '', salesperson: '' })
       setEditingCustomer(null)
     } catch (err) {
       console.error('Failed to save customer:', err)
@@ -1563,6 +1570,7 @@ const Cashbook = ({ currentUser = null }) => {
         fetchCustomersList()
         fetchCustomersSummary()
       }
+      if (salesmen.length === 0) fetchSalesmenList()
     }
     if (activeTab === 'vendors' || isVendorModalOpen) {
       if (vendors.length === 0) fetchVendorsList()
@@ -2684,6 +2692,8 @@ const Cashbook = ({ currentUser = null }) => {
       setCustomerPayments(paysRes.data?.results || paysRes.data || [])
       setAllCashEntries(entriesRes.data?.results || entriesRes.data || [])
       setVendorsReport(repRes.data?.vendors || [])
+      setReportsAllEntries(repRes.data?.all_entries || [])
+      setReportsEditedEntries(repRes.data?.edited_entries || [])
       setSalariesList(salRes.data?.results || salRes.data || [])
 
       const fetchedExp = expRes.data?.results || expRes.data
@@ -4423,14 +4433,14 @@ const Cashbook = ({ currentUser = null }) => {
         account_holder_name: bankFormData.account_holder_name.trim(),
         iban: bankFormData.iban.trim(),
         branch_name: bankFormData.branch_name.trim(),
-        balance: parseFloat(bankFormData.balance || 0),
+        ...(editingBank ? {} : { balance: parseFloat(bankFormData.balance || 0) }),
         currency: bankFormData.currency || 'SAR',
         status: bankFormData.status || 'Active',
         notes: bankFormData.notes.trim()
       }
 
       if (editingBank) {
-        await api.put(`banks/${editingBank.id}/`, payload)
+        await api.patch(`banks/${editingBank.id}/`, payload)
         showSuccess('Bank account updated successfully')
       } else {
         await api.post('banks/', payload)
@@ -4520,14 +4530,14 @@ const Cashbook = ({ currentUser = null }) => {
         holder_name: pettyCashAccountFormData.holder_name.trim() || pettyCashAccountFormData.name.trim(),
         owner: pettyCashAccountFormData.linked_user ? parseInt(pettyCashAccountFormData.linked_user) : null,
         linked_user: pettyCashAccountFormData.linked_user ? parseInt(pettyCashAccountFormData.linked_user) : null,
-        balance: parseFloat(pettyCashAccountFormData.balance || 0),
+        ...(editingPettyCashAccount ? {} : { balance: parseFloat(pettyCashAccountFormData.balance || 0) }),
         currency: pettyCashAccountFormData.currency || 'SAR',
         status: pettyCashAccountFormData.status || 'Active',
         notes: pettyCashAccountFormData.notes.trim()
       }
 
       if (editingPettyCashAccount) {
-        await api.put(`petty-cash-accounts/${editingPettyCashAccount.id}/`, payload)
+        await api.patch(`petty-cash-accounts/${editingPettyCashAccount.id}/`, payload)
         showSuccess('Petty cash account updated successfully')
       } else {
         await api.post('petty-cash-accounts/', payload)
@@ -12391,6 +12401,36 @@ const Cashbook = ({ currentUser = null }) => {
                   </p>
                 </div>
 
+                {/* Salesman */}
+                <div style={{ marginBottom: '1rem' }}>
+                  <label style={fieldLabelStyle}>Salesman</label>
+                  <select
+                    value={customerFormData.salesperson || ''}
+                    onChange={(e) => setCustomerFormData(prev => ({ ...prev, salesperson: e.target.value }))}
+                    className="cb-customer-modal-input"
+                    style={inputControlStyle}
+                    onFocus={(e) => {
+                      e.currentTarget.style.background = isDarkMode ? '#1a1d22' : '#ffffff'
+                      e.currentTarget.style.borderColor = isDarkMode ? '#3b82f6' : '#2563eb'
+                      e.currentTarget.style.boxShadow = isDarkMode ? '0 0 0 3px rgba(59, 130, 246, 0.25)' : '0 0 0 3px rgba(37, 99, 235, 0.15)'
+                    }}
+                    onBlur={(e) => {
+                      e.currentTarget.style.background = isDarkMode ? '#17191d' : '#f8fafc'
+                      e.currentTarget.style.borderColor = isDarkMode ? '#282b32' : '#cbd5e1'
+                      e.currentTarget.style.boxShadow = 'none'
+                    }}
+                  >
+                    <option value="">-- Select Salesman (Optional) --</option>
+                    {salesmen
+                      .filter(s => s.is_active !== false || String(s.id) === String(customerFormData.salesperson))
+                      .map(s => (
+                        <option key={s.id} value={String(s.id)}>
+                          {s.name}{s.phone ? ` (${s.phone})` : ''}{s.is_active === false ? ' [Inactive]' : ''}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+
                 {/* Address */}
                 <div style={{ marginBottom: '1.5rem' }}>
                   <label style={fieldLabelStyle}>Address / Location</label>
@@ -12710,6 +12750,36 @@ const Cashbook = ({ currentUser = null }) => {
                       e.currentTarget.style.boxShadow = 'none'
                     }}
                   />
+                </div>
+
+                {/* Salesman */}
+                <div style={{ marginBottom: '1rem' }}>
+                  <label style={fieldLabelStyle}>Salesman</label>
+                  <select
+                    value={customerFormData.salesperson || ''}
+                    onChange={(e) => setCustomerFormData(prev => ({ ...prev, salesperson: e.target.value }))}
+                    className="cb-customer-modal-input"
+                    style={inputControlStyle}
+                    onFocus={(e) => {
+                      e.currentTarget.style.background = isDarkMode ? '#1a1d22' : '#ffffff'
+                      e.currentTarget.style.borderColor = isDarkMode ? '#3b82f6' : '#2563eb'
+                      e.currentTarget.style.boxShadow = isDarkMode ? '0 0 0 3px rgba(59, 130, 246, 0.25)' : '0 0 0 3px rgba(37, 99, 235, 0.15)'
+                    }}
+                    onBlur={(e) => {
+                      e.currentTarget.style.background = isDarkMode ? '#17191d' : '#f8fafc'
+                      e.currentTarget.style.borderColor = isDarkMode ? '#282b32' : '#cbd5e1'
+                      e.currentTarget.style.boxShadow = 'none'
+                    }}
+                  >
+                    <option value="">-- Select Salesman (Optional) --</option>
+                    {salesmen
+                      .filter(s => s.is_active !== false || String(s.id) === String(customerFormData.salesperson))
+                      .map(s => (
+                        <option key={s.id} value={String(s.id)}>
+                          {s.name}{s.phone ? ` (${s.phone})` : ''}{s.is_active === false ? ' [Inactive]' : ''}
+                        </option>
+                      ))}
+                  </select>
                 </div>
 
                 {/* Address */}
@@ -13128,6 +13198,7 @@ const Cashbook = ({ currentUser = null }) => {
         onToggleTheme={handleToggleDarkMode}
         onOpenMembers={() => setIsMembersModalOpen(true)}
         onOpenRecycleBin={() => navigateToTab('recycle_bin')}
+        onOpenMyHistory={() => navigateToTab('my_history')}
         recycleBinCount={cashbookRecycleCount}
         topBarProps={credTopBarProps}
         counts={{
@@ -13300,7 +13371,7 @@ const Cashbook = ({ currentUser = null }) => {
             isLoading={loading}
           />
         ) : activeTab === 'bank_dashboard' ? (
-          <CredOverviewView
+            <CredOverviewView
             isMobile={isMobileScreen}
             netBalance={safeFormatAmount(totalCombinedBalance || bankFlowData?.total_bank_reserves || '0.00')}
             statement={{
@@ -13322,6 +13393,9 @@ const Cashbook = ({ currentUser = null }) => {
             salesmen={salesmen}
             labourers={pendingLabourers}
             expensesList={expensesList}
+            reportsAllEntries={reportsAllEntries}
+            reportsEditedEntries={reportsEditedEntries}
+            onOpenReportsAll={() => navigate('/reports?tab=all')}
             initialDrawer={searchParams.get('view')}
             onDrawerChange={(v) => {
               setSearchParams(prev => {
@@ -13577,6 +13651,12 @@ const Cashbook = ({ currentUser = null }) => {
             isDarkMode={isDarkMode}
             onBack={() => navigateToTab(isMobileScreen ? 'more' : 'labour')}
             onNavigate={(tab, params) => navigateToTab(tab, params)}
+          />
+        ) : activeTab === 'my_history' ? (
+          <CredMyHistoryView
+            isMobile={isMobileScreen}
+            isDarkMode={isDarkMode}
+            currentUser={user}
           />
         ) : activeTab === 'recycle_bin' ? (
           <div style={{ padding: isMobileScreen ? '0 0 80px' : '0 0 60px' }}>
@@ -14667,7 +14747,13 @@ const Cashbook = ({ currentUser = null }) => {
               }}>
                 {activeTab === 'bank_accounts' ? (
                   <Landmark size={18} strokeWidth={2.2} />
-                ) : activeTab === 'recycle_bin' ? (
+                ) : activeTab === 'my_history' ? (
+          <CredMyHistoryView
+            isMobile={isMobileScreen}
+            isDarkMode={isDarkMode}
+            currentUser={user}
+          />
+        ) : activeTab === 'recycle_bin' ? (
                   <Trash2 size={18} strokeWidth={2.2} style={{ color: '#ef4444' }} />
                 ) : (
                   <BookMarked size={18} strokeWidth={2.2} />
@@ -14699,7 +14785,13 @@ const Cashbook = ({ currentUser = null }) => {
                     ) : (
                       <span>Accounts</span>
                     )
-                  ) : activeTab === 'recycle_bin' ? (
+                  ) : activeTab === 'my_history' ? (
+          <CredMyHistoryView
+            isMobile={isMobileScreen}
+            isDarkMode={isDarkMode}
+            currentUser={user}
+          />
+        ) : activeTab === 'recycle_bin' ? (
                     <span>Recycle Bin</span>
                   ) : (
                     <>
@@ -15317,6 +15409,12 @@ const Cashbook = ({ currentUser = null }) => {
               }))
               setIsEntryModalOpen(true)
             }}
+          />
+        ) : activeTab === 'my_history' ? (
+          <CredMyHistoryView
+            isMobile={isMobileScreen}
+            isDarkMode={isDarkMode}
+            currentUser={user}
           />
         ) : activeTab === 'recycle_bin' ? (
           <div style={{ padding: isMobileScreen ? '0 0 80px' : '1.25rem 1.75rem', maxWidth: '1440px', width: '100%', margin: '0 auto', boxSizing: 'border-box' }}>
@@ -19603,9 +19701,14 @@ const Cashbook = ({ currentUser = null }) => {
                 type="number"
                 step="0.01"
                 className="cred-input"
+                disabled={Boolean(editingBank)}
                 value={bankFormData.balance}
                 onChange={(e) => setBankFormData({ ...bankFormData, balance: e.target.value })}
-                style={{ width: '100%', fontWeight: '700' }}
+                style={{
+                  width: '100%',
+                  fontWeight: '700',
+                  ...(editingBank ? { opacity: 0.7, cursor: 'not-allowed', backgroundColor: 'var(--fill-ghost-hover, #F8F9FA)' } : {})
+                }}
               />
             </div>
 
@@ -19752,9 +19855,14 @@ const Cashbook = ({ currentUser = null }) => {
                 type="number"
                 step="0.01"
                 className="cred-input"
+                disabled={Boolean(editingPettyCashAccount)}
                 value={pettyCashAccountFormData.balance}
                 onChange={(e) => setPettyCashAccountFormData({ ...pettyCashAccountFormData, balance: e.target.value })}
-                style={{ width: '100%', fontWeight: '700' }}
+                style={{
+                  width: '100%',
+                  fontWeight: '700',
+                  ...(editingPettyCashAccount ? { opacity: 0.7, cursor: 'not-allowed', backgroundColor: 'var(--fill-ghost-hover, #F8F9FA)' } : {})
+                }}
               />
             </div>
 

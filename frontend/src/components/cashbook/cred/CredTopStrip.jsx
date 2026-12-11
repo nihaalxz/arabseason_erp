@@ -5,7 +5,8 @@ import {
   Moon, 
   Settings as LucideSettings, 
   Users, 
-  Trash2 
+  Trash2,
+  History
 } from 'lucide-react';
 
 /**
@@ -23,6 +24,7 @@ const CredTopStrip = ({
   onToggleTheme = () => {},
   onOpenMembers = () => {},
   onOpenRecycleBin = () => {},
+  onOpenMyHistory = () => {},
   recycleBinCount = 0,
   breadcrumb = null,
   style = {}
@@ -161,98 +163,112 @@ const CredTopStrip = ({
           {isDarkMode ? <Sun size={17} strokeWidth={1.8} /> : <Moon size={17} strokeWidth={1.8} />}
         </button>
 
-        {/* 3. Settings Gear Button (Only for Admins or users with Recycle Bin access) */}
-        {(isAdmin || canRecycle) && (
-          <div style={{ position: 'relative', zIndex: isGearOpen ? 1000 : 'auto' }} ref={gearRef}>
-            <button
-              type="button"
-              id="cred-topstrip-gear-btn"
-              onClick={() => setIsGearOpen(prev => !prev)}
-              aria-expanded={isGearOpen}
-              aria-haspopup="true"
-              title="Settings & Tools"
-              aria-label="Settings and tools menu"
-              style={{
-                width: '40px',
-                height: '40px',
-                borderRadius: '50%',
-                border: isGearOpen ? '1px solid var(--text, #0A0A0A)' : '1px solid var(--border, #E4E4E4)',
-                background: isGearOpen ? 'var(--bg-subtle, #F5F5F5)' : 'var(--bg-panel, #FFFFFF)',
-                color: 'var(--text, #0A0A0A)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                cursor: 'pointer',
-                transition: 'border-color 0.15s, background-color 0.15s'
-              }}
-              onMouseEnter={(e) => { e.currentTarget.style.borderColor = 'var(--text, #0A0A0A)'; }}
-              onMouseLeave={(e) => { 
-                if (!isGearOpen) e.currentTarget.style.borderColor = 'var(--border, #E4E4E4)'; 
-              }}
+        {/* 3. Settings Gear Button (All users see My History; Admins & Recycle Bin users also see admin/recycle options) */}
+        <div style={{ position: 'relative', zIndex: isGearOpen ? 1000 : 'auto' }} ref={gearRef}>
+          <button
+            type="button"
+            id="cred-topstrip-gear-btn"
+            onClick={() => setIsGearOpen(prev => !prev)}
+            aria-expanded={isGearOpen}
+            aria-haspopup="true"
+            title="Settings & Tools"
+            aria-label="Settings and tools menu"
+            style={{
+              width: '40px',
+              height: '40px',
+              borderRadius: '50%',
+              border: isGearOpen ? '1px solid var(--text, #0A0A0A)' : '1px solid var(--border, #E4E4E4)',
+              background: isGearOpen ? 'var(--bg-subtle, #F5F5F5)' : 'var(--bg-panel, #FFFFFF)',
+              color: 'var(--text, #0A0A0A)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              transition: 'border-color 0.15s, background-color 0.15s'
+            }}
+            onMouseEnter={(e) => { e.currentTarget.style.borderColor = 'var(--text, #0A0A0A)'; }}
+            onMouseLeave={(e) => { 
+              if (!isGearOpen) e.currentTarget.style.borderColor = 'var(--border, #E4E4E4)'; 
+            }}
+          >
+            <LucideSettings size={17} strokeWidth={1.8} />
+          </button>
+
+          {/* GEAR POPOVER CARD (20px RADIUS) */}
+          {isGearOpen && (
+            <div 
+              className="cred-gear-popover"
+              role="menu"
             >
-              <LucideSettings size={17} strokeWidth={1.8} />
-            </button>
-
-            {/* GEAR POPOVER CARD (20px RADIUS) */}
-            {isGearOpen && (
-              <div 
-                className="cred-gear-popover"
-                role="menu"
+              {/* My History - Available to all signed-in users */}
+              <button
+                type="button"
+                className="cred-gear-item"
+                role="menuitem"
+                onClick={() => {
+                  setIsGearOpen(false);
+                  onOpenMyHistory();
+                }}
               >
-                {/* Members & Permissions - Admin only */}
-                {isAdmin && (
-                  <button
-                    type="button"
-                    className="cred-gear-item"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsGearOpen(false);
-                      onOpenMembers();
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                      <Users size={15} strokeWidth={1.8} />
-                      <span>members &amp; permissions</span>
-                    </div>
-                  </button>
-                )}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <History size={15} strokeWidth={1.8} />
+                  <span>my history</span>
+                </div>
+              </button>
 
-                {/* Recycle Bin */}
-                {canRecycle && (
-                  <button
-                    type="button"
-                    className="cred-gear-item"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsGearOpen(false);
-                      onOpenRecycleBin();
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                      <Trash2 size={15} strokeWidth={1.8} style={{ color: 'var(--danger, #E5482E)' }} />
-                      <span>recycle bin</span>
-                    </div>
+              {/* Members & Permissions - Admin only */}
+              {isAdmin && (
+                <button
+                  type="button"
+                  className="cred-gear-item"
+                  role="menuitem"
+                  onClick={() => {
+                    setIsGearOpen(false);
+                    onOpenMembers();
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                    <Users size={15} strokeWidth={1.8} />
+                    <span>members &amp; permissions</span>
+                  </div>
+                </button>
+              )}
 
-                    {recycleBinCount !== null && recycleBinCount !== undefined && recycleBinCount > 0 && (
-                      <span 
-                        style={{
-                          fontSize: '11px',
-                          fontWeight: 700,
-                          padding: '1px 7px',
-                          borderRadius: '999px',
-                          background: 'rgba(229, 72, 46, 0.12)',
-                          color: 'var(--danger, #E5482E)'
-                        }}
-                      >
-                        {recycleBinCount}
-                      </span>
-                    )}
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        )}
+              {/* Recycle Bin */}
+              {canRecycle && (
+                <button
+                  type="button"
+                  className="cred-gear-item"
+                  role="menuitem"
+                  onClick={() => {
+                    setIsGearOpen(false);
+                    onOpenRecycleBin();
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                    <Trash2 size={15} strokeWidth={1.8} style={{ color: 'var(--danger, #E5482E)' }} />
+                    <span>recycle bin</span>
+                  </div>
+
+                  {recycleBinCount !== null && recycleBinCount !== undefined && recycleBinCount > 0 && (
+                    <span 
+                      style={{
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        padding: '1px 7px',
+                        borderRadius: '999px',
+                        background: 'rgba(229, 72, 46, 0.12)',
+                        color: 'var(--danger, #E5482E)'
+                      }}
+                    >
+                      {recycleBinCount}
+                    </span>
+                  )}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
       </div>
     </header>
   );

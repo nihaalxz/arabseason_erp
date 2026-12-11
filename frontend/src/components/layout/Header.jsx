@@ -5,6 +5,7 @@ import {
   ShieldCheck, Banknote, X, Bell, BookOpen, Check, FileText
 } from '../icons'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
+import { History } from 'lucide-react'
 import { useModule } from '../../contexts/ModuleContext'
 import { useWorkspace } from '../../contexts/WorkspaceContext'
 import api from '../../api'
@@ -498,6 +499,23 @@ const Header = ({ onToggleSidebar, onLogout, isMobile, currentUser, onOpenMenuSh
                 <div style={{ fontWeight: '700', fontSize: '0.85rem', color: 'var(--text-main)' }}>{displayName}</div>
                 <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{currentUser?.email || displayRole}</div>
               </div>
+              <button
+                type="button"
+                className="dropdown-item"
+                style={{
+                  width: '100%', display: 'flex', alignItems: 'center', gap: '0.65rem',
+                  padding: '0.55rem 0.75rem', borderRadius: 'var(--radius-sm)',
+                  color: 'var(--text-main)', background: 'transparent', border: 'none',
+                  fontSize: '0.825rem', fontWeight: '600', cursor: 'pointer', transition: 'background 0.15s'
+                }}
+                onClick={() => {
+                  setShowDropdown(false)
+                  navigate('/officebook?tab=my_history')
+                }}
+              >
+                <History size={15} />
+                My History
+              </button>
               <button
                 type="button"
                 className="dropdown-item"

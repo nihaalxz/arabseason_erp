@@ -202,8 +202,13 @@ const CredVendorsView = ({
       sumBilled += b;
       sumPaid += p;
       sumDue += d;
+      const companyName = (v.company_name || v.company || '').trim();
+      const vendorName = (v.name || '').trim();
+      const displayPdfName = companyName && vendorName && companyName.toLowerCase() !== vendorName.toLowerCase()
+        ? `${vendorName} (${companyName})`
+        : (companyName || vendorName || 'Unnamed Vendor');
       return {
-        name: v.name || v.company || 'Unnamed Vendor',
+        name: displayPdfName,
         contact: v.phone || v.email || '—',
         billed: formatCurrency(b),
         paid: formatCurrency(p),
@@ -615,11 +620,13 @@ const CredVendorsView = ({
             const paid = parseFloat(v.paid_amount) || 0;
             const due = Math.max(0, billed - paid);
             const hasDue = due > 0.01;
-            const initialLetter = (v.name || v.company_name || v.company || 'V').charAt(0).toUpperCase();
+            const companyName = (v.company_name || v.company || '').trim();
+            const vendorName = (v.name || '').trim();
+            const initialLetter = (vendorName || companyName || 'V').charAt(0).toUpperCase();
 
             return (
               <div key={v.id || idx} style={{ display: 'flex', flexDirection: 'column' }}>
-                {/* Tier 1: Avatar | Name + Subline | Status dot + plain text */}
+                {/* Tier 1: Avatar | Name + Company/Phone Subline | Status dot + plain text */}
                 <div style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -649,7 +656,7 @@ const CredVendorsView = ({
                     </div>
                     <div style={{ minWidth: 0, flex: 1 }}>
                       <div style={{
-                        fontWeight: 500,
+                        fontWeight: 600,
                         fontSize: '14px',
                         color: 'var(--text, #0A0A0A)',
                         overflow: 'hidden',
@@ -657,18 +664,35 @@ const CredVendorsView = ({
                         whiteSpace: 'nowrap',
                         lineHeight: 1.3
                       }}>
-                        {v.name || 'Unnamed Supplier'}
+                        {vendorName || companyName || 'Unnamed Supplier'}
                       </div>
                       <div style={{
                         fontSize: '12px',
-                        color: 'var(--text-muted, #8C8C8C)',
+                        color: isDarkMode ? '#cbd5e1' : '#475569',
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
                         whiteSpace: 'nowrap',
                         marginTop: '2px',
-                        lineHeight: 1.3
+                        lineHeight: 1.3,
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '5px'
                       }}>
-                        {v.phone || v.company_name || v.company || 'Supplier'}
+                        {companyName ? (
+                          <>
+                            <Building2 size={11} style={{ flexShrink: 0, opacity: 0.85 }} />
+                            <span style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                              {companyName}
+                            </span>
+                            {v.phone && (
+                              <span style={{ color: 'var(--text-muted, #8C8C8C)', fontWeight: 500 }}>
+                                · {v.phone}
+                              </span>
+                            )}
+                          </>
+                        ) : (
+                          <span>{v.phone || 'Supplier'}</span>
+                        )}
                       </div>
                     </div>
                   </div>

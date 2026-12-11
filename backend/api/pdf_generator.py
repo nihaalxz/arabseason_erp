@@ -280,14 +280,14 @@ class NumberedCanvas(canvas.Canvas):
         footer_y = 50.03  # 841.69 - 791.66 pt
 
         # Footer divider line
-        self.setStrokeColor(colors.HexColor("#adadad"))
-        self.setLineWidth(0.75)
+        self.setStrokeColor(colors.HexColor("#E2E8F0"))
+        self.setLineWidth(0.6)
         self.line(rule_x0, footer_y, rule_x1, footer_y)
 
-        # Page number font: 8.0 pt Ubuntu #6c718a
+        # Page number font: 8.0 pt Ubuntu #64748B
         font_name = FONTS.get('Ubuntu', FONTS.get('AppFont', 'Helvetica'))
         self.setFont(font_name, 8.0)
-        self.setFillColor(colors.HexColor("#6c718a"))
+        self.setFillColor(colors.HexColor("#64748B"))
 
         # Right: Page X of Y (or 1 if single page)
         if page_count > 1:
@@ -380,6 +380,82 @@ class TimelineStep(Flowable):
         canvas.restoreState()
 
 
+class RoundedBox(Flowable):
+    """Wraps a child flowable in a rounded rectangle card with optional dashed border."""
+    def __init__(self, inner, width, radius=8, bg_color='#FFFFFF', border_color='#E2E8F0',
+                 border_width=0.75, pad_x=12, pad_y=10, dash=None):
+        super().__init__()
+        self.inner = inner
+        self.box_width = float(width)
+        self.radius = float(radius)
+        self.bg_color = colors.HexColor(bg_color) if isinstance(bg_color, str) else bg_color
+        self.border_color = colors.HexColor(border_color) if isinstance(border_color, str) else border_color
+        self.border_width = float(border_width)
+        self.pad_x = float(pad_x)
+        self.pad_y = float(pad_y)
+        self.dash = dash
+        self.width = self.box_width
+        self.height = 20.0
+
+    def wrap(self, availWidth, availHeight):
+        w = min(self.box_width, availWidth) if availWidth else self.box_width
+        self.box_width = w
+        inner_avail = max(10.0, w - 2.0 * self.pad_x)
+        _, ih = self.inner.wrap(inner_avail, availHeight)
+        self.inner_h = ih
+        self.width = w
+        self.height = ih + 2.0 * self.pad_y
+        return self.width, self.height
+
+    def drawOn(self, canvas, x, y, _sW=0):
+        canvas.saveState()
+        if self.bg_color is not None:
+            canvas.setFillColor(self.bg_color)
+        if self.border_color is not None and self.border_width > 0:
+            canvas.setStrokeColor(self.border_color)
+            canvas.setLineWidth(self.border_width)
+            if self.dash:
+                canvas.setDash(*self.dash)
+            canvas.roundRect(
+                x, y, self.width, self.height, self.radius,
+                stroke=1, fill=1 if self.bg_color is not None else 0
+            )
+        elif self.bg_color is not None:
+            canvas.roundRect(x, y, self.width, self.height, self.radius, stroke=0, fill=1)
+        canvas.restoreState()
+        self.inner.drawOn(canvas, x + self.pad_x, y + self.pad_y)
+
+
+class PillBadge(Flowable):
+    """Soft fintech pill badge (e.g. 'Collecting old balance')."""
+    def __init__(self, text, font_name='Helvetica-Bold', font_size=8.5,
+                 bg_color='#EFF6FF', text_color='#2563EB', pad_x=10, pad_y=4.5):
+        super().__init__()
+        self.text = sanitize_doc_text(str(text or ''))
+        self.font_name = font_name
+        self.font_size = float(font_size)
+        self.bg_color = colors.HexColor(bg_color) if isinstance(bg_color, str) else bg_color
+        self.text_color = colors.HexColor(text_color) if isinstance(text_color, str) else text_color
+        self.pad_x = float(pad_x)
+        self.pad_y = float(pad_y)
+        tw = stringWidth(self.text, self.font_name, self.font_size)
+        self.width = tw + 2.0 * self.pad_x
+        self.height = self.font_size + 2.0 * self.pad_y
+
+    def wrap(self, availWidth, availHeight):
+        return self.width, self.height
+
+    def drawOn(self, canvas, x, y, _sW=0):
+        canvas.saveState()
+        canvas.setFillColor(self.bg_color)
+        canvas.roundRect(x, y, self.width, self.height, self.height / 2.0, stroke=0, fill=1)
+        canvas.setFont(self.font_name, self.font_size)
+        canvas.setFillColor(self.text_color)
+        text_y = y + (self.height - self.font_size * 0.72) / 2.0
+        canvas.drawString(x + self.pad_x, text_y, self.text)
+        canvas.restoreState()
+
+
 class UniversalPDFGenerator:
     """
     Central controller for all server-generated ERP PDFs.
@@ -395,28 +471,30 @@ class UniversalPDFGenerator:
     - Thin rule footer with discreet page numbering
     """
 
-    # Exact design tokens from reference DC-00002.pdf
+    # Clean Light Fintech Theme Tokens
     LEFT_MARGIN = 45.6
     RIGHT_MARGIN = 34.8
     DOC_WIDTH = A4[0] - (45.6 + 34.8) # 515.02 pt
 
-    COLOR_TEXT_PRIMARY = colors.HexColor("#000000")
-    COLOR_TEXT_DARK = colors.HexColor("#333333")
-    COLOR_TEXT_MUTED = colors.HexColor("#727272")
-    COLOR_TEXT_LIGHT = colors.HexColor("#6c718a")
-    COLOR_HEADER_BG = colors.HexColor("#3c3d3a")
-    COLOR_TOTAL_BG = colors.HexColor("#f5f4f3")
-    COLOR_BORDER = colors.HexColor("#adadad")
-    COLOR_WHITE = colors.HexColor("#ffffff")
+    COLOR_TEXT_PRIMARY = colors.HexColor("#0F172A")
+    COLOR_TEXT_DARK = colors.HexColor("#334155")
+    COLOR_TEXT_MUTED = colors.HexColor("#64748B")
+    COLOR_TEXT_LIGHT = colors.HexColor("#64748B")
+    COLOR_HEADER_BG = colors.HexColor("#F8FAFC")
+    COLOR_TOTAL_BG = colors.HexColor("#F8FAFC")
+    COLOR_BORDER = colors.HexColor("#E2E8F0")
+    COLOR_BORDER_STRONG = colors.HexColor("#CBD5E1")
+    COLOR_WHITE = colors.HexColor("#FFFFFF")
 
-    # Legacy alias compatibility
-    COLOR_PRIMARY = colors.HexColor("#000000")
-    COLOR_SECONDARY = colors.HexColor("#333333")
-    COLOR_MUTED = colors.HexColor("#727272")
-    COLOR_ROW_ALT = colors.HexColor("#ffffff")
-    COLOR_ACCENT = colors.HexColor("#000000")
-    COLOR_CREDIT = colors.HexColor("#000000")
-    COLOR_DEBIT = colors.HexColor("#000000")
+    # Legacy alias & semantic accent tokens
+    COLOR_PRIMARY = colors.HexColor("#0F172A")
+    COLOR_SECONDARY = colors.HexColor("#334155")
+    COLOR_MUTED = colors.HexColor("#64748B")
+    COLOR_ROW_ALT = colors.HexColor("#FFFFFF")
+    COLOR_ACCENT = colors.HexColor("#2563EB")
+    COLOR_CREDIT = colors.HexColor("#16A34A")
+    COLOR_DEBIT = colors.HexColor("#DC2626")
+    COLOR_WARN = colors.HexColor("#C2410C")
 
     def __init__(self):
         self.settings = self._get_site_settings()
@@ -813,21 +891,21 @@ class UniversalPDFGenerator:
             f"{addr}<br/>"
             f"{phone}<br/>"
             f"{email} - {web}",
-            ParagraphStyle('C2', fontName=font_reg, fontSize=9, leading=10.39, textColor=colors.HexColor('#333333'))
+            ParagraphStyle('C2', fontName=font_reg, fontSize=8.5, leading=11, textColor=colors.HexColor('#475569'))
         )
-        # Exact spacer before logo (top=57.15) and before company block (immediately after logo, no gap)
-        left_flowables = [Spacer(1, 1.80)] + left_flowables + [Spacer(1, 1.41), comp_p]
+        # Exact spacer before logo and before company block
+        left_flowables = [Spacer(1, 1.80)] + left_flowables + [Spacer(1, 2.5), comp_p]
 
         # Right: Adaptive Title + Shortened Document Number (if provided)
         t_clean = (title or '').strip().upper()
         right_col_w = doc_width - 280.0
-        title_sz, title_ld, title_html = self._compute_adaptive_title(t_clean, right_col_w, font_reg)
+        title_sz, title_ld, title_html = self._compute_adaptive_title(t_clean, right_col_w, font_bold)
 
-        title_p = Paragraph(title_html, ParagraphStyle('TDel', fontName=font_reg, fontSize=title_sz, leading=title_ld, alignment=2, textColor=colors.HexColor('#000000')))
+        title_p = Paragraph(title_html, ParagraphStyle('TDel', fontName=font_bold, fontSize=title_sz, leading=title_ld, alignment=2, textColor=colors.HexColor('#0F172A')))
         right_flowables = [Spacer(1, 0.4), title_p]
         if doc_number and str(doc_number).strip():
-            docnum_p = Paragraph(str(doc_number).strip(), ParagraphStyle('TNum', fontName=font_bold, fontSize=10, leading=12, alignment=2, textColor=colors.HexColor('#333333')))
-            right_flowables.extend([Spacer(1, 1.59), docnum_p])
+            docnum_p = Paragraph(str(doc_number).strip(), ParagraphStyle('TNum', fontName=font_bold, fontSize=9.5, leading=12, alignment=2, textColor=colors.HexColor('#475569')))
+            right_flowables.extend([Spacer(1, 2.5), docnum_p])
 
         hdr_table = Table([[left_flowables, right_flowables]], colWidths=[280, doc_width - 280])
         hdr_table.setStyle(TableStyle([
@@ -835,7 +913,8 @@ class UniversalPDFGenerator:
             ('LEFTPADDING', (0,0), (0,0), 0.75),
             ('RIGHTPADDING', (0,0), (-1,-1), 0.78),
             ('TOPPADDING', (0,0), (-1,-1), 0),
-            ('BOTTOMPADDING', (0,0), (-1,-1), 0),
+            ('BOTTOMPADDING', (0,0), (-1,-1), 10),
+            ('LINEBELOW', (0,0), (-1,-1), 0.75, colors.HexColor('#E2E8F0')),
         ]))
         return hdr_table
 
@@ -850,9 +929,9 @@ class UniversalPDFGenerator:
 
         party_lines = []
         if party_label:
-            party_lines.append(f"<font size=10 color='#333333'>{party_label}</font>")
+            party_lines.append(f"<font size=8.5 color='#64748B'>{party_label}</font>")
         if party_name and str(party_name).strip() not in ('', '-', 'None', 'null', 'N/A'):
-            party_lines.append(f'<font name="{font_bold}" size="9"><b>{party_name}</b></font>')
+            party_lines.append(f'<font name="{font_bold}" size="10" color="#0F172A"><b>{party_name}</b></font>')
         if party_subtext and str(party_subtext).strip() not in ('', '-', 'None', 'null', 'N/A'):
             # Filter individual subtext lines so no line is '-' or 'Tel: -'
             sub_raw = str(party_subtext).split('\n')
@@ -864,10 +943,10 @@ class UniversalPDFGenerator:
                 clean_lines.append(s)
             if clean_lines:
                 clean_sub = '<br/>'.join(clean_lines)
-                party_lines.append(f"<font size=9 color='#727272'>{clean_sub}</font>")
+                party_lines.append(f"<font size=8.5 color='#475569'>{clean_sub}</font>")
 
-        party_p = Paragraph("<br/>".join(party_lines) if party_lines else "", ParagraphStyle('PRef', fontName=font_reg, fontSize=10, leading=11.31, textColor=colors.HexColor('#333333')))
-        party_cell = [Spacer(1, 16.70), party_p]
+        party_p = Paragraph("<br/>".join(party_lines) if party_lines else "", ParagraphStyle('PRef', fontName=font_reg, fontSize=9.5, leading=12.5, textColor=colors.HexColor('#334155')))
+        party_cell = [Spacer(1, 8.0), party_p]
 
         meta_rows = []
         max_l_w = 0.0
@@ -880,10 +959,10 @@ class UniversalPDFGenerator:
                 if v_str in ('', '-', 'None', 'null', 'N/A', 'Tel: -', 'Contact: -'):
                     continue
                 max_l_w = max(max_l_w, stringWidth(f"{lbl} :", font_reg, 8.5))
-                max_v_w = max(max_v_w, stringWidth(v_str, font_reg, 8.5))
+                max_v_w = max(max_v_w, stringWidth(v_str, font_bold, 8.5))
                 meta_rows.append([
-                    Paragraph(f"{lbl} :", ParagraphStyle('ML', fontName=font_reg, fontSize=8.5, leading=10.5, alignment=2, textColor=colors.HexColor('#727272'))),
-                    Paragraph(v_str, ParagraphStyle('MV', fontName=font_reg, fontSize=8.5, leading=10.5, alignment=2, textColor=colors.HexColor('#333333')))
+                    Paragraph(f"{lbl}", ParagraphStyle('ML', fontName=font_reg, fontSize=8.5, leading=11, alignment=0, textColor=colors.HexColor('#64748B'))),
+                    Paragraph(v_str, ParagraphStyle('MV', fontName=font_bold, fontSize=8.5, leading=11, alignment=2, textColor=colors.HexColor('#0F172A')))
                 ])
 
         party_col_w = 230.00
@@ -922,8 +1001,8 @@ class UniversalPDFGenerator:
 
     def build_reference_items_table(self, doc_width, columns, rows, col_widths=None, row_padding=None):
         """
-        Charcoal header #3c3d3a, white text, clean rows with thin bottom divider #adadad,
-        comfortable padding, repeatRows=1, never splits a row.
+        Clean light fintech table header (#F8FAFC fill, #334155 bold text, #CBD5E1 bottom border),
+        crisp #334155 rows with thin #E2E8F0 dividers, comfortable padding, repeatRows=1.
         """
         font_reg = FONTS.get('Ubuntu', FONTS.get('AppFont', 'Helvetica'))
         font_bold = FONTS.get('Ubuntu-Bold', FONTS.get('AppFont-Bold', 'Helvetica-Bold'))
@@ -939,10 +1018,10 @@ class UniversalPDFGenerator:
         col_styles = []
         for i, (title, align) in enumerate(columns):
             align_code = 1 if align == 'center' else (2 if align == 'right' else 0)
-            th_style = ParagraphStyle(f'TH_{i}_{align}', fontName=font_reg, fontSize=9, textColor=colors.HexColor('#ffffff'), leading=10, alignment=align_code)
+            th_style = ParagraphStyle(f'TH_{i}_{align}', fontName=font_bold, fontSize=8.5, textColor=colors.HexColor('#334155'), leading=10, alignment=align_code)
             header_cells.append(Paragraph(title, th_style))
-            lead = 10.39 if align == 'left' else 10.0
-            col_styles.append(ParagraphStyle(f'TD_{i}_{align}', fontName=font_reg, fontSize=9, textColor=colors.HexColor('#333333'), leading=lead, alignment=align_code))
+            lead = 11.0 if align == 'left' else 10.5
+            col_styles.append(ParagraphStyle(f'TD_{i}_{align}', fontName=font_reg, fontSize=9, textColor=colors.HexColor('#0F172A'), leading=lead, alignment=align_code))
 
         table_data = [header_cells]
         for row in rows:
@@ -957,19 +1036,21 @@ class UniversalPDFGenerator:
 
         items_table = Table(table_data, colWidths=col_widths, repeatRows=1)
         t_style = [
-            ('BACKGROUND', (0,0), (-1,0), colors.HexColor('#3c3d3a')),
+            ('BACKGROUND', (0,0), (-1,0), colors.HexColor('#F8FAFC')),
+            ('LINEABOVE', (0,0), (-1,0), 0.75, colors.HexColor('#E2E8F0')),
+            ('LINEBELOW', (0,0), (-1,0), 1.0, colors.HexColor('#CBD5E1')),
             ('VALIGN', (0,0), (-1,-1), 'TOP'),
-            ('TOPPADDING', (0,0), (-1,0), 7.0),
-            ('BOTTOMPADDING', (0,0), (-1,0), 7.0),
-            ('LEFTPADDING', (0,0), (0,0), 2.1),
-            ('RIGHTPADDING', (0,0), (0,-1), 0),
-            ('LEFTPADDING', (1,0), (1,-1), 15.0),
+            ('TOPPADDING', (0,0), (-1,0), 8.0),
+            ('BOTTOMPADDING', (0,0), (-1,0), 8.0),
+            ('LEFTPADDING', (0,0), (0,0), 6.0),
+            ('RIGHTPADDING', (0,0), (0,-1), 4.0),
+            ('LEFTPADDING', (1,0), (1,-1), 12.0),
             ('RIGHTPADDING', (1,0), (1,-1), 6.0),
             ('LEFTPADDING', (2,0), (-1,-1), 4.0),
             ('RIGHTPADDING', (2,0), (-1,-1), 6.5),
             ('TOPPADDING', (0,1), (-1,-1), row_padding[0] if row_padding else 8.83),
             ('BOTTOMPADDING', (0,1), (-1,-1), row_padding[1] if row_padding else 6.57),
-            ('LINEBELOW', (0,1), (-1,-1), 0.75, colors.HexColor('#adadad')),
+            ('LINEBELOW', (0,1), (-1,-1), 0.5, colors.HexColor('#E2E8F0')),
         ]
         items_table.setStyle(TableStyle(t_style))
         return items_table
@@ -1055,7 +1136,9 @@ class UniversalPDFGenerator:
         totals_table = Table(totals_rows, colWidths=[257.51, 156.27, 101.25], rowHeights=row_heights)
         totals_table.setStyle(TableStyle([
             ('VALIGN', (0,0), (-1,-1), 'MIDDLE'),
-            ('BACKGROUND', (1, total_band_row_idx), (2, total_band_row_idx), colors.HexColor('#f5f4f3')),
+            ('BACKGROUND', (1, total_band_row_idx), (2, total_band_row_idx), colors.HexColor('#F8FAFC')),
+            ('LINEABOVE', (1, total_band_row_idx), (2, total_band_row_idx), 0.75, colors.HexColor('#CBD5E1')),
+            ('LINEBELOW', (1, total_band_row_idx), (2, total_band_row_idx), 0.75, colors.HexColor('#CBD5E1')),
             ('RIGHTPADDING', (1,0), (1,-1), 7.52),
             ('RIGHTPADDING', (2,0), (2,0), 7.52),
             ('LEFTPADDING', (0,0), (-1,-1), 0),
@@ -1093,70 +1176,80 @@ class UniversalPDFGenerator:
 
     def build_reference_signatures_and_notes(self, doc_width, notes=None, signature_style='single'):
         """
-        One 'Authorized Signature _______________' line at bottom-left (or double for payment/salary).
-        Reports get no signature line. Notes / terms sections are completely removed across all PDFs.
+        Clean fintech signature lines matching the reference footer:
+        0.75pt slate rule above muted 8.5pt label underneath.
         """
         font_reg = FONTS.get('Ubuntu', FONTS.get('AppFont', 'Helvetica'))
         flowables = []
+        lbl_style = ParagraphStyle('SigRefLbl', fontName=font_reg, fontSize=8.5, leading=11, textColor=colors.HexColor('#64748B'))
+        rule_col = colors.HexColor('#94A3B8')
 
         if signature_style == 'single':
-            sig_line = HRFlowable(width=150, thickness=0.75, color=colors.black, spaceBefore=0, spaceAfter=0, hAlign='LEFT')
-            sig_data = [
+            sig_line1 = HRFlowable(width=155, thickness=0.75, color=rule_col, spaceBefore=0, spaceAfter=4, hAlign='LEFT')
+            sig_line2 = HRFlowable(width=155, thickness=0.75, color=rule_col, spaceBefore=0, spaceAfter=4, hAlign='LEFT')
+            col_w = (doc_width - 28.0) / 2.0
+            sig_table = Table(
                 [
-                    Paragraph("Authorized Signature", ParagraphStyle('SigLRef', fontName=font_reg, fontSize=10, leading=10, textColor=colors.HexColor('#333333'))),
-                    sig_line
-                ]
-            ]
-            sig_table = Table(sig_data, colWidths=[100.61, 155], hAlign='LEFT')
+                    [sig_line1, '', sig_line2],
+                    [Paragraph("Prepared by", lbl_style), '', Paragraph("Authorized Signature", lbl_style)],
+                ],
+                colWidths=[col_w, 28.0, col_w],
+                hAlign='LEFT'
+            )
             sig_table.setStyle(TableStyle([
                 ('VALIGN', (0,0), (-1,-1), 'TOP'),
-                ('TOPPADDING', (0,0), (0,0), 0),
-                ('TOPPADDING', (1,0), (1,0), 7.41),
                 ('LEFTPADDING', (0,0), (-1,-1), 0),
                 ('RIGHTPADDING', (0,0), (-1,-1), 0),
-                ('BOTTOMPADDING', (0,0), (-1,-1), 0),
+                ('TOPPADDING', (0,0), (-1,-1), 0),
+                ('BOTTOMPADDING', (0,0), (-1,-1), 2),
             ]))
             flowables.append(sig_table)
         elif signature_style == 'internal':
-            flowables.append(Paragraph('<font name="' + font_reg + '" size="8" color="#727272"><b>INTERNAL CONFIDENTIAL RECORD</b> • For company administrative & audit review only.</font>', ParagraphStyle('IntConf', fontName=font_reg, fontSize=8, leading=10, textColor=colors.HexColor('#727272'))))
-            flowables.append(Spacer(1, 10))
-            sig_line = HRFlowable(width=160, thickness=0.75, color=colors.black, spaceBefore=0, spaceAfter=0, hAlign='LEFT')
-            sig_data = [
+            flowables.append(Paragraph('<font name="' + font_reg + '" size="8" color="#64748B"><b>INTERNAL CONFIDENTIAL RECORD</b> • For company administrative & audit review only.</font>', ParagraphStyle('IntConf', fontName=font_reg, fontSize=8, leading=10, textColor=colors.HexColor('#64748B'))))
+            flowables.append(Spacer(1, 14))
+            sig_line = HRFlowable(width=170, thickness=0.75, color=rule_col, spaceBefore=0, spaceAfter=4, hAlign='LEFT')
+            sig_table = Table(
                 [
-                    Paragraph("Approved By (Management)", ParagraphStyle('SigLInt', fontName=font_reg, fontSize=10, leading=10, textColor=colors.HexColor('#333333'))),
-                    sig_line
-                ]
-            ]
-            sig_table = Table(sig_data, colWidths=[140, 165], hAlign='LEFT')
+                    [sig_line],
+                    [Paragraph("Approved by (Management)", lbl_style)],
+                ],
+                colWidths=[180],
+                hAlign='LEFT'
+            )
             sig_table.setStyle(TableStyle([
                 ('VALIGN', (0,0), (-1,-1), 'TOP'),
-                ('TOPPADDING', (0,0), (0,0), 0),
-                ('TOPPADDING', (1,0), (1,0), 7.41),
                 ('LEFTPADDING', (0,0), (-1,-1), 0),
                 ('RIGHTPADDING', (0,0), (-1,-1), 0),
-                ('BOTTOMPADDING', (0,0), (-1,-1), 0),
+                ('TOPPADDING', (0,0), (-1,-1), 0),
+                ('BOTTOMPADDING', (0,0), (-1,-1), 2),
             ]))
             flowables.append(sig_table)
         elif signature_style == 'double':
-            sig_line1 = HRFlowable(width=120, thickness=0.75, color=colors.black, spaceBefore=0, spaceAfter=0, hAlign='LEFT')
-            sig_line2 = HRFlowable(width=120, thickness=0.75, color=colors.black, spaceBefore=0, spaceAfter=0, hAlign='LEFT')
-            sig_data = [
+            gap = 18.0
+            col_w = (doc_width - 2 * gap) / 3.0
+            l1 = HRFlowable(width=col_w, thickness=0.75, color=rule_col, spaceBefore=0, spaceAfter=4, hAlign='LEFT')
+            l2 = HRFlowable(width=col_w, thickness=0.75, color=rule_col, spaceBefore=0, spaceAfter=4, hAlign='LEFT')
+            l3 = HRFlowable(width=col_w, thickness=0.75, color=rule_col, spaceBefore=0, spaceAfter=4, hAlign='LEFT')
+            sig_table = Table(
                 [
-                    Paragraph("Authorized Signature", ParagraphStyle('SigL1', fontName=font_reg, fontSize=10, leading=10, textColor=colors.HexColor('#333333'))),
-                    sig_line1,
-                    Paragraph("Receiver's Signature", ParagraphStyle('SigL2', fontName=font_reg, fontSize=10, leading=10, textColor=colors.HexColor('#333333'))),
-                    sig_line2
-                ]
-            ]
-            sig_table = Table(sig_data, colWidths=[100, 130, 100, 130], hAlign='LEFT')
+                    [l1, '', l2, '', l3],
+                    [
+                        Paragraph("Prepared by", lbl_style),
+                        '',
+                        Paragraph("Received by", lbl_style),
+                        '',
+                        Paragraph("Approved by", lbl_style),
+                    ],
+                ],
+                colWidths=[col_w, gap, col_w, gap, col_w],
+                hAlign='LEFT'
+            )
             sig_table.setStyle(TableStyle([
                 ('VALIGN', (0,0), (-1,-1), 'TOP'),
-                ('TOPPADDING', (0,0), (-1,-1), 0),
-                ('TOPPADDING', (1,0), (1,0), 7.41),
-                ('TOPPADDING', (3,0), (3,0), 7.41),
                 ('LEFTPADDING', (0,0), (-1,-1), 0),
                 ('RIGHTPADDING', (0,0), (-1,-1), 0),
-                ('BOTTOMPADDING', (0,0), (-1,-1), 0),
+                ('TOPPADDING', (0,0), (-1,-1), 0),
+                ('BOTTOMPADDING', (0,0), (-1,-1), 2),
             ]))
             flowables.append(sig_table)
 
@@ -1333,7 +1426,7 @@ class UniversalPDFGenerator:
                 f'UnivTH_{i}_{align}',
                 fontName=font_bold,
                 fontSize=th_font_size,
-                textColor=colors.HexColor('#ffffff'),
+                textColor=colors.HexColor('#334155'),
                 leading=th_leading,
                 alignment=p_align
             )
@@ -1451,15 +1544,17 @@ class UniversalPDFGenerator:
         # 7. Construct ReportLab Table
         items_table = Table(table_data, colWidths=col_widths, repeatRows=1)
         t_style = [
-            ('BACKGROUND', (0,0), (-1,0), colors.HexColor('#3c3d3a')),
+            ('BACKGROUND', (0,0), (-1,0), colors.HexColor('#F8FAFC')),
+            ('LINEABOVE', (0,0), (-1,0), 0.75, colors.HexColor('#E2E8F0')),
+            ('LINEBELOW', (0,0), (-1,0), 1.0, colors.HexColor('#CBD5E1')),
             ('VALIGN', (0,0), (-1,-1), 'TOP'),
-            ('TOPPADDING', (0,0), (-1,0), 7.0),
-            ('BOTTOMPADDING', (0,0), (-1,0), 7.0),
+            ('TOPPADDING', (0,0), (-1,0), 7.5),
+            ('BOTTOMPADDING', (0,0), (-1,0), 7.5),
             ('LEFTPADDING', (0,0), (-1,-1), t_pad_lr),
             ('RIGHTPADDING', (0,0), (-1,-1), t_pad_lr),
             ('TOPPADDING', (0,1), (-1,-1), t_pad_tb),
             ('BOTTOMPADDING', (0,1), (-1,-1), t_pad_tb),
-            ('LINEBELOW', (0,1), (-1,-1), 0.75, colors.HexColor('#adadad')),
+            ('LINEBELOW', (0,1), (-1,-1), 0.5, colors.HexColor('#E2E8F0')),
         ]
 
         if not rows:
@@ -1470,10 +1565,10 @@ class UniversalPDFGenerator:
         if has_totals:
             # Distinct styling for the bottom totals row
             tot_idx = len(table_data) - 1
-            t_style.append(('LINEABOVE', (0, tot_idx), (-1, tot_idx), 1.2, colors.HexColor('#3c3d3a')))
-            t_style.append(('BACKGROUND', (0, tot_idx), (-1, tot_idx), colors.HexColor('#f5f4f3')))
-            t_style.append(('TOPPADDING', (0, tot_idx), (-1, tot_idx), 7.0))
-            t_style.append(('BOTTOMPADDING', (0, tot_idx), (-1, tot_idx), 7.0))
+            t_style.append(('LINEABOVE', (0, tot_idx), (-1, tot_idx), 1.0, colors.HexColor('#CBD5E1')))
+            t_style.append(('BACKGROUND', (0, tot_idx), (-1, tot_idx), colors.HexColor('#F8FAFC')))
+            t_style.append(('TOPPADDING', (0, tot_idx), (-1, tot_idx), 7.5))
+            t_style.append(('BOTTOMPADDING', (0, tot_idx), (-1, tot_idx), 7.5))
 
         items_table.setStyle(TableStyle(t_style))
         elements.append(items_table)
@@ -2147,10 +2242,13 @@ class UniversalPDFGenerator:
         remittance_lines = []
         if bank:
             remittance_lines.append(f"<b>Remittance Bank:</b> {bank.bank_name}")
-            remittance_lines.append(f"<b>Account Name:</b> {bank.account_name}")
-            remittance_lines.append(f"<b>IBAN:</b> {bank.iban}")
+            acc_holder = getattr(bank, 'account_holder_name', None) or getattr(bank, 'account_name', '') or ''
+            if acc_holder:
+                remittance_lines.append(f"<b>Account Name:</b> {acc_holder}")
+            if getattr(bank, 'iban', None):
+                remittance_lines.append(f"<b>IBAN:</b> {bank.iban}")
 
-        remittance_p = Paragraph("<br/>".join(remittance_lines) if remittance_lines else "", ParagraphStyle('RemP', fontName=font_reg, fontSize=8, leading=11, textColor=colors.HexColor('#555555')))
+        remittance_p = Paragraph("<br/>".join(remittance_lines) if remittance_lines else "", ParagraphStyle('RemP', fontName=font_reg, fontSize=8, leading=11, textColor=self.COLOR_TEXT_MUTED))
 
         totals_block.keepWithNext = True
         elements.append(totals_block)
@@ -2224,7 +2322,7 @@ class UniversalPDFGenerator:
         elements.append(Spacer(1, 15.10))
 
         # 3. Items Table (Prices strictly hidden)
-        items = list(estimation.items.all().order_by('section_room', 'sort_order', 'id'))
+        items = list(estimation.items.all().order_by('section_name', 'sort_order', 'id'))
         columns = [
             ("#", "center"),
             ("Item Description & Specifications", "left"),
@@ -2239,21 +2337,24 @@ class UniversalPDFGenerator:
         for idx, itm in enumerate(items, 1):
             desc = itm.item_name or 'Production Material Item'
             specs = []
-            if itm.specifications:
-                specs.append(itm.specifications)
+            spec_text = getattr(itm, 'specifications', None) or getattr(itm, 'notes', None)
+            if spec_text:
+                specs.append(str(spec_text))
             if itm.width and itm.height:
-                specs.append(f"Size: {itm.width} x {itm.height} {itm.dimension_unit or 'cm'}")
+                dim_unit = getattr(itm, 'dimension_unit', None) or 'cm'
+                specs.append(f"Size: {itm.width} x {itm.height} {dim_unit}")
             spec_str = ' • '.join(specs)
 
             if spec_str:
-                desc_html = f'<font color="#333333">{desc}</font><br/><font color="#727272">{spec_str}</font>'
+                desc_html = f'<font color="#0F172A">{desc}</font><br/><font color="#64748B">{spec_str}</font>'
             else:
-                desc_html = f'<font color="#333333">{desc}</font>'
+                desc_html = f'<font color="#0F172A">{desc}</font>'
 
+            sec_val = getattr(itm, 'section_name', None) or getattr(itm, 'section_room', None) or 'General Area'
             table_rows.append([
                 str(idx),
-                Paragraph(desc_html, ParagraphStyle('EstDesc', fontName=font_reg, fontSize=9, leading=10.39, textColor=colors.HexColor('#333333'))),
-                Paragraph(str(itm.section_room or 'General Area'), ParagraphStyle('EstSec', fontName=font_reg, fontSize=9, leading=10.39, textColor=colors.HexColor('#727272'))),
+                Paragraph(desc_html, ParagraphStyle('EstDesc', fontName=font_reg, fontSize=9, leading=10.39, textColor=self.COLOR_TEXT_PRIMARY)),
+                Paragraph(str(sec_val), ParagraphStyle('EstSec', fontName=font_reg, fontSize=9, leading=10.39, textColor=self.COLOR_TEXT_MUTED)),
                 f"{float(itm.quantity or 1):.2f}",
                 str(itm.unit or 'pcs')
             ])
@@ -2831,7 +2932,7 @@ class UniversalPDFGenerator:
         elements.append(Spacer(1, 0.75))
 
         # 4. Totals Block
-        total_val = float(delivery_note.total_amount or sub_total)
+        total_val = float(getattr(delivery_note, 'total_amount', None) or sub_total)
         words_text = self.number_to_words(total_val)
         totals_block = self.build_reference_totals(
             doc_width,
@@ -2957,111 +3058,75 @@ class UniversalPDFGenerator:
         doc_width = 515.03
         elements = []
 
-        # 1. Header
+        font_reg = FONTS.get('Ubuntu', FONTS.get('AppFont', 'Helvetica'))
+        font_bold = FONTS.get('Ubuntu-Bold', FONTS.get('AppFont-Bold', 'Helvetica-Bold'))
         title_clean = v_type.upper()
         formatted_v_date = format_doc_date(v_date)
 
-        # Show Date directly beneath the Voucher title (top-right header)
-        header_date_str = f"Date : {formatted_v_date}" if formatted_v_date else ""
-        header = self.build_reference_header(doc_width, title_clean, header_date_str)
-        elements.append(header)
-        elements.append(Spacer(1, 67.66))
-
-        # 2. Party & Meta
+        # Shared lookups for party/meta
         payee_role = voucher_data.get('payeeRole') or ''
         payee_phone = voucher_data.get('payeePhone') or ''
         account_name = voucher_data.get('accountName') or ''
         pay_mode = voucher_data.get('paymentMode') or ''
         category = voucher_data.get('category') or ''
 
-        if 'CUSTOMER' in v_type_upper or 'CWO' in v_type_upper:
-            party_label = "Bill To" if not is_statement else "Customer"
-        elif 'VENDOR' in v_type_upper or 'VPA' in v_type_upper:
-            party_label = "Vendor"
-        elif 'RECEIPT' in v_type_upper:
-            party_label = "Received From"
-        elif 'PAYMENT' in v_type_upper:
-            party_label = "Pay To"
-        else:
-            party_label = "Beneficiary"
-
-        subtext_parts = []
-        contact_person = voucher_data.get('contactPerson') or voucher_data.get('contact_person') or voucher_data.get('contact')
-        if contact_person and str(contact_person).strip() not in ('', '-', 'None', 'null', 'N/A') and str(contact_person).strip().lower() != str(payee_name).strip().lower():
-            subtext_parts.append(str(contact_person).strip())
-        elif payee_role and payee_role not in ('-', 'Beneficiary / Recipient', 'Customer / Client', 'Vendor / Supplier', 'Customer', 'Vendor', 'Vendor / Subcontractor'):
-            subtext_parts.append(payee_role)
-
-        if payee_phone and str(payee_phone).strip() not in ('', '-', 'None', 'null', 'N/A'):
-            subtext_parts.append(f"Tel: {str(payee_phone).strip()}")
-
-        payee_email = voucher_data.get('payeeEmail') or voucher_data.get('email')
-        if payee_email and str(payee_email).strip() not in ('', '-', 'None', 'null', 'N/A'):
-            subtext_parts.append(f"Email: {str(payee_email).strip()}")
-
-        addr_val = voucher_data.get('payeeAddress') or voucher_data.get('address')
-        if addr_val and str(addr_val).strip() not in ('', '-', 'None', 'null', 'N/A'):
-            subtext_parts.append(str(addr_val).strip())
-        party_subtext = '\n'.join(subtext_parts) if subtext_parts else None
-
-        meta_pairs = [
-            ("Voucher No", str(v_no)),
-        ]
-        job_order_ref = voucher_data.get('jobOrder') or voucher_data.get('job_order') or voucher_data.get('job')
-        if job_order_ref and str(job_order_ref).strip() not in ('', '-', 'None', 'null'):
-            meta_pairs.append(("Job Order", str(job_order_ref).strip()))
-        # Status (e.g. from Job Order / project sign-off)
-        status_val = voucher_data.get('status')
-        if not status_val and voucher_data.get('notes'):
-            m_status = re.search(r'Status:\s*([A-Za-z0-9_\-\s]+?)(?:\.|$|\|)', str(voucher_data.get('notes')))
-            if m_status:
-                status_val = m_status.group(1).strip()
-        if status_val and str(status_val).strip() not in ('-', 'None', 'null'):
-            meta_pairs.append(("Status", str(status_val).strip()))
-
-        # Running Balance (e.g. from bank / cash ledger transaction voucher)
-        rb_val = voucher_data.get('runningBalance') or voucher_data.get('running_balance')
-        if rb_val is None and voucher_data.get('notes'):
-            m_rb = re.search(r'Running Balance after TX:\s*SAR\s*([\d,.]+)', str(voucher_data.get('notes')))
-            if m_rb:
-                rb_val = m_rb.group(1).strip()
-        if rb_val is not None and str(rb_val).strip() not in ('', '-', 'None', 'null'):
-            try:
-                rb_num = float(str(rb_val).replace(',', '').replace('SAR', '').strip())
-                meta_pairs.append(("Running Balance", f"SAR {rb_num:,.2f}"))
-            except Exception:
-                meta_pairs.append(("Running Balance", str(rb_val).strip()))
-
-        period_val = voucher_data.get('period') or voucher_data.get('period_text')
-        if is_statement and period_val:
-            meta_pairs.append(("Period", str(period_val)))
-        if pay_mode and pay_mode not in ('-', 'None', 'null', 'ACCOUNT BALANCE', 'VENDOR BALANCE'):
-            meta_pairs.append(("Payment Mode", pay_mode))
-        if category and category not in ('-', 'General', 'None', 'null', 'Customer Statement', 'Supplier Balance', 'Statement Settlement'):
-            meta_pairs.append(("Category", category))
-        if account_name and account_name not in ('-', 'None', 'null', 'Main Cash Ledger', 'Accounts Receivable', 'Accounts Payable'):
-            meta_pairs.append(("Account", account_name))
-        ref_val = voucher_data.get('reference')
-        if ref_val and str(ref_val).strip() not in ('', '-', 'None', 'null'):
-            meta_pairs.append(("Reference", str(ref_val).strip()))
-
-        party_meta = self.build_reference_party_and_meta(
-            doc_width,
-            party_label=party_label,
-            party_name=payee_name,
-            party_subtext=party_subtext,
-            meta_pairs=meta_pairs
-        )
-        elements.append(party_meta)
-        elements.append(Spacer(1, 15.10))
-
-        font_reg = FONTS.get('Ubuntu', FONTS.get('AppFont', 'Helvetica'))
-        font_bold = FONTS.get('Ubuntu-Bold', FONTS.get('AppFont-Bold', 'Helvetica-Bold'))
-
         # =========================================================================
         # 3A. STATEMENT CASE: LEDGER TABLE WITH SUMMARY STACK
         # =========================================================================
         if is_statement:
+            # 1. Statement Header & Party Meta
+            header_date_str = f"Date : {formatted_v_date}" if formatted_v_date else ""
+            header = self.build_reference_header(doc_width, title_clean, header_date_str)
+            elements.append(header)
+            elements.append(Spacer(1, 24.0))
+
+            if 'CUSTOMER' in v_type_upper or 'CWO' in v_type_upper:
+                party_label = "Customer"
+            elif 'VENDOR' in v_type_upper or 'VPA' in v_type_upper:
+                party_label = "Vendor"
+            elif 'RECEIPT' in v_type_upper:
+                party_label = "Received From"
+            elif 'PAYMENT' in v_type_upper:
+                party_label = "Pay To"
+            else:
+                party_label = "Beneficiary"
+
+            subtext_parts = []
+            contact_person = voucher_data.get('contactPerson') or voucher_data.get('contact_person') or voucher_data.get('contact')
+            if contact_person and str(contact_person).strip() not in ('', '-', 'None', 'null', 'N/A') and str(contact_person).strip().lower() != str(payee_name).strip().lower():
+                subtext_parts.append(str(contact_person).strip())
+            elif payee_role and payee_role not in ('-', 'Beneficiary / Recipient', 'Customer / Client', 'Vendor / Supplier', 'Customer', 'Vendor', 'Vendor / Subcontractor'):
+                subtext_parts.append(payee_role)
+            if payee_phone and str(payee_phone).strip() not in ('', '-', 'None', 'null', 'N/A'):
+                subtext_parts.append(f"Tel: {str(payee_phone).strip()}")
+            payee_email = voucher_data.get('payeeEmail') or voucher_data.get('email')
+            if payee_email and str(payee_email).strip() not in ('', '-', 'None', 'null', 'N/A'):
+                subtext_parts.append(f"Email: {str(payee_email).strip()}")
+            addr_val = voucher_data.get('payeeAddress') or voucher_data.get('address')
+            if addr_val and str(addr_val).strip() not in ('', '-', 'None', 'null', 'N/A'):
+                subtext_parts.append(str(addr_val).strip())
+            party_subtext = '\n'.join(subtext_parts) if subtext_parts else None
+
+            meta_pairs = [("Voucher No", str(v_no))]
+            job_order_ref = voucher_data.get('jobOrder') or voucher_data.get('job_order') or voucher_data.get('job')
+            if job_order_ref and str(job_order_ref).strip() not in ('', '-', 'None', 'null'):
+                meta_pairs.append(("Job Order", str(job_order_ref).strip()))
+            period_val = voucher_data.get('period') or voucher_data.get('period_text')
+            if period_val:
+                meta_pairs.append(("Period", str(period_val)))
+            if account_name and account_name not in ('-', 'None', 'null', 'Main Cash Ledger', 'Accounts Receivable', 'Accounts Payable'):
+                meta_pairs.append(("Account", account_name))
+
+            party_meta = self.build_reference_party_and_meta(
+                doc_width,
+                party_label=party_label,
+                party_name=payee_name,
+                party_subtext=party_subtext,
+                meta_pairs=meta_pairs
+            )
+            elements.append(party_meta)
+            elements.append(Spacer(1, 15.10))
+
             opening_bal = float(voucher_data.get('openingBalance') or 0.0)
             transactions = voucher_data.get('transactions') or voucher_data.get('particulars') or []
 
@@ -3190,7 +3255,7 @@ class UniversalPDFGenerator:
             elements.extend(sigs)
 
         # =========================================================================
-        # 3B. TRANSACTIONAL CASE: CWO, VPA, PAYMENT VOUCHER, RECEIPT VOUCHER
+        # 3B. TRANSACTIONAL CASE: CLEAN FINTECH RECEIPT / PAYMENT VOUCHER DESIGN
         # =========================================================================
         else:
             raw_amt = voucher_data.get('amount', 0)
@@ -3199,121 +3264,347 @@ class UniversalPDFGenerator:
             except (ValueError, TypeError):
                 amt = 0.0
 
-            particulars = voucher_data.get('particulars') or []
-            if not particulars:
-                desc = voucher_data.get('description') or voucher_data.get('narration') or f"{v_type} Settlement"
-                particulars = [{'item': desc, 'qty': '1.00', 'rate': f"{amt:,.2f}", 'amount': f"{amt:,.2f}"}]
-
-            columns = [
-                ("#", "center"),
-                ("Item & Description", "left"),
-                ("Qty", "right"),
-                ("Rate", "right"),
-                ("Amount", "right")
-            ]
-            col_widths = [25.73, 274.80, 56.62, 56.63, 101.25]
-            table_rows = []
-            computed_subtotal = Decimal('0.00')
-
-            for idx, p in enumerate(particulars, 1):
-                item_desc = p.get('item') or p.get('description') or 'Item'
-                qty_raw = p.get('qty', 1)
-                rate_raw = p.get('rate', amt)
-                amt_raw = p.get('amount', amt)
-
-                try:
-                    qty_val = float(str(qty_raw).replace(',', ''))
-                except (ValueError, TypeError):
-                    qty_val = 1.0
-
-                try:
-                    rate_val = float(str(rate_raw).replace(',', '').replace('SAR', '').strip())
-                except (ValueError, TypeError):
-                    rate_val = amt
-
-                try:
-                    line_amt = float(str(amt_raw).replace(',', '').replace('SAR', '').strip())
-                except (ValueError, TypeError):
-                    line_amt = qty_val * rate_val
-
-                computed_subtotal += Decimal(str(line_amt))
-
-                desc_parts = [prt.strip() for prt in str(item_desc).split('\n') if prt.strip() and prt.strip() != '-']
-                if len(desc_parts) > 1:
-                    desc_html = f'<font color="#333333">{desc_parts[0]}</font><br/><font color="#727272">{desc_parts[1]}</font>'
-                elif desc_parts:
-                    desc_html = f'<font color="#333333">{desc_parts[0]}</font>'
-                else:
-                    desc_html = '<font color="#333333">Item</font>'
-
-                table_rows.append([
-                    str(idx),
-                    Paragraph(desc_html, ParagraphStyle('PDesc', fontName=font_reg, fontSize=9, leading=10.39, textColor=colors.HexColor('#333333'))),
-                    f"{qty_val:.2f}",
-                    f"{rate_val:,.2f}",
-                    f"{line_amt:,.2f}"
-                ])
-
-            items_table = self.build_reference_items_table(doc_width, columns, table_rows, col_widths=col_widths)
-            elements.append(items_table)
-            elements.append(Spacer(1, 0.75))
-
-            # 4. Totals Block (Total amount appears ONCE in totals area)
-            raw_tot = voucher_data.get('totalAmount') or voucher_data.get('grandTotal')
-            if raw_tot is not None:
-                try:
-                    total_val = float(str(raw_tot).replace(',', '').replace('SAR', '').strip())
-                except Exception:
-                    total_val = float(amt) if amt > 0 else float(computed_subtotal)
+            is_transfer = ('TRANSFER' in v_type_upper)
+            is_receipt = ('RECEIPT' in v_type_upper) or (voucher_data.get('entryType') == 'in')
+            if is_transfer:
+                hero_label = 'TRANSFER AMOUNT'
+                hero_color = '#2563EB'
+                party_lbl = 'Transfer from / Party'
+                channel_lbl = 'Transferred via'
+                default_badge = 'Internal transfer'
+            elif is_receipt:
+                hero_label = 'AMOUNT RECEIVED'
+                hero_color = '#16A34A'
+                party_lbl = 'Received from'
+                channel_lbl = 'Received into'
+                default_badge = 'Customer receipt'
             else:
-                total_val = float(amt) if amt > 0 else float(computed_subtotal)
+                hero_label = 'AMOUNT PAID'
+                hero_color = '#DC2626'
+                party_lbl = 'Paid to'
+                channel_lbl = 'Paid from'
+                default_badge = 'Salary payout' if 'SALARY' in v_type_upper else 'Payment voucher'
 
-            words_text = voucher_data.get('amountWords') or self.number_to_words(total_val)
-
-            # Check for Paid & Balance Due (e.g. Project Cost Sign-Off / Wage Payout)
-            post_total_lines = []
-            paid_val = voucher_data.get('paidAmount') or voucher_data.get('paid')
-            due_val = voucher_data.get('balanceDue') or voucher_data.get('due') or voucher_data.get('dueAmount')
-            if (paid_val is None or due_val is None) and voucher_data.get('notes'):
-                notes_s = str(voucher_data.get('notes'))
-                m_paid = re.search(r'Paid:\s*SAR\s*([\d,.]+)', notes_s)
-                m_due = re.search(r'(?:Balance Due|Due):\s*SAR\s*([\d,.]+)', notes_s)
-                if m_paid and paid_val is None:
-                    paid_val = m_paid.group(1).strip()
-                if m_due and due_val is None:
-                    due_val = m_due.group(1).strip()
-
-            if paid_val is not None and str(paid_val).strip() not in ('', '-', 'None'):
+            # 1. Slim Corporate Top Bar
+            site_cfg = self._get_site_settings()
+            logo_path = self._resolve_logo_path()
+            top_left = []
+            if logo_path and os.path.exists(logo_path):
                 try:
-                    p_num = float(str(paid_val).replace(',', '').replace('SAR', '').strip())
-                    post_total_lines.append(("Paid", f"SAR {p_num:,.2f}"))
+                    top_left.append(Image(logo_path, width=124, height=37, kind='proportional', mask='auto'))
                 except Exception:
-                    post_total_lines.append(("Paid", str(paid_val).strip()))
+                    pass
+            addr = site_cfg.get('address', 'Riyadh, KSA')
+            phone = site_cfg.get('phone', '0575287403')
+            top_left.append(Spacer(1, 2))
+            top_left.append(Paragraph(
+                f"{html.escape(sanitize_doc_text(addr))} · {html.escape(sanitize_doc_text(phone))}",
+                ParagraphStyle('VTopAddr', fontName=font_reg, fontSize=8, leading=10, textColor=colors.HexColor('#64748B'))
+            ))
 
-            if due_val is not None and str(due_val).strip() not in ('', '-', 'None'):
-                try:
-                    d_num = float(str(due_val).replace(',', '').replace('SAR', '').strip())
-                    post_total_lines.append(("Balance Due", f"SAR {d_num:,.2f}"))
-                except Exception:
-                    post_total_lines.append(("Balance Due", str(due_val).strip()))
+            v_title_disp = v_type.title() if v_type else 'Voucher'
+            meta_line = f"<b>{html.escape(str(v_no))}</b>"
+            if formatted_v_date:
+                meta_line += f"  ·  {html.escape(formatted_v_date)}"
+            top_right = [
+                Paragraph(
+                    html.escape(sanitize_doc_text(v_title_disp)),
+                    ParagraphStyle('VTopTitle', fontName=font_bold, fontSize=13, leading=16, alignment=2, textColor=colors.HexColor('#0F172A'))
+                ),
+                Spacer(1, 2),
+                Paragraph(
+                    meta_line,
+                    ParagraphStyle('VTopMeta', fontName=font_reg, fontSize=8.5, leading=11, alignment=2, textColor=colors.HexColor('#64748B'))
+                ),
+            ]
+            top_hdr = Table([[top_left, top_right]], colWidths=[doc_width * 0.56, doc_width * 0.44])
+            top_hdr.setStyle(TableStyle([
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+                ('TOPPADDING', (0, 0), (-1, -1), 0),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 10),
+                ('LINEBELOW', (0, 0), (-1, -1), 0.75, colors.HexColor('#E2E8F0')),
+            ]))
+            elements.append(top_hdr)
+            elements.append(Spacer(1, 16))
 
-            totals_block = self.build_reference_totals(
-                doc_width,
-                sub_total=float(computed_subtotal),
-                total=total_val,
-                words_text=words_text,
-                show_sar_symbol=True,
-                post_total_lines=post_total_lines if post_total_lines else None
+            # 2. Hero Amount Block + Right Context Pill
+            words_raw = voucher_data.get('amountWords') or self.number_to_words(amt)
+            if isinstance(words_raw, str) and words_raw.startswith('Saudi Riyal ') and not words_raw.endswith('Only'):
+                words_disp = words_raw.replace('Saudi Riyal ', 'Saudi Riyals ', 1) + ' Only'
+            else:
+                words_disp = str(words_raw)
+
+            badge_text = voucher_data.get('badgeLabel') or default_badge
+            badge_bg = '#EFF6FF'
+            badge_fg = '#2563EB'
+            if badge_text and ('expense' in badge_text.lower() or 'overdue' in badge_text.lower()):
+                badge_bg = '#FEF2F2'
+                badge_fg = '#DC2626'
+
+            hero_left = [
+                Paragraph(
+                    hero_label,
+                    ParagraphStyle('VHeroLbl', fontName=font_bold, fontSize=8.5, leading=10, textColor=colors.HexColor('#64748B'))
+                ),
+                Spacer(1, 3),
+                Paragraph(
+                    f"SAR {amt:,.2f}",
+                    ParagraphStyle('VHeroAmt', fontName=font_bold, fontSize=23, leading=27, textColor=colors.HexColor(hero_color))
+                ),
+                Spacer(1, 3),
+                Paragraph(
+                    html.escape(sanitize_doc_text(words_disp)),
+                    ParagraphStyle('VHeroWords', fontName=font_reg, fontSize=9.5, leading=12.5, textColor=colors.HexColor('#64748B'))
+                ),
+            ]
+            hero_right = PillBadge(
+                badge_text,
+                font_name=font_bold,
+                font_size=8.5,
+                bg_color=badge_bg,
+                text_color=badge_fg,
+                pad_x=11,
+                pad_y=5,
             )
-            totals_block.keepWithNext = True
-            elements.append(totals_block)
-            elements.append(Spacer(1, 130.00 if len(particulars) <= 3 else 60.00))
+            hero_tbl = Table([[hero_left, hero_right]], colWidths=[doc_width * 0.68, doc_width * 0.32])
+            hero_tbl.setStyle(TableStyle([
+                ('VALIGN', (0, 0), (0, 0), 'TOP'),
+                ('VALIGN', (1, 0), (1, 0), 'MIDDLE'),
+                ('ALIGN', (1, 0), (1, 0), 'RIGHT'),
+                ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+                ('TOPPADDING', (0, 0), (-1, -1), 0),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+            ]))
+            elements.append(hero_tbl)
+            elements.append(Spacer(1, 14))
 
-            sig_style = 'double' if any(k in v_type_upper for k in ['PAYMENT', 'RECEIPT', 'SALARY']) else 'single'
+            # 3. Two-Column Key-Value Details Grid
+            party_disp = str(payee_name or '—').strip()
+            role_clean = str(payee_role or '').strip()
+            if role_clean and role_clean not in ('-', 'None', 'null') and '(' not in party_disp:
+                short_role = role_clean.split('/')[0].strip()
+                if short_role and short_role.lower() not in party_disp.lower():
+                    party_disp = f"{party_disp} ({short_role})"
+
+            job_order_val = str(voucher_data.get('jobOrder') or voucher_data.get('job_order') or '—').strip() or '—'
+            cat_val = str(category or '—').strip() or '—'
+            inv_val = str(voucher_data.get('invoiceNumber') or voucher_data.get('invoiceNo') or '—').strip() or '—'
+            mode_val = str(pay_mode or ('Bank Transfer' if 'bank' in str(account_name).lower() else 'Petty Cash')).strip() or '—'
+            acct_val = str(account_name or '—').strip() or '—'
+            ref_val = str(voucher_data.get('referenceNo') or voucher_data.get('reference') or v_no or '—').strip() or '—'
+            remark_val = str(voucher_data.get('description') or voucher_data.get('remark') or '—').strip() or '—'
+
+            kv_lbl_style = ParagraphStyle('VKVLbl', fontName=font_reg, fontSize=8.5, leading=11.5, alignment=0, textColor=colors.HexColor('#64748B'))
+            kv_val_style = ParagraphStyle('VKVVal', fontName=font_bold, fontSize=8.5, leading=11.5, alignment=2, textColor=colors.HexColor('#0F172A'))
+
+            def _build_kv_column(pairs, col_total_w):
+                kv_rows = []
+                for k, v in pairs:
+                    kv_rows.append([
+                        Paragraph(html.escape(sanitize_doc_text(k)), kv_lbl_style),
+                        Paragraph(html.escape(sanitize_doc_text(v)), kv_val_style),
+                    ])
+                t = Table(kv_rows, colWidths=[col_total_w * 0.38, col_total_w * 0.62])
+                t.setStyle(TableStyle([
+                    ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+                    ('TOPPADDING', (0, 0), (-1, -1), 6.5),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 6.5),
+                    ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                    ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+                    ('LINEBELOW', (0, 0), (-1, -1), 0.5, colors.HexColor('#E2E8F0')),
+                ]))
+                return t
+
+            kv_gap = 22.0
+            kv_col_w = (doc_width - kv_gap) / 2.0
+            left_pairs = [
+                (party_lbl, party_disp),
+                ('Job order', job_order_val),
+                ('Category', cat_val),
+                ('Our invoice no.', inv_val),
+            ]
+            right_pairs = [
+                ('Payment mode', mode_val),
+                (channel_lbl, acct_val),
+                ('Bank ref.' if 'bank' in mode_val.lower() else 'Ref. no.', ref_val),
+                ('Remark', remark_val),
+            ]
+            kv_grid = Table(
+                [[_build_kv_column(left_pairs, kv_col_w), '', _build_kv_column(right_pairs, kv_col_w)]],
+                colWidths=[kv_col_w, kv_gap, kv_col_w]
+            )
+            kv_grid.setStyle(TableStyle([
+                ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+                ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+                ('TOPPADDING', (0, 0), (-1, -1), 0),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+            ]))
+            elements.append(kv_grid)
+            elements.append(Spacer(1, 16))
+
+            # 4. Side-by-Side Rounded Balance Summary Cards
+            card_gap = 14.0
+            card_w = (doc_width - card_gap) / 2.0
+            card_inner_w = card_w - 24.0
+            c_hdr_s = ParagraphStyle('VCHdr', fontName=font_bold, fontSize=7.8, leading=10, textColor=colors.HexColor('#64748B'))
+            c_lbl_s = ParagraphStyle('VCLbl', fontName=font_reg, fontSize=8.5, leading=11, alignment=0, textColor=colors.HexColor('#475569'))
+            c_lbl_b = ParagraphStyle('VCLblB', fontName=font_bold, fontSize=8.8, leading=11, alignment=0, textColor=colors.HexColor('#0F172A'))
+
+            def _make_summary_card(header_txt, line_items, total_item):
+                rows_c = [[Paragraph(html.escape(sanitize_doc_text(header_txt.upper())), c_hdr_s), '']]
+                for l_txt, v_txt, v_col in line_items:
+                    rows_c.append([
+                        Paragraph(html.escape(sanitize_doc_text(l_txt)), c_lbl_s),
+                        Paragraph(
+                            html.escape(sanitize_doc_text(v_txt)),
+                            ParagraphStyle(f'VCV_{v_col}', fontName=font_reg, fontSize=8.5, leading=11, alignment=2, textColor=colors.HexColor(v_col))
+                        ),
+                    ])
+                tot_lbl, tot_val, tot_col = total_item
+                rows_c.append([
+                    Paragraph(html.escape(sanitize_doc_text(tot_lbl)), c_lbl_b),
+                    Paragraph(
+                        html.escape(sanitize_doc_text(tot_val)),
+                        ParagraphStyle(f'VCT_{tot_col}', fontName=font_bold, fontSize=9.0, leading=11.5, alignment=2, textColor=colors.HexColor(tot_col))
+                    ),
+                ])
+                tbl_c = Table(rows_c, colWidths=[card_inner_w * 0.56, card_inner_w * 0.44])
+                tot_r_idx = len(rows_c) - 1
+                tbl_c.setStyle(TableStyle([
+                    ('SPAN', (0, 0), (1, 0)),
+                    ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                    ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                    ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+                    ('TOPPADDING', (0, 0), (-1, 0), 0),
+                    ('BOTTOMPADDING', (0, 0), (-1, 0), 5),
+                    ('TOPPADDING', (0, 1), (-1, tot_r_idx - 1), 2.5),
+                    ('BOTTOMPADDING', (0, 1), (-1, tot_r_idx - 1), 2.5),
+                    ('LINEABOVE', (0, tot_r_idx), (-1, tot_r_idx), 0.6, colors.HexColor('#E2E8F0')),
+                    ('TOPPADDING', (0, tot_r_idx), (-1, tot_r_idx), 6),
+                    ('BOTTOMPADDING', (0, tot_r_idx), (-1, tot_r_idx), 0),
+                ]))
+                return RoundedBox(tbl_c, card_w, radius=8, bg_color='#FFFFFF', border_color='#E2E8F0', border_width=0.75, pad_x=12, pad_y=11)
+
+            pb = voucher_data.get('partyBalance')
+            ab = voucher_data.get('accountBalance')
+
+            # Build Left Card (Party Balance or Transaction Breakdown fallback)
+            if isinstance(pb, dict) and pb.get('title'):
+                prev_b = float(pb.get('previousBalance') or 0)
+                inv_now = float(pb.get('invoicedNow') or 0)
+                paid_now = float(pb.get('paidNow') or 0)
+                after_b = float(pb.get('afterBalance') or 0)
+                is_cust_pb = pb.get('entityType', 'customer') == 'customer'
+                left_lines = [
+                    ('Previous balance', f"SAR {prev_b:,.2f}", '#0F172A'),
+                    ('+ Invoiced now' if is_cust_pb else '+ Billed now', f"SAR {inv_now:,.2f}", '#0F172A'),
+                    ('– Received now' if is_cust_pb else '– Paid now', f"SAR {paid_now:,.2f}", '#16A34A' if is_cust_pb else '#2563EB'),
+                ]
+                due_lbl = pb.get('dueLabel') or ('Customer still owes' if is_cust_pb else 'Vendor balance due')
+                left_total = (due_lbl, f"SAR {after_b:,.2f}", '#C2410C' if after_b > 0.01 else '#16A34A')
+                left_card = _make_summary_card(pb['title'], left_lines, left_total)
+            else:
+                raw_tot = voucher_data.get('totalAmount') or voucher_data.get('grandTotal')
+                paid_val = voucher_data.get('paidAmount') or voucher_data.get('paid')
+                due_val = voucher_data.get('balanceDue') or voucher_data.get('due') or voucher_data.get('dueAmount')
+                tot_num = float(str(raw_tot).replace(',', '').replace('SAR', '').strip()) if raw_tot is not None else amt
+                paid_num = float(str(paid_val).replace(',', '').replace('SAR', '').strip()) if paid_val is not None else amt
+                due_num = float(str(due_val).replace(',', '').replace('SAR', '').strip()) if due_val is not None else max(0.0, tot_num - paid_num)
+                left_lines = [
+                    ('Total billed / value', f"SAR {tot_num:,.2f}", '#0F172A'),
+                    ('This transaction', f"SAR {amt:,.2f}", hero_color),
+                    ('Paid to date', f"SAR {paid_num:,.2f}", '#0F172A'),
+                ]
+                left_total = ('Balance due', f"SAR {due_num:,.2f}", '#C2410C' if due_num > 0.01 else '#16A34A')
+                left_card = _make_summary_card(f"SUMMARY · {payee_name[:26]}", left_lines, left_total)
+
+            # Build Right Card (Account Balance or Payment Channel Summary fallback)
+            if isinstance(ab, dict) and ab.get('title'):
+                acc_before = float(ab.get('before') or 0)
+                acc_delta = float(ab.get('delta') or amt)
+                acc_after = float(ab.get('after') or 0)
+                acc_in = bool(ab.get('isIn', is_receipt))
+                delta_lbl = '+ Received' if acc_in else '– Paid out'
+                delta_col = '#16A34A' if acc_in else '#DC2626'
+                right_lines = [
+                    ('Before', f"SAR {acc_before:,.2f}", '#0F172A'),
+                    (delta_lbl, f"SAR {abs(acc_delta):,.2f}", delta_col),
+                ]
+                right_total = ('After', f"SAR {acc_after:,.2f}", '#0F172A')
+                right_card = _make_summary_card(ab['title'], right_lines, right_total)
+            else:
+                rb_raw = voucher_data.get('runningBalance') or voucher_data.get('running_balance')
+                try:
+                    rb_after = float(str(rb_raw).replace(',', '').replace('SAR', '').strip()) if rb_raw is not None else None
+                except Exception:
+                    rb_after = None
+                if rb_after is not None:
+                    rb_before = rb_after - amt if is_receipt else rb_after + amt
+                    right_lines = [
+                        ('Before', f"SAR {rb_before:,.2f}", '#0F172A'),
+                        ('+ Received' if is_receipt else '– Paid out', f"SAR {amt:,.2f}", hero_color),
+                    ]
+                    right_total = ('After', f"SAR {rb_after:,.2f}", '#0F172A')
+                else:
+                    right_lines = [
+                        ('Mode', mode_val, '#0F172A'),
+                        ('Date', formatted_v_date or str(v_date), '#0F172A'),
+                    ]
+                    right_total = ('Amount', f"SAR {amt:,.2f}", hero_color)
+                right_card = _make_summary_card(acct_val.upper(), right_lines, right_total)
+
+            cards_row = Table([[left_card, '', right_card]], colWidths=[card_w, card_gap, card_w])
+            cards_row.setStyle(TableStyle([
+                ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+                ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+                ('TOPPADDING', (0, 0), (-1, -1), 0),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+            ]))
+            elements.append(cards_row)
+
+            # Optional multi-row breakdown table (e.g. Salary slip with Base + Overtime)
+            particulars = voucher_data.get('particulars') or []
+            if len(particulars) > 1:
+                elements.append(Spacer(1, 14))
+                p_cols = [("#", "center"), ("Item & Description", "left"), ("Qty", "right"), ("Rate", "right"), ("Amount", "right")]
+                p_widths = [26.0, doc_width - 240.0, 56.0, 68.0, 90.0]
+                p_rows = []
+                for idx, p in enumerate(particulars, 1):
+                    p_rows.append([
+                        str(idx),
+                        str(p.get('item') or p.get('description') or 'Item'),
+                        str(p.get('qty') or '1'),
+                        str(p.get('rate') or f"{amt:,.2f}"),
+                        str(p.get('amount') or f"{amt:,.2f}"),
+                    ])
+                elements.append(self.build_reference_items_table(doc_width, p_cols, p_rows, col_widths=p_widths))
+
+            elements.append(Spacer(1, 14))
+
+            # 5. Dashed Attachment / Proof Strip
+            att_name = str(voucher_data.get('attachmentName') or voucher_data.get('attachment_name') or '').strip()
+            proof_txt = f"Attached proof: <b>{html.escape(sanitize_doc_text(att_name))}</b>" if att_name else "No proof attached"
+            proof_col = '#0F172A' if att_name else '#64748B'
+            proof_p = Paragraph(
+                proof_txt,
+                ParagraphStyle('VProof', fontName=font_reg, fontSize=8.5, leading=11, textColor=colors.HexColor(proof_col))
+            )
+            elements.append(
+                RoundedBox(proof_p, doc_width, radius=8, bg_color='#FFFFFF', border_color='#CBD5E1', border_width=0.75, pad_x=14, pad_y=10, dash=(3, 3))
+            )
+
+            elements.append(Spacer(1, 44.0 if len(particulars) <= 1 else 26.0))
+
+            # 6. Minimal 3-Column Signature Footer
             sigs = self.build_reference_signatures_and_notes(
                 doc_width,
                 notes=None,
-                signature_style=sig_style
+                signature_style='double'
             )
             elements.extend(sigs)
 
@@ -3516,7 +3807,7 @@ class UniversalPDFGenerator:
                 f'TH_Stmt_{title}',
                 fontName=font_bold,
                 fontSize=8.5,
-                textColor=colors.HexColor('#FFFFFF'),
+                textColor=colors.HexColor('#334155'),
                 leading=10,
                 alignment=align_code
             )
@@ -3561,10 +3852,12 @@ class UniversalPDFGenerator:
 
         items_table = Table(table_data, colWidths=col_widths, repeatRows=1)
         items_table.setStyle(TableStyle([
-            ('BACKGROUND', (0,0), (-1,0), colors.HexColor('#1E293B')),
+            ('BACKGROUND', (0,0), (-1,0), colors.HexColor('#F8FAFC')),
+            ('LINEABOVE', (0,0), (-1,0), 0.75, colors.HexColor('#E2E8F0')),
+            ('LINEBELOW', (0,0), (-1,0), 1.0, colors.HexColor('#CBD5E1')),
             ('VALIGN', (0,0), (-1,-1), 'MIDDLE'),
-            ('TOPPADDING', (0,0), (-1,0), 6.5),
-            ('BOTTOMPADDING', (0,0), (-1,0), 6.5),
+            ('TOPPADDING', (0,0), (-1,0), 7.0),
+            ('BOTTOMPADDING', (0,0), (-1,0), 7.0),
             ('TOPPADDING', (0,1), (-1,-1), 5.5),
             ('BOTTOMPADDING', (0,1), (-1,-1), 5.5),
             ('LEFTPADDING', (0,0), (-1,-1), 4),
@@ -4160,44 +4453,117 @@ class UniversalPDFGenerator:
         if getattr(job, 'created_by', None):
             creator_name = job.created_by.get_full_name() or job.created_by.username or ''
 
-        # Header left block: colored wordmark + Client Name / Status / Salesperson
-        left_header = []
+        # Status & financial summary values
+        total_val = float(summary.get('job_order_value') or 0)
+        paid_val = float(summary.get('customer_paid') or 0)
+        balance_val = float(summary.get('customer_balance') or 0)
+        adv_val = float(getattr(job, 'advance_amount', 0) or 0)
+        pay_terms = html.escape(sanitize_doc_text(str(getattr(job, 'payment_type', None) or 'Standard')))
+        ref_no = getattr(job, 'invoice_number', None) or getattr(job, 'quotation_number', None) or '—'
+        is_settled = total_val > 0 and balance_val <= 0.01
+
+        s_low = str(status_str).strip().lower().replace('_', ' ')
+        if s_low == 'completed':
+            pill_bg, pill_fg, pill_lbl = '#DCFCE7', '#15803D', 'Completed'
+        elif s_low == 'in progress':
+            pill_bg, pill_fg, pill_lbl = '#DBEAFE', '#1D4ED8', 'In Progress'
+        elif s_low == 'cancelled':
+            pill_bg, pill_fg, pill_lbl = '#FEE2E2', '#B91C1C', 'Cancelled'
+        else:
+            pill_bg, pill_fg, pill_lbl = '#FEF3C7', '#B45309', 'Pending'
+
+        # 1. Clean Top Header Strip (Wordmark left + JOB ORDER LOG right)
+        logo_cell = ''
         wordmark_path = self._resolve_logo_path()
         if wordmark_path and os.path.exists(wordmark_path):
             try:
-                left_header.append(Image(wordmark_path, width=130, height=38, kind='proportional', mask='auto'))
-                left_header.append(Spacer(1, 5))
+                logo_cell = Image(wordmark_path, width=122, height=34, kind='proportional', mask='auto')
             except Exception:
-                pass
+                logo_cell = ''
+        if not logo_cell:
+            logo_cell = Paragraph("<b>ARAB SEASON</b>", ParagraphStyle('JLBrand', fontName=font_bold, fontSize=14, textColor=self.COLOR_TEXT_PRIMARY))
 
-        meta_left_style = ParagraphStyle('JLMetaL', fontName=font_reg, fontSize=10.5, leading=14.5, textColor=colors.HexColor('#0F172A'))
-        meta_right_style = ParagraphStyle('JLMetaR', fontName=font_reg, fontSize=10.5, leading=14.5, alignment=2, textColor=colors.HexColor('#0F172A'))
-        title_right_style = ParagraphStyle('JLTitle', fontName=font_bold, fontSize=21, leading=24, alignment=2, textColor=colors.HexColor('#1E3A8A'))
-
-        left_header.append(Paragraph(f"<b>Client Name :</b> {html.escape(sanitize_doc_text(client_name.upper()))}", meta_left_style))
-        left_header.append(Paragraph(f"<b>Status :</b> {html.escape(sanitize_doc_text(status_str))}", meta_left_style))
-        if salesperson_name:
-            left_header.append(Paragraph(f"<b>Salesperson :</b> {html.escape(sanitize_doc_text(salesperson_name))}", meta_left_style))
-
-        right_header = [
-            Paragraph("JOB LOG", title_right_style),
-            Spacer(1, 4),
-            Paragraph(f"<b>Date :</b> {html.escape(date_str)}", meta_right_style),
-            Paragraph(f"<b>Job Order No :</b> {html.escape(sanitize_doc_text(order_ref))}", meta_right_style),
+        hdr_title_st = ParagraphStyle('JLTitleF', fontName=font_bold, fontSize=13.5, leading=16, alignment=2, textColor=self.COLOR_TEXT_PRIMARY)
+        hdr_sub_st = ParagraphStyle('JLSubF', fontName=font_reg, fontSize=8.5, leading=11, alignment=2, textColor=self.COLOR_TEXT_MUTED)
+        right_hdr_cell = [
+            Paragraph("JOB ORDER LOG", hdr_title_st),
+            Paragraph(f"#{html.escape(sanitize_doc_text(order_ref))} &nbsp;·&nbsp; {html.escape(date_str)}", hdr_sub_st),
         ]
-        if creator_name:
-            right_header.append(Paragraph(f"<b>Created By :</b> {html.escape(sanitize_doc_text(creator_name))}", meta_right_style))
-
-        header_tbl = Table([[left_header, right_header]], colWidths=[doc_width * 0.56, doc_width * 0.44])
+        header_tbl = Table([[logo_cell, right_hdr_cell]], colWidths=[doc_width * 0.55, doc_width * 0.45])
         header_tbl.setStyle(TableStyle([
-            ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
             ('LEFTPADDING', (0, 0), (-1, -1), 0),
             ('RIGHTPADDING', (0, 0), (-1, -1), 0),
             ('TOPPADDING', (0, 0), (-1, -1), 0),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 10),
+            ('LINEBELOW', (0, 0), (-1, 0), 0.75, self.COLOR_BORDER),
         ]))
 
-        # Collect attachments from custom_fields['attachments'] or legacy attachment fields
+        # 2. Hero Value & Status Pill
+        hero_lbl_st = ParagraphStyle('JLHeroLbl', fontName=font_bold, fontSize=8, leading=10, textColor=self.COLOR_TEXT_MUTED)
+        hero_amt_st = ParagraphStyle('JLHeroAmt', fontName=font_bold, fontSize=22, leading=26, textColor=colors.HexColor('#16A34A' if is_settled else '#0F172A'))
+        hero_sub_st = ParagraphStyle('JLHeroSub', fontName=font_reg, fontSize=9, leading=12, textColor=self.COLOR_TEXT_DARK)
+        hero_sub_txt = 'Fully settled' if is_settled else (f"Balance due: SAR {balance_val:,.2f}" if balance_val > 0.01 else 'Open job order')
+
+        hero_left = [
+            Paragraph("JOB ORDER VALUE", hero_lbl_st),
+            Spacer(1, 2),
+            Paragraph(f"SAR {total_val:,.2f}", hero_amt_st),
+            Spacer(1, 1),
+            Paragraph(html.escape(hero_sub_txt), hero_sub_st),
+        ]
+        status_pill = PillBadge(pill_lbl, font_name=font_bold, font_size=8.5, bg_color=pill_bg, text_color=pill_fg, pad_x=11, pad_y=4.5)
+        hero_tbl = Table([[hero_left, status_pill]], colWidths=[doc_width * 0.72, doc_width * 0.28])
+        hero_tbl.setStyle(TableStyle([
+            ('VALIGN', (0, 0), (0, 0), 'TOP'),
+            ('VALIGN', (1, 0), (1, 0), 'TOP'),
+            ('ALIGN', (1, 0), (1, 0), 'RIGHT'),
+            ('LEFTPADDING', (0, 0), (-1, -1), 0),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+            ('TOPPADDING', (0, 0), (-1, -1), 10),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 10),
+            ('LINEBELOW', (0, 0), (-1, 0), 0.75, self.COLOR_BORDER),
+        ]))
+
+        # 3. 2-Column Key-Value Meta Grid (Hairline Dividers)
+        kv_k_st = ParagraphStyle('JLKvK', fontName=font_reg, fontSize=8.5, leading=11, textColor=self.COLOR_TEXT_MUTED)
+        kv_v_st = ParagraphStyle('JLKvV', fontName=font_bold, fontSize=8.5, leading=11, alignment=2, textColor=self.COLOR_TEXT_PRIMARY)
+        half_w = (doc_width - 18.0) / 2.0
+        col_kv_w = [half_w * 0.42, half_w * 0.58]
+
+        def _kv_row(k, v):
+            return [Paragraph(html.escape(k), kv_k_st), Paragraph(html.escape(sanitize_doc_text(str(v or '—'))), kv_v_st)]
+
+        left_kv = Table([
+            _kv_row("Client", client_name.upper()),
+            _kv_row("Date Created", date_str),
+            _kv_row("Salesperson", salesperson_name or '—'),
+        ], colWidths=col_kv_w)
+        right_kv = Table([
+            _kv_row("Job Order No.", order_ref),
+            _kv_row("Created By", creator_name or 'System'),
+            _kv_row("Reference", ref_no),
+        ], colWidths=col_kv_w)
+        kv_style = TableStyle([
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('LEFTPADDING', (0, 0), (-1, -1), 0),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+            ('TOPPADDING', (0, 0), (-1, -1), 5),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+            ('LINEBELOW', (0, 0), (-1, -1), 0.5, colors.HexColor('#F1F5F9')),
+        ])
+        left_kv.setStyle(kv_style)
+        right_kv.setStyle(kv_style)
+        meta_grid = Table([[left_kv, '', right_kv]], colWidths=[half_w, 18.0, half_w])
+        meta_grid.setStyle(TableStyle([
+            ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+            ('LEFTPADDING', (0, 0), (-1, -1), 0),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+            ('TOPPADDING', (0, 0), (-1, -1), 4),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+        ]))
+
+        # 4. Collect attachments & build Work Scope & Site Attachments Card
         cf = job.custom_fields if isinstance(getattr(job, 'custom_fields', None), dict) else {}
         raw_atts = []
         if isinstance(cf.get('attachments'), list) and len(cf['attachments']) > 0:
@@ -4209,33 +4575,15 @@ class UniversalPDFGenerator:
                 'type': getattr(job, 'attachment_type', '') or cf.get('attachment_type', '') or '',
             }]
 
-        # Build DESCRIPTION column content
-        desc_w = doc_width - 140.0
-        remark_w = 140.0
-        desc_content = []
-
-        job_title_txt = html.escape(sanitize_doc_text((job.title or 'GENERAL CONTRACT WORK').upper()))
-        desc_content.append(Paragraph(
-            f"<b>{job_title_txt}</b>",
-            ParagraphStyle('JLJobTitle', fontName=font_bold, fontSize=13.5, leading=17, textColor=colors.HexColor('#0F172A'))
-        ))
-        raw_desc = (job.description or '').strip()
-        if raw_desc and raw_desc != (job.title or '').strip():
-            desc_content.append(Spacer(1, 3))
-            desc_content.append(Paragraph(
-                html.escape(sanitize_doc_text(raw_desc)).replace('\n', '<br/>'),
-                ParagraphStyle('JLJobDesc', fontName=font_reg, fontSize=9.5, leading=13, textColor=colors.HexColor('#475569'))
-            ))
-        desc_content.append(Spacer(1, 10))
-
+        inner_w = doc_width - 24.0
         extra_pdf_blobs = []
         att_cards = []
-        caption_style = ParagraphStyle('JLAttCap', fontName=font_bold, fontSize=7.5, leading=9.5, alignment=1, textColor=colors.HexColor('#0F172A'))
+        caption_style = ParagraphStyle('JLAttCap', fontName=font_bold, fontSize=7.2, leading=9.2, alignment=1, textColor=self.COLOR_TEXT_DARK)
         pdf_badge_style = ParagraphStyle('JLPdfBdg', fontName=font_bold, fontSize=10, leading=12, alignment=1, textColor=colors.HexColor('#DC2626'))
-        pdf_sub_style = ParagraphStyle('JLPdfSub', fontName=font_reg, fontSize=7, leading=9, alignment=1, textColor=colors.HexColor('#475569'))
+        pdf_sub_style = ParagraphStyle('JLPdfSub', fontName=font_reg, fontSize=7, leading=9, alignment=1, textColor=self.COLOR_TEXT_MUTED)
 
-        cell_w = (desc_w - 24.0) / 3.0  # 3 columns inside description padding
-        img_box_w = cell_w - 6.0
+        cell_w = inner_w / 3.0
+        img_box_w = cell_w - 8.0
         img_box_h = 68.0
 
         for idx, att in enumerate(raw_atts):
@@ -4297,8 +4645,8 @@ class UniversalPDFGenerator:
 
             thumb_frame = Table([[thumb_flowable]], colWidths=[img_box_w], rowHeights=[img_box_h])
             thumb_frame.setStyle(TableStyle([
-                ('BOX', (0, 0), (-1, -1), 0.75, colors.HexColor('#CBD5E1')),
-                ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#EFF6FF' if is_pdf and not isinstance(thumb_flowable, Image) else '#FFFFFF')),
+                ('BOX', (0, 0), (-1, -1), 0.75, self.COLOR_BORDER),
+                ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#FEF2F2' if is_pdf and not isinstance(thumb_flowable, Image) else '#F8FAFC')),
                 ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
                 ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
                 ('LEFTPADDING', (0, 0), (-1, -1), 2),
@@ -4321,6 +4669,21 @@ class UniversalPDFGenerator:
             ]))
             att_cards.append(card_tbl)
 
+        scope_hdr_l = ParagraphStyle('JLScHdrL', fontName=font_bold, fontSize=8, leading=10, textColor=self.COLOR_TEXT_DARK)
+        scope_hdr_r = ParagraphStyle('JLScHdrR', fontName=font_reg, fontSize=8, leading=10, alignment=2, textColor=self.COLOR_TEXT_MUTED)
+        job_title_txt = html.escape(sanitize_doc_text((job.title or 'GENERAL CONTRACT WORK').upper()))
+        raw_desc = (job.description or '').strip()
+        file_word = 'file' if len(raw_atts) == 1 else 'files'
+
+        scope_body_rows = [
+            [Paragraph(f"<b>{job_title_txt}</b>", ParagraphStyle('JLJobTitle', fontName=font_bold, fontSize=12, leading=15, textColor=self.COLOR_TEXT_PRIMARY))]
+        ]
+        if raw_desc and raw_desc != (job.title or '').strip():
+            scope_body_rows.append([Paragraph(
+                html.escape(sanitize_doc_text(raw_desc)).replace('\n', '<br/>'),
+                ParagraphStyle('JLJobDesc', fontName=font_reg, fontSize=9, leading=12.5, textColor=self.COLOR_TEXT_DARK)
+            )])
+
         if att_cards:
             att_rows = []
             for i in range(0, len(att_cards), 3):
@@ -4332,88 +4695,155 @@ class UniversalPDFGenerator:
             att_grid.setStyle(TableStyle([
                 ('VALIGN', (0, 0), (-1, -1), 'TOP'),
                 ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
-                ('LEFTPADDING', (0, 0), (-1, -1), 2),
-                ('RIGHTPADDING', (0, 0), (-1, -1), 2),
-                ('TOPPADDING', (0, 0), (-1, -1), 4),
+                ('LEFTPADDING', (0, 0), (-1, -1), 3),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 3),
+                ('TOPPADDING', (0, 0), (-1, -1), 5),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+            ]))
+            scope_body_rows.append([att_grid])
+        else:
+            empty_strip = RoundedBox(
+                Paragraph("No site images attached.", ParagraphStyle('JLNoImg', fontName=font_reg, fontSize=9, leading=11, alignment=1, textColor=self.COLOR_TEXT_MUTED)),
+                width=inner_w,
+                radius=6,
+                bg_color='#F8FAFC',
+                border_color='#CBD5E1',
+                border_width=0.75,
+                pad_x=10,
+                pad_y=10,
+                dash=(3, 3),
+            )
+            scope_body_rows.append([empty_strip])
+
+        scope_hdr_tbl = Table(
+            [[Paragraph("WORK SCOPE &amp; SITE ATTACHMENTS", scope_hdr_l), Paragraph(f"{len(raw_atts)} {file_word}", scope_hdr_r)]],
+            colWidths=[inner_w * 0.72, inner_w * 0.28],
+        )
+        scope_hdr_tbl.setStyle(TableStyle([
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('LEFTPADDING', (0, 0), (-1, -1), 0),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+            ('TOPPADDING', (0, 0), (-1, -1), 0),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+            ('LINEBELOW', (0, 0), (-1, 0), 0.6, self.COLOR_BORDER),
+        ]))
+
+        if len(att_cards) <= 9:
+            scope_inner = Table([[scope_hdr_tbl]] + scope_body_rows, colWidths=[inner_w])
+            scope_inner.setStyle(TableStyle([
+                ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+                ('TOPPADDING', (0, 0), (-1, -1), 3),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
+            ]))
+            scope_block = RoundedBox(
+                scope_inner,
+                width=doc_width,
+                radius=9,
+                bg_color='#FFFFFF',
+                border_color='#E2E8F0',
+                border_width=0.8,
+                pad_x=12,
+                pad_y=10,
+            )
+        else:
+            # Multi-page safe table for orders with > 9 attachments
+            scope_block = Table([[scope_hdr_tbl]] + scope_body_rows, colWidths=[doc_width])
+            scope_block.setStyle(TableStyle([
+                ('BOX', (0, 0), (-1, -1), 0.8, self.COLOR_BORDER),
+                ('BACKGROUND', (0, 0), (-1, 0), self.COLOR_HEADER_BG),
+                ('LEFTPADDING', (0, 0), (-1, -1), 12),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 12),
+                ('TOPPADDING', (0, 0), (-1, -1), 6),
                 ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
             ]))
-            desc_content.append(att_grid)
-        else:
-            desc_content.append(Spacer(1, 30))
-            desc_content.append(Paragraph(
-                "No site images attached.",
-                ParagraphStyle('JLNoImg', fontName=font_reg, fontSize=10.5, alignment=1, textColor=colors.HexColor('#94A3B8'))
-            ))
 
-        # Build right REMARK column with bottom 3 financial boxes
-        total_val = float(summary['job_order_value'] or 0)
-        paid_val = float(summary['customer_paid'] or 0)
-        balance_val = float(summary['customer_balance'] or 0)
+        # 5. Side-by-Side Rounded Summary Cards (Client Billing + Order Summary)
+        card_gap = 12.0
+        card_w = (doc_width - card_gap) / 2.0
+        card_inner_w = card_w - 22.0
+        c_title_st = ParagraphStyle('JLCardT', fontName=font_bold, fontSize=7.8, leading=10, textColor=self.COLOR_TEXT_MUTED)
+        c_lbl_st = ParagraphStyle('JLCardL', fontName=font_reg, fontSize=8.5, leading=11, textColor=self.COLOR_TEXT_DARK)
+        c_val_st = ParagraphStyle('JLCardV', fontName=font_bold, fontSize=8.5, leading=11, alignment=2, textColor=self.COLOR_TEXT_PRIMARY)
+        c_tot_l_st = ParagraphStyle('JLCardTL', fontName=font_bold, fontSize=9, leading=12, textColor=self.COLOR_TEXT_PRIMARY)
 
-        fin_lbl = ParagraphStyle('JLFinLbl', fontName=font_bold, fontSize=8.5, leading=11, textColor=colors.HexColor('#0F172A'))
-        fin_val = ParagraphStyle('JLFinVal', fontName=font_bold, fontSize=10, leading=13, textColor=colors.HexColor('#0F172A'))
-        fin_bal = ParagraphStyle(
-            'JLFinBal',
-            fontName=font_bold,
-            fontSize=10,
-            leading=13,
-            textColor=colors.HexColor('#DC2626' if balance_val > 0.01 else '#16A34A'),
+        def _sum_card(header_text, rows, footer_label, footer_val, footer_color):
+            c_rows = [[Paragraph(html.escape(header_text), c_title_st), '']]
+            for l_txt, v_txt, v_color in rows:
+                v_st = ParagraphStyle('JLCvDyn', fontName=font_bold, fontSize=8.5, leading=11, alignment=2, textColor=colors.HexColor(v_color))
+                c_rows.append([Paragraph(html.escape(l_txt), c_lbl_st), Paragraph(html.escape(v_txt), v_st)])
+            f_v_st = ParagraphStyle('JLCfDyn', fontName=font_bold, fontSize=9.2, leading=12, alignment=2, textColor=colors.HexColor(footer_color))
+            c_rows.append([Paragraph(html.escape(footer_label), c_tot_l_st), Paragraph(html.escape(footer_val), f_v_st)])
+            t = Table(c_rows, colWidths=[card_inner_w * 0.54, card_inner_w * 0.46])
+            t.setStyle(TableStyle([
+                ('SPAN', (0, 0), (1, 0)),
+                ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+                ('TOPPADDING', (0, 0), (-1, -1), 2.5),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 2.5),
+                ('BOTTOMPADDING', (0, 0), (1, 0), 5),
+                ('LINEABOVE', (0, -1), (-1, -1), 0.6, self.COLOR_BORDER),
+                ('TOPPADDING', (0, -1), (-1, -1), 5),
+            ]))
+            return RoundedBox(t, width=card_w, radius=9, bg_color='#FFFFFF', border_color='#E2E8F0', border_width=0.8, pad_x=11, pad_y=9)
+
+        left_card = _sum_card(
+            f"CLIENT BILLING · {client_name[:18].upper()}",
+            [
+                ("Total Amount", f"SAR {total_val:,.2f}", "#0F172A"),
+                ("Amount Received", f"- SAR {paid_val:,.2f}" if paid_val > 0 else "SAR 0.00", "#16A34A" if paid_val > 0 else "#0F172A"),
+            ],
+            "Balance Due",
+            f"SAR {balance_val:,.2f}",
+            "#DC2626" if balance_val > 0.01 else "#16A34A",
         )
-
-        box1 = [Paragraph("Total Amount", fin_lbl)]
-        if total_val > 0:
-            box1.append(Paragraph(f"SAR {total_val:,.2f}", fin_val))
-        box2 = [Paragraph("Amount Update", fin_lbl)]
-        if paid_val > 0:
-            box2.append(Paragraph(f"SAR {paid_val:,.2f}", fin_val))
-        box3 = [Paragraph("Balance Amount", fin_lbl)]
-        if balance_val > 0:
-            box3.append(Paragraph(f"SAR {balance_val:,.2f}", fin_bal))
-
-        # Reserve comfortable minimum frame height (~580pt on first page) so boxes sit cleanly at bottom-right
-        fin_tbl = Table([[box1], [box2], [box3]], colWidths=[remark_w], rowHeights=[42, 42, 42])
-        fin_tbl.setStyle(TableStyle([
-            ('LINEABOVE', (0, 0), (-1, 0), 0.75, colors.HexColor('#475569')),
-            ('LINEBELOW', (0, 0), (-1, 1), 0.75, colors.HexColor('#475569')),
-            ('LEFTPADDING', (0, 0), (-1, -1), 8),
-            ('RIGHTPADDING', (0, 0), (-1, -1), 8),
-            ('TOPPADDING', (0, 0), (-1, -1), 5),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
-            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        right_card = _sum_card(
+            "ORDER SUMMARY",
+            [
+                ("Advance Logged", f"SAR {adv_val:,.2f}", "#0F172A"),
+                ("Payment Terms", pay_terms, "#0F172A"),
+            ],
+            "Collection State",
+            "Settled" if is_settled else ("Due" if balance_val > 0.01 else "Open"),
+            "#16A34A" if is_settled else "#C2410C",
+        )
+        cards_row = Table([[left_card, '', right_card]], colWidths=[card_w, card_gap, card_w])
+        cards_row.setStyle(TableStyle([
+            ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+            ('LEFTPADDING', (0, 0), (-1, -1), 0),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+            ('TOPPADDING', (0, 0), (-1, -1), 0),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
         ]))
 
-        col_hdr_style = ParagraphStyle('JLColHdr', fontName=font_bold, fontSize=9.5, leading=12, alignment=1, textColor=colors.HexColor('#0F172A'))
-        body_row_h = max(555.0, 140.0 + len(att_cards) * 32.0) if len(att_cards) <= 12 else None
+        # 6. 3-Column Signature Strip
+        sig_style = ParagraphStyle('JLSig', fontName=font_reg, fontSize=8, leading=10, textColor=self.COLOR_TEXT_MUTED)
+        sig_col_w = (doc_width - 28.0) / 3.0
+        sig_tbl = Table(
+            [[Paragraph("Prepared by", sig_style), '', Paragraph("Project Lead", sig_style), '', Paragraph("Approved by", sig_style)]],
+            colWidths=[sig_col_w, 14.0, sig_col_w, 14.0, sig_col_w],
+        )
+        sig_tbl.setStyle(TableStyle([
+            ('LINEABOVE', (0, 0), (0, 0), 0.75, self.COLOR_BORDER_STRONG),
+            ('LINEABOVE', (2, 0), (2, 0), 0.75, self.COLOR_BORDER_STRONG),
+            ('LINEABOVE', (4, 0), (4, 0), 0.75, self.COLOR_BORDER_STRONG),
+            ('LEFTPADDING', (0, 0), (-1, -1), 0),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+            ('TOPPADDING', (0, 0), (-1, -1), 4),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+        ]))
 
-        main_rows = [
-            [Paragraph("DESCRIPTION", col_hdr_style), Paragraph("REMARK", col_hdr_style)],
-            [desc_content, fin_tbl],
+        elements = [
+            header_tbl,
+            hero_tbl,
+            meta_grid,
+            Spacer(1, 10),
+            scope_block,
+            Spacer(1, 12),
+            cards_row,
+            Spacer(1, 22),
+            sig_tbl,
         ]
-        main_tbl = Table(
-            main_rows,
-            colWidths=[desc_w, remark_w],
-            rowHeights=[24.0, body_row_h] if body_row_h else [24.0, None],
-            repeatRows=1,
-        )
-        main_tbl.setStyle(TableStyle([
-            ('BOX', (0, 0), (-1, -1), 0.9, colors.HexColor('#7F8080')),
-            ('LINEBELOW', (0, 0), (-1, 0), 0.75, colors.HexColor('#475569')),
-            ('LINEBEFORE', (1, 0), (1, -1), 0.75, colors.HexColor('#475569')),
-            ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
-            ('VALIGN', (0, 0), (-1, 0), 'MIDDLE'),
-            ('VALIGN', (0, 1), (0, 1), 'TOP'),
-            ('VALIGN', (1, 1), (1, 1), 'BOTTOM'),
-            ('LEFTPADDING', (0, 1), (0, 1), 10),
-            ('RIGHTPADDING', (0, 1), (0, 1), 10),
-            ('TOPPADDING', (0, 1), (0, 1), 10),
-            ('BOTTOMPADDING', (0, 1), (0, 1), 10),
-            ('LEFTPADDING', (1, 1), (1, 1), 0),
-            ('RIGHTPADDING', (1, 1), (1, 1), 0),
-            ('TOPPADDING', (1, 1), (1, 1), 0),
-            ('BOTTOMPADDING', (1, 1), (1, 1), 0),
-        ]))
-
-        elements = [header_tbl, Spacer(1, 4), main_tbl]
         doc.build(elements)
         pdf_bytes = buffer.getvalue()
         buffer.close()

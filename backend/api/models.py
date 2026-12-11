@@ -22,6 +22,8 @@ class Customer(models.Model):
 
     payable_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0.00, help_text="Amount owed by company to this customer")
 
+    salesperson = models.ForeignKey('Salesperson', on_delete=models.SET_NULL, null=True, blank=True, related_name='customers')
+
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='customers')
 
     custom_fields = models.JSONField(default=dict, blank=True)

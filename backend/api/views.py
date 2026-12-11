@@ -147,9 +147,13 @@ class CustomerViewSet(viewsets.ModelViewSet):
             total_billed=Coalesce(Subquery(jobs_sub), Decimal('0'), output_field=DecimalField()) + Coalesce(Subquery(invs_sub), Decimal('0'), output_field=DecimalField()) - Coalesce(Subquery(cns_sub), Decimal('0'), output_field=DecimalField()),
             paid_amount=Coalesce(Subquery(pays_sub), Decimal('0'), output_field=DecimalField()),
             advance_paid=Coalesce(Subquery(adv_sub), Decimal('0'), output_field=DecimalField())
-        ).select_related('created_by').order_by('name').distinct()
+        ).select_related('created_by', 'salesperson').order_by('name').distinct()
 
         # Customers are company-wide; visible to all authenticated users
+        salesperson_id = self.request.query_params.get('salesperson')
+        if salesperson_id and str(salesperson_id).lower() != 'all':
+            qs = qs.filter(salesperson_id=salesperson_id)
+
         search = self.request.query_params.get('search')
         if search:
             qs = qs.filter(
@@ -157,7 +161,8 @@ class CustomerViewSet(viewsets.ModelViewSet):
                 Q(company_name__icontains=search) |
                 Q(email__icontains=search) |
                 Q(phone__icontains=search) |
-                Q(address__icontains=search)
+                Q(address__icontains=search) |
+                Q(salesperson__name__icontains=search)
             )
         pending_only = self.request.query_params.get('pending_only')
         if pending_only == 'true':
@@ -386,6 +391,96 @@ class VendorViewSet(viewsets.ModelViewSet):
 
 class JobOrderViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]
+
+    JOB_AUDIT_FIELDS = [
+        ('order_id', 'Job Order ID'),
+        ('title', 'Title'),
+        ('customer', 'Customer'),
+        ('vendor', 'Vendor'),
+        ('status', 'Status'),
+        ('total_amount', 'Estimated Total'),
+        ('advance_amount', 'Advance Amount'),
+        ('project_name', 'Project Name'),
+        ('salesperson', 'Salesperson'),
+        ('invoice_number', 'Invoice No.'),
+        ('quotation_number', 'Quotation No.'),
+        ('assigned_to', 'Assigned To'),
+        ('description', 'Description'),
+        ('attachment_name', 'Attachment'),
+    ]
+    JOB_AUDIT_NUMERIC_FIELDS = {'total_amount', 'advance_amount'}
+
+    def get_serializer_context(self):
+        ctx = super().get_serializer_context()
+        if self.action in ('list', 'retrieve'):
+            counts_qs = (
+                AuditLog.objects.filter(model_name='JobOrder', action='JOB_ORDER_EDIT')
+                .values('record_id')
+                .annotate(cnt=Count('id'))
+            )
+            ctx['job_edit_counts'] = {str(row['record_id']): row['cnt'] for row in counts_qs}
+        return ctx
+
+    def _snapshot_job_order_for_audit(self, job):
+        if not job:
+            return {}
+        return {
+            'order_id': job.order_id or '',
+            'title': job.title or '',
+            'description': job.description or '',
+            'customer': job.customer.name if job.customer else '',
+            'vendor': job.vendor.name if job.vendor else '',
+            'status': job.status or '',
+            'total_amount': float(job.total_amount or 0),
+            'advance_amount': float(job.advance_amount or 0),
+            'project_name': job.project_name or '',
+            'salesperson': job.salesperson.name if job.salesperson else (job.salesperson_name or ''),
+            'invoice_number': job.invoice_number or '',
+            'quotation_number': job.quotation_number or '',
+            'assigned_to': (job.assigned_to.get_full_name() or job.assigned_to.username) if job.assigned_to else '',
+            'attachment_name': job.attachment_name or '',
+        }
+
+    def _diff_job_order_snapshots(self, old_snap, new_snap):
+        changes = []
+        notes = []
+        old_snap = old_snap if isinstance(old_snap, dict) else {}
+        new_snap = new_snap if isinstance(new_snap, dict) else {}
+        for key, label in self.JOB_AUDIT_FIELDS:
+            o_val = old_snap.get(key)
+            n_val = new_snap.get(key)
+            if key in self.JOB_AUDIT_NUMERIC_FIELDS:
+                o_num = float(o_val or 0)
+                n_num = float(n_val or 0)
+                if abs(o_num - n_num) > 0.001:
+                    o_disp = f"SAR {o_num:,.2f}"
+                    n_disp = f"SAR {n_num:,.2f}"
+                    changes.append({'field': key, 'label': label, 'old': o_disp, 'new': n_disp})
+                    notes.append(f"{label}: {o_num:,.2f} -> {n_num:,.2f}")
+            else:
+                o_str = str(o_val or '').strip()
+                n_str = str(n_val or '').strip()
+                if o_str != n_str:
+                    changes.append({'field': key, 'label': label, 'old': o_str or '—', 'new': n_str or '—'})
+                    notes.append(f"{label}: {o_str or '-'} -> {n_str or '-'}")
+        return changes, notes
+
+    def _record_job_order_edit_audit(self, user, old_snap, updated_job):
+        if not updated_job or not old_snap:
+            return
+        new_snap = self._snapshot_job_order_for_audit(updated_job)
+        changes, notes = self._diff_job_order_snapshots(old_snap, new_snap)
+        if not changes:
+            return
+        AuditLog.objects.create(
+            action='JOB_ORDER_EDIT',
+            model_name='JobOrder',
+            record_id=str(updated_job.id),
+            user=user if (user and user.is_authenticated) else None,
+            old_value=old_snap,
+            new_value=new_snap,
+            note='; '.join(notes),
+        )
 
     def list(self, request, *args, **kwargs):
         if request.query_params.get('nopage') == 'true':
@@ -780,6 +875,7 @@ class JobOrderViewSet(viewsets.ModelViewSet):
     @transaction.atomic
     def perform_update(self, serializer):
         prev_instance = self.get_object()
+        old_snap = self._snapshot_job_order_for_audit(prev_instance)
         old_status = prev_instance.status
         old_assigned_to = prev_instance.assigned_to
 
@@ -995,6 +1091,9 @@ class JobOrderViewSet(viewsets.ModelViewSet):
                     existing_cb.delete()
                 archive_to_recycle_bin(adv_payment, user=user)
                 adv_payment.delete()
+
+        job.refresh_from_db()
+        self._record_job_order_edit_audit(user, old_snap, job)
 
     def destroy(self, request, *args, **kwargs):
         return Response(
@@ -1622,6 +1721,42 @@ class JobOrderViewSet(viewsets.ModelViewSet):
         response = HttpResponse(pdf_bytes, content_type='application/pdf')
         response['Content-Disposition'] = f'inline; filename="{filename}"'
         return response
+
+    @action(detail=True, methods=['get'], url_path='edit-history')
+    def edit_history(self, request, pk=None):
+        job = self.get_object()
+        logs = (
+            AuditLog.objects.filter(
+                model_name='JobOrder',
+                action='JOB_ORDER_EDIT',
+                record_id=str(job.id),
+            )
+            .select_related('user')
+            .order_by('-created_at', '-id')
+        )
+        history = []
+        for log in logs:
+            ts_local = timezone.localtime(log.created_at) if timezone.is_aware(log.created_at) else log.created_at
+            editor = 'System'
+            if log.user:
+                editor = (log.user.get_full_name() or '').strip() or log.user.username
+            changes, _ = self._diff_job_order_snapshots(log.old_value, log.new_value)
+            history.append({
+                'id': log.id,
+                'action': log.action,
+                'edited_at': ts_local.isoformat(),
+                'edited_at_display': ts_local.strftime('%Y-%m-%d %I:%M %p'),
+                'edited_by': editor,
+                'note': log.note or '',
+                'changes': changes,
+            })
+        return Response({
+            'job_id': job.id,
+            'order_id': job.order_id or f"JOB{job.id:04d}",
+            'title': job.title or '',
+            'edit_count': len(history),
+            'history': history,
+        })
 
 class CustomerPaymentViewSet(viewsets.ModelViewSet):
     serializer_class = CustomerPaymentSerializer
@@ -8177,8 +8312,18 @@ class SalespersonViewSet(viewsets.ModelViewSet):
             'created_at': e.created_at,
         } for e in enquiries]
 
+        linked_customers = sp.customers.all().order_by('name')
+        cust_data = [{
+            'id': c.id,
+            'name': c.name,
+            'company_name': c.company_name,
+            'phone': c.phone,
+            'email': c.email,
+        } for c in linked_customers]
+
         return Response({
             'salesperson': ser,
+            'customers': cust_data,
             'job_orders': job_data,
             'enquiries': enq_data,
         })
@@ -8520,11 +8665,193 @@ class CashbookExportTablePdfView(views.APIView):
 class CashbookVoucherPdfView(views.APIView):
     permission_classes = [IsAuthenticated]
 
+    def _enrich_from_entry(self, user, voucher_data):
+        entry_id = voucher_data.get('entryId') or voucher_data.get('entry_id')
+        if not entry_id or not str(entry_id).isdigit():
+            return voucher_data
+
+        entry = CashBookEntry.objects.select_related(
+            'customer', 'vendor', 'job_order', 'job_order__customer',
+            'bank_account', 'petty_cash_account', 'customer_payment',
+            'customer_payment__invoice', 'vendor_payment', 'expense', 'labour'
+        ).filter(id=int(entry_id)).first()
+        if not entry:
+            return voucher_data
+
+        if not is_admin_user(user) and entry.created_by_id != user.id and entry.staff_user_id != user.id:
+            if not (entry.petty_cash_account and (entry.petty_cash_account.owner_id == user.id or entry.petty_cash_account.primary_user_id == user.id)):
+                return voucher_data
+
+        enriched = dict(voucher_data)
+        amt = float(entry.amount or 0)
+        is_in = (entry.entry_type == 'in')
+        cat_low = (entry.category or '').strip().lower()
+        dtype_low = (entry.debit_type or '').strip().lower()
+        is_transfer = (dtype_low == 'transfer' or cat_low == 'transfer')
+
+        enriched.setdefault('entryType', entry.entry_type)
+        enriched.setdefault('amount', amt)
+        enriched.setdefault('date', str(entry.date))
+        enriched.setdefault('category', entry.category or 'General')
+        enriched.setdefault('paymentMode', entry.payment_mode or ('Bank Transfer' if entry.bank_account_id else 'Petty Cash'))
+        enriched.setdefault('referenceNo', entry.reference_number or f"TX-{entry.id}")
+        enriched.setdefault('description', entry.remark or f"{entry.category or 'Cashbook'} transaction")
+
+        if entry.job_order:
+            jo = entry.job_order
+            oid = (jo.order_id or f"JOB{jo.id:04d}").strip()
+            cname = jo.customer.name if jo.customer else ''
+            jo_str = f"{oid} · {jo.title}" + (f" ({cname})" if cname else "")
+            enriched['jobOrder'] = jo_str
+            if not enriched.get('invoiceNumber') and jo.invoice_number:
+                enriched['invoiceNumber'] = jo.invoice_number
+
+        if entry.customer_payment and entry.customer_payment.invoice and not enriched.get('invoiceNumber'):
+            enriched['invoiceNumber'] = entry.customer_payment.invoice.invoice_number
+
+        # Context pill badge
+        if not enriched.get('badgeLabel'):
+            if is_transfer:
+                enriched['badgeLabel'] = 'Internal transfer'
+            elif is_in:
+                if entry.customer_payment and entry.customer_payment.payment_type == 'advance':
+                    enriched['badgeLabel'] = 'Advance receipt'
+                elif entry.job_order:
+                    enriched['badgeLabel'] = 'Job payment'
+                elif entry.customer:
+                    enriched['badgeLabel'] = 'Collecting old balance'
+                else:
+                    enriched['badgeLabel'] = 'Receipt'
+            else:
+                if dtype_low == 'vendor' or entry.vendor_id:
+                    enriched['badgeLabel'] = 'Vendor payment'
+                elif dtype_low == 'labour' or entry.labour_id:
+                    enriched['badgeLabel'] = 'Labour wages'
+                elif dtype_low == 'salary' or entry.salary_payment_id:
+                    enriched['badgeLabel'] = 'Salary payout'
+                elif dtype_low == 'customer':
+                    enriched['badgeLabel'] = 'Customer refund'
+                else:
+                    enriched['badgeLabel'] = 'Company expense'
+
+        # Party balance summary card (Customer or Vendor)
+        if not enriched.get('partyBalance') and not is_transfer:
+            cust_obj = entry.customer or (entry.customer_payment.customer if entry.customer_payment else None) or (entry.job_order.customer if entry.job_order else None)
+            if cust_obj:
+                jobs_tot = JobOrder.objects.filter(customer=cust_obj).exclude(status='Cancelled').aggregate(
+                    tot=Coalesce(Sum('total_amount'), Decimal('0.00'), output_field=DecimalField())
+                )['tot']
+                inv_tot = Invoice.objects.filter(customer=cust_obj, job_order__isnull=True).aggregate(
+                    tot=Coalesce(Sum('total_amount'), Decimal('0.00'), output_field=DecimalField())
+                )['tot']
+                cn_tot = CreditNote.objects.filter(customer=cust_obj).exclude(status__in=['Draft', 'Cancelled']).aggregate(
+                    tot=Coalesce(Sum('total_amount'), Decimal('0.00'), output_field=DecimalField())
+                )['tot']
+                paid_in = CustomerPayment.objects.filter(customer=cust_obj).exclude(payment_type__in=['refund', 'credit_note']).aggregate(
+                    tot=Coalesce(Sum('amount'), Decimal('0.00'), output_field=DecimalField())
+                )['tot']
+                refunds = CustomerPayment.objects.filter(customer=cust_obj, payment_type='refund').aggregate(
+                    tot=Coalesce(Sum('amount'), Decimal('0.00'), output_field=DecimalField())
+                )['tot']
+                after_bal = float((jobs_tot + inv_tot - cn_tot) - (paid_in - refunds))
+                if is_in:
+                    invoiced_now = 0.0
+                    prev_bal = after_bal + amt
+                    enriched['partyBalance'] = {
+                        'entityType': 'customer',
+                        'title': f"CUSTOMER BALANCE · {cust_obj.name}",
+                        'previousBalance': prev_bal,
+                        'invoicedNow': invoiced_now,
+                        'paidNow': amt,
+                        'afterBalance': max(0.0, after_bal),
+                        'dueLabel': 'Customer still owes' if after_bal > 0.01 else 'Account settled',
+                    }
+            elif entry.vendor:
+                v_obj = entry.vendor
+                billed_exp = Expense.objects.filter(vendor=v_obj).aggregate(
+                    tot=Coalesce(Sum('amount'), Decimal('0.00'), output_field=DecimalField())
+                )['tot']
+                billed_lab = Labour.objects.filter(vendor=v_obj).aggregate(
+                    tot=Coalesce(Sum('payment_amount'), Decimal('0.00'), output_field=DecimalField())
+                )['tot']
+                paid_ven = VendorPayment.objects.filter(vendor=v_obj).aggregate(
+                    tot=Coalesce(Sum('amount'), Decimal('0.00'), output_field=DecimalField())
+                )['tot']
+                billed_now = float(entry.expense.amount) if (entry.expense and entry.expense.amount) else 0.0
+                after_bal = float((billed_exp + billed_lab) - paid_ven)
+                prev_bal = after_bal + amt - billed_now
+                enriched['partyBalance'] = {
+                    'entityType': 'vendor',
+                    'title': f"VENDOR BALANCE · {v_obj.name}",
+                    'previousBalance': prev_bal,
+                    'invoicedNow': billed_now,
+                    'paidNow': amt,
+                    'afterBalance': max(0.0, after_bal),
+                    'dueLabel': 'Vendor balance due' if after_bal > 0.01 else 'Vendor settled',
+                }
+
+        # Account balance card (Bank or Petty Cash before/after)
+        if not enriched.get('accountBalance'):
+            def _subsequent_q(e):
+                if e.date is None:
+                    return Q(id__gt=e.id)
+                if e.time is None:
+                    return Q(date__gt=e.date) | Q(date=e.date, id__gt=e.id)
+                return (
+                    Q(date__gt=e.date) |
+                    Q(date=e.date, time__gt=e.time) |
+                    Q(date=e.date, time=e.time, id__gt=e.id) |
+                    Q(date=e.date, time__isnull=True, id__gt=e.id)
+                )
+
+            def _build_acc_card(acc_filter, title, cur_bal, only_approved_in=False):
+                subsequent = (
+                    CashBookEntry.objects.filter(**acc_filter)
+                    .exclude(approval_status='rejected')
+                    .filter(_subsequent_q(entry))
+                )
+                in_q = subsequent.filter(entry_type='in', **({'approval_status': 'approved'} if only_approved_in else {}))
+                later_in = in_q.aggregate(tot=Coalesce(Sum('amount'), Decimal('0.00'), output_field=DecimalField()))['tot']
+                later_out = subsequent.filter(entry_type='out').aggregate(tot=Coalesce(Sum('amount'), Decimal('0.00'), output_field=DecimalField()))['tot']
+                after_acc = float(cur_bal or 0) - float(later_in - later_out)
+                before_acc = after_acc - (amt if is_in else -amt)
+                return {
+                    'title': title,
+                    'before': before_acc,
+                    'delta': amt,
+                    'after': after_acc,
+                    'isIn': is_in,
+                }
+
+            if entry.bank_account:
+                b = entry.bank_account
+                enriched['accountName'] = f"{b.bank_name}" + (f" · {b.account_number}" if b.account_number else "")
+                enriched['accountBalance'] = _build_acc_card({'bank_account': b}, enriched['accountName'], b.balance)
+            elif entry.petty_cash_account:
+                p = entry.petty_cash_account
+                enriched['accountName'] = p.name
+                enriched['accountBalance'] = _build_acc_card({'petty_cash_account': p}, p.name, p.balance, only_approved_in=True)
+
+        # Attachment / Proof metadata
+        if not enriched.get('attachmentName'):
+            cf = entry.custom_fields if isinstance(entry.custom_fields, dict) else {}
+            att_n = cf.get('attachment_name') or ''
+            if not att_n and isinstance(cf.get('attachments'), list) and cf['attachments']:
+                first_att = cf['attachments'][0]
+                if isinstance(first_att, dict):
+                    att_n = first_att.get('name') or first_att.get('file_name') or ''
+            if not att_n and entry.job_order and entry.job_order.attachment_name:
+                att_n = entry.job_order.attachment_name
+            if att_n:
+                enriched['attachmentName'] = att_n
+
+        return enriched
+
     def post(self, request):
         from django.http import HttpResponse
         from .pdf_generator import universal_pdf_generator, format_dynamic_filename
 
-        voucher_data = request.data or {}
+        voucher_data = self._enrich_from_entry(request.user, request.data or {})
         v_type = voucher_data.get('voucherType') or 'Payment Voucher'
         v_no = voucher_data.get('voucherNo') or 'VCH'
         payee_name = (
@@ -8643,3 +8970,189 @@ class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = AuditLog.objects.all().select_related('user')
     serializer_class = AuditLogSerializer
     permission_classes = [permissions.IsAuthenticated, IsAdminRoleUser]
+
+
+class MyHistoryAPIView(views.APIView):
+    """
+    Returns a unified, reverse-chronological activity history strictly scoped to request.user
+    across customer/vendor/labour creation, transactions, payments, expenses, jobs, and edits/deletions.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        user = request.user
+        category_filter = (request.query_params.get('category') or 'all').strip().lower()
+        search_q = (request.query_params.get('search') or '').strip().lower()
+        start_date_str = (request.query_params.get('start_date') or '').strip()
+        end_date_str = (request.query_params.get('end_date') or '').strip()
+
+        start_d = None
+        end_d = None
+        if start_date_str:
+            try:
+                start_d = datetime.datetime.strptime(start_date_str, '%Y-%m-%d').date()
+            except ValueError:
+                pass
+        if end_date_str:
+            try:
+                end_d = datetime.datetime.strptime(end_date_str, '%Y-%m-%d').date()
+            except ValueError:
+                pass
+
+        try:
+            page = max(1, int(request.query_params.get('page', 1)))
+        except (TypeError, ValueError):
+            page = 1
+        try:
+            page_size = min(200, max(10, int(request.query_params.get('page_size', 25))))
+        except (TypeError, ValueError):
+            page_size = 25
+
+        events = []
+
+        def _add_event(cat, action_label, title, details='', amount=None, flow='neutral', ts=None, route='', ref_id=''):
+            if ts is None:
+                return
+            ts_local = timezone.localtime(ts) if timezone.is_aware(ts) else ts
+            ev_date = ts_local.date() if hasattr(ts_local, 'date') else ts_local
+            if start_d and ev_date < start_d:
+                return
+            if end_d and ev_date > end_d:
+                return
+            events.append({
+                'id': f"{cat}-{ref_id}-{ts_local.strftime('%Y%m%d%H%M%S%f')}",
+                'category': cat,
+                'action': action_label,
+                'title': title or '-',
+                'details': details or '',
+                'amount': float(amount) if amount is not None else None,
+                'flow': flow,
+                'timestamp': ts_local.isoformat(),
+                'date_display': ts_local.strftime('%Y-%m-%d %I:%M %p'),
+                'route': route,
+            })
+
+        # 1. Customers created
+        for c in Customer.objects.filter(created_by=user).select_related('salesperson'):
+            parts = [c.company_name, c.phone, f"Salesman: {c.salesperson.name}" if c.salesperson else '']
+            _add_event('customers', 'Customer Created', c.name, ' · '.join(p for p in parts if p), None, 'neutral', c.created_at, '/officebook?tab=customers', c.id)
+
+        # 2. Vendors created
+        for v in Vendor.objects.filter(created_by=user):
+            parts = [v.company, v.business_group, v.phone]
+            _add_event('vendors', 'Vendor Created', v.name, ' · '.join(p for p in parts if p), None, 'neutral', v.created_at, '/officebook?tab=vendors', v.id)
+
+        # 3. Labour entries created
+        for l in Labour.objects.filter(created_by=user).select_related('job_order', 'vendor'):
+            parts = [l.job_order.order_id if l.job_order else '', l.vendor.name if l.vendor else '', l.status]
+            _add_event('labour', 'Labour Created', l.name, ' · '.join(p for p in parts if p), l.payment_amount, 'out', l.created_at, '/officebook?tab=labour', l.id)
+
+        # 4. Transactions (Office Ledger & Books)
+        for e in CashBookEntry.objects.filter(created_by=user).select_related('cashbook', 'customer', 'vendor', 'job_order'):
+            is_transfer = (
+                (e.debit_type or '').strip().lower() == 'transfer' or
+                (e.category or '').strip().lower() == 'transfer' or
+                'internal transfer' in (e.party_name or '').lower() or
+                '➔' in (e.party_name or '')
+            )
+            if is_transfer:
+                action_lbl = 'Fund Transfer'
+                flow = 'transfer'
+            elif e.entry_type == 'in':
+                action_lbl = 'Credit In (Receipt)'
+                flow = 'in'
+            else:
+                action_lbl = f"Debit Out ({e.debit_type or 'Expense'})"
+                flow = 'out'
+            acct = e.bank_account_name or e.petty_cash_account_name or e.payment_mode or ''
+            book_lbl = e.cashbook.name if e.cashbook else 'Office Ledger'
+            parts = [book_lbl, e.category, acct, e.remark]
+            target_route = f'/officebook?tab=book&book={e.cashbook_id}' if e.cashbook_id else '/officebook?tab=ledger'
+            _add_event('transactions', action_lbl, e.party_name or e.category or 'Transaction', ' · '.join(p for p in parts if p), e.amount, flow, e.created_at, target_route, e.id)
+
+        # 5. Payments done (Customer, Vendor, Salary)
+        for cp in CustomerPayment.objects.filter(created_by=user).select_related('customer', 'job_order'):
+            is_ref = cp.payment_type == 'refund'
+            parts = [cp.job_order.order_id if cp.job_order else '', cp.payment_type, cp.notes]
+            _add_event('payments', 'Customer Refund' if is_ref else 'Customer Payment', cp.customer.name if cp.customer else 'Customer', ' · '.join(p for p in parts if p), cp.amount, 'out' if is_ref else 'in', cp.created_at, '/officebook?tab=customers', f'cp{cp.id}')
+
+        for vp in VendorPayment.objects.filter(created_by=user).select_related('vendor', 'job_order'):
+            parts = [vp.job_order.order_id if vp.job_order else '', vp.notes]
+            _add_event('payments', 'Vendor Payment', vp.vendor.name if vp.vendor else 'Vendor', ' · '.join(p for p in parts if p), vp.amount, 'out', vp.created_at, '/officebook?tab=vendors', f'vp{vp.id}')
+
+        for sp in SalaryPayment.objects.filter(created_by=user).select_related('staff'):
+            s_name = sp.staff_name or (sp.staff.get_full_name() or sp.staff.username if sp.staff else 'Staff')
+            parts = [sp.paid_month, sp.created_via, sp.description]
+            _add_event('payments', 'Salary Paid', s_name, ' · '.join(p for p in parts if p), sp.amount, 'out', sp.created_at, '/salary', f'sp{sp.id}')
+
+        # 6. Expenses recorded
+        for exp in Expense.objects.filter(created_by=user).select_related('vendor', 'job_order'):
+            parts = [exp.category, exp.type, exp.vendor.name if exp.vendor else '', exp.job_order.order_id if exp.job_order else '']
+            _add_event('expenses', 'Expense Recorded', exp.description or exp.category or 'Expense', ' · '.join(p for p in parts if p), exp.amount, 'out', exp.created_at, '/officebook?tab=expenses', exp.id)
+
+        # 7. Jobs, Enquiries, Planning, Books & Accounts
+        for j in JobOrder.objects.filter(created_by=user).select_related('customer'):
+            parts = [j.customer.name if j.customer else '', j.status]
+            _add_event('jobs', 'Job Order Created', f"{j.order_id or f'JOB#{j.id}'} · {j.title}", ' · '.join(p for p in parts if p), j.total_amount, 'neutral', j.created_at, f'/jobs/{j.id}?from=officebook', f'j{j.id}')
+
+        for enq in Enquiry.objects.filter(created_by=user).select_related('customer'):
+            c_name = enq.customer.name if enq.customer else (enq.customer_name or '')
+            parts = [c_name, enq.status]
+            _add_event('jobs', 'Enquiry Created', enq.title or c_name or f'ENQ#{enq.id}', ' · '.join(p for p in parts if p), enq.estimated_value, 'neutral', enq.created_at, '/officebook?tab=enquiries', f'enq{enq.id}')
+
+        for p in ProjectPlan.objects.filter(created_by=user).select_related('job_order'):
+            parts = [p.job_order.order_id if p.job_order else '', p.status]
+            _add_event('jobs', 'Project Plan Created', p.title, ' · '.join(p for p in parts if p), None, 'neutral', p.created_at, '/officebook?tab=planning', f'pp{p.id}')
+
+        for cb in CashBook.objects.filter(created_by=user):
+            _add_event('jobs', 'Office Book Created', cb.name, cb.description or '', cb.opening_balance, 'neutral', cb.created_at, f'/officebook?tab=book&book={cb.id}', f'cb{cb.id}')
+
+        for b in BankAccount.objects.filter(created_by=user):
+            _add_event('jobs', 'Bank Account Added', b.bank_name, b.account_number or '', b.balance, 'neutral', b.created_at, '/officebook?tab=bank_accounts', f'bk{b.id}')
+
+        for pca in PettyCashAccount.objects.filter(created_by=user):
+            _add_event('jobs', 'Petty Cash Account Added', pca.name, pca.holder_name or '', pca.balance, 'neutral', pca.created_at, '/officebook?tab=bank_accounts', f'pc{pca.id}')
+
+        # 8. Edits & Recycle Bin Deletions
+        for log in AuditLog.objects.filter(user=user):
+            amt = log.new_value.get('amount') if isinstance(log.new_value, dict) else None
+            log_route = f'/jobs/{log.record_id}?from=officebook' if log.model_name == 'JobOrder' and log.record_id else ''
+            _add_event('edits_deletions', f"Edited {log.model_name}", log.note or log.action, f"{log.action} · Record #{log.record_id}", amt, 'neutral', log.created_at, log_route, f'al{log.id}')
+
+        for rbi in RecycleBinItem.objects.filter(deleted_by=user):
+            details = ' · '.join(p for p in [rbi.entity_type, rbi.item_summary] if p)
+            _add_event('edits_deletions', f"Deleted {rbi.model_name}", rbi.item_name, details, None, 'neutral', rbi.deleted_at, '/officebook?tab=recycle_bin', f'rb{rbi.id}')
+
+        # Search filter across title / action / details
+        if search_q:
+            events = [
+                ev for ev in events
+                if search_q in ev['title'].lower()
+                or search_q in ev['action'].lower()
+                or search_q in ev['details'].lower()
+            ]
+
+        events.sort(key=lambda x: x['timestamp'], reverse=True)
+
+        # Compute counts by category before category filter
+        cat_keys = ['customers', 'vendors', 'labour', 'transactions', 'payments', 'expenses', 'jobs', 'edits_deletions']
+        counts = {'all': len(events)}
+        for k in cat_keys:
+            counts[k] = sum(1 for ev in events if ev['category'] == k)
+
+        if category_filter and category_filter != 'all':
+            filtered = [ev for ev in events if ev['category'] == category_filter]
+        else:
+            filtered = events
+
+        total = len(filtered)
+        start_idx = (page - 1) * page_size
+        end_idx = start_idx + page_size
+
+        return Response({
+            'counts': counts,
+            'total': total,
+            'page': page,
+            'page_size': page_size,
+            'results': filtered[start_idx:end_idx],
+        })

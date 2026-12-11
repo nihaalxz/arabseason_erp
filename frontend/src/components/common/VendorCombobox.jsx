@@ -24,7 +24,9 @@ const VendorCombobox = ({
   onCompanyChange,
   vendorCompanyName = '',
   compact = false,
-  showPayable = true
+  showPayable = true,
+  inputHeight = null,
+  strongContrast = false
 }) => {
   const [isOpen, setIsOpen] = useState(false)
   const [isEditing, setIsEditing] = useState(false)
@@ -176,17 +178,23 @@ const VendorCombobox = ({
     n.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })
 
   // Monochrome / slate palette matching Cashbook theme
-  const bg         = isDarkMode ? '#141517' : '#ffffff'
-  const border     = isDarkMode ? '1px solid #282B32' : '1px solid var(--border, #E4E4E4)'
-  const borderOpen = isDarkMode ? '1px solid #FFFFFF' : '1px solid #0A0A0A'
-  const color      = isDarkMode ? '#ffffff' : '#0f172a'
-  const iconColor  = isDarkMode ? '#8C8C8C' : '#94a3b8'
+  const bg         = isDarkMode ? (strongContrast ? '#181a1f' : '#141517') : '#ffffff'
+  const border     = strongContrast
+    ? (isDarkMode ? '2px solid #475569' : '2px solid #94a3b8')
+    : (isDarkMode ? '1px solid #282B32' : '1px solid var(--border, #E4E4E4)')
+  const borderOpen = strongContrast
+    ? (isDarkMode ? '2px solid #e2e8f0' : '2px solid #0f172a')
+    : (isDarkMode ? '1px solid #FFFFFF' : '1px solid #0A0A0A')
+  const color      = isDarkMode ? '#ffffff' : '#090d16'
+  const iconColor  = strongContrast ? (isDarkMode ? '#cbd5e1' : '#334155') : (isDarkMode ? '#8C8C8C' : '#94a3b8')
   const menuBg     = isDarkMode ? '#141517' : '#ffffff'
-  const menuBorder = isDarkMode ? '1px solid #282B32' : '1px solid var(--border, #E4E4E4)'
+  const menuBorder = strongContrast
+    ? (isDarkMode ? '1.5px solid #475569' : '1.5px solid #94a3b8')
+    : (isDarkMode ? '1px solid #282B32' : '1px solid var(--border, #E4E4E4)')
   const menuShadow = isDarkMode ? '0 12px 32px rgba(0,0,0,0.75)' : '0 8px 24px rgba(15,23,42,0.12)'
   const rowHover   = isDarkMode ? '#1E2024' : '#f8fafc'
   const rowSel     = isDarkMode ? '#27272a' : '#f1f5f9'
-  const subColor   = isDarkMode ? '#8C8C8C' : '#64748b'
+  const subColor   = strongContrast ? (isDarkMode ? '#cbd5e1' : '#475569') : (isDarkMode ? '#8C8C8C' : '#64748b')
 
   const showSelectedCard = selectedVendor && !isEditing && !isCreatingNew
 
@@ -339,10 +347,10 @@ const VendorCombobox = ({
             transition: 'border-color 0.15s ease, box-shadow 0.15s ease'
           }}
           onMouseEnter={(e) => {
-            e.currentTarget.style.borderColor = isDarkMode ? '#52525b' : '#94a3b8'
+            e.currentTarget.style.borderColor = strongContrast ? (isDarkMode ? '#e2e8f0' : '#0f172a') : (isDarkMode ? '#52525b' : '#94a3b8')
           }}
           onMouseLeave={(e) => {
-            e.currentTarget.style.borderColor = isDarkMode ? '#282B32' : 'var(--border, #E4E4E4)'
+            e.currentTarget.style.borderColor = strongContrast ? (isDarkMode ? '#475569' : '#94a3b8') : (isDarkMode ? '#282B32' : 'var(--border, #E4E4E4)')
           }}
         >
           {compact ? (
@@ -486,16 +494,17 @@ const VendorCombobox = ({
             required={required}
             autoFocus={autoFocus}
             autoComplete="off"
+            className={strongContrast ? 'cred-input' : undefined}
             style={{
               width: '100%',
               boxSizing: 'border-box',
-              height: compact ? '40px' : '44px',
+              height: inputHeight || (compact ? '40px' : '44px'),
               background: bg,
-              border: isOpen ? borderOpen : border,
+              border: isOpen ? (strongContrast ? (isDarkMode ? '2px solid #e2e8f0' : '2px solid #0f172a') : borderOpen) : (strongContrast ? (isDarkMode ? '2px solid #475569' : '2px solid #94a3b8') : border),
               borderRadius: compact ? '12px' : '10px',
               color,
               fontSize: '0.88rem',
-              fontWeight: '500',
+              fontWeight: strongContrast ? '600' : '500',
               padding: '0 36px 0 12px',
               outline: 'none',
               transition: 'border 0.15s ease',

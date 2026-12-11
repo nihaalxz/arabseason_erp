@@ -6,7 +6,7 @@ import { CredAnimatedTabs } from '../components/cashbook/cred/CredAnimatedTabs'
 import CredSearchInput from '../components/cashbook/cred/CredSearchInput'
 import { useSearchParams, useNavigate } from 'react-router-dom'
 import { useSettings } from '../contexts/SettingsContext'
-import { Clock, Paperclip, Download, Eye as LucideEye, Printer, ExternalLink, UploadCloud, FilePlus, X, RotateCcw, ChevronLeft, ChevronRight, Check } from 'lucide-react'
+import { Clock, Paperclip, Download, Eye as LucideEye, Printer, ExternalLink, UploadCloud, FilePlus, X, RotateCcw, ChevronLeft, ChevronRight, Check, History } from 'lucide-react'
 import { Edit, Trash2, Plus, Eye, RefreshCw, AlertCircle, CreditCard, CheckCircle2, XCircle, UserPlus, User, FileText, ArrowUpDown, ArrowUp, ArrowDown, Briefcase, Layers, BookOpen, Folder } from '../components/icons'
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip as RechartsTooltip, Legend } from 'recharts'
 import Select from 'react-select'
@@ -32,6 +32,7 @@ import { canAccessPermission, isUserAdmin } from '../constants/permissions'
 import AccessDenied from '../components/common/AccessDenied'
 import DynamicCustomFields from '../components/common/DynamicCustomFields'
 import JobOrderDetailModal from '../components/jobs/JobOrderDetailModal'
+import JobOrderEditHistoryModal from '../components/jobs/JobOrderEditHistoryModal'
 import InlineJobStatusSelect, { applyInlineJobOrderStatus } from '../components/jobs/InlineJobStatusSelect'
 import AdvancePaymentSource from '../components/jobs/AdvancePaymentSource'
 import { showConfirm, showAlert, showSuccess, showError, showWarning, showToast } from '../utils/swal'
@@ -532,6 +533,7 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
   // Modal & Form State
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [editingJob, setEditingJob] = useState(null)
+  const [historyJob, setHistoryJob] = useState(null)
   const [contractPrefix, setContractPrefix] = useState('JOB')
   const [contractNumber, setContractNumber] = useState('')
   const [formData, setFormData] = useState({
@@ -2486,11 +2488,41 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
                               style={{ borderBottom: '1px solid var(--border, #E4E4E4)', cursor: 'pointer', transition: 'background-color 0.15s ease' }}
                               onClick={() => navigate(`/jobs/${job.id}`)}
                             >
-                              {/* Contract ID (Plain text, weight 500, tabular-nums) */}
+                              {/* Contract ID (Plain text, clickable when edited to view edit history) */}
                               <td style={{ padding: '10px 12px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
-                                <span style={{ fontWeight: 500, fontSize: '13px', color: 'var(--text, #111111)', fontVariantNumeric: 'tabular-nums' }}>
-                                  {job.order_id || `JOB${job.id.toString().padStart(4, '0')}`}
-                                </span>
+                                {(job.is_edited || Number(job.edit_count || 0) > 0) ? (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      setHistoryJob(job)
+                                    }}
+                                    title={`Edited ${job.edit_count || 1} time${(job.edit_count || 1) > 1 ? 's' : ''} — Click to view edit history`}
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '4px',
+                                      background: 'none',
+                                      border: 'none',
+                                      padding: 0,
+                                      fontWeight: 600,
+                                      fontSize: '13px',
+                                      color: '#b45309',
+                                      fontVariantNumeric: 'tabular-nums',
+                                      cursor: 'pointer',
+                                      textDecoration: 'underline',
+                                      textDecorationStyle: 'dotted',
+                                      textUnderlineOffset: '2px'
+                                    }}
+                                  >
+                                    <span>{job.order_id || `JOB${job.id.toString().padStart(4, '0')}`}</span>
+                                    <History size={12} />
+                                  </button>
+                                ) : (
+                                  <span style={{ fontWeight: 500, fontSize: '13px', color: 'var(--text, #111111)', fontVariantNumeric: 'tabular-nums' }}>
+                                    {job.order_id || `JOB${job.id.toString().padStart(4, '0')}`}
+                                  </span>
+                                )}
                               </td>
 
                               {/* Engagement Title (Client-facing Title) */}
@@ -3025,9 +3057,39 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
                               <div className="mobile-card-title-group">
                                 <div style={{ minWidth: 0, flex: 1 }}>
                                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap', marginBottom: '3px' }}>
-                                    <span style={{ fontWeight: 500, color: 'var(--text, #111111)', fontSize: '0.82rem', fontVariantNumeric: 'tabular-nums' }}>
-                                      {orderId}
-                                    </span>
+                                    {(job.is_edited || Number(job.edit_count || 0) > 0) ? (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation()
+                                          setHistoryJob(job)
+                                        }}
+                                        title={`Edited ${job.edit_count || 1} time${(job.edit_count || 1) > 1 ? 's' : ''} — Click to view edit history`}
+                                        style={{
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          gap: '4px',
+                                          background: 'none',
+                                          border: 'none',
+                                          padding: 0,
+                                          fontWeight: 600,
+                                          color: '#b45309',
+                                          fontSize: '0.82rem',
+                                          fontVariantNumeric: 'tabular-nums',
+                                          cursor: 'pointer',
+                                          textDecoration: 'underline',
+                                          textDecorationStyle: 'dotted',
+                                          textUnderlineOffset: '2px'
+                                        }}
+                                      >
+                                        <span>{orderId}</span>
+                                        <History size={12} />
+                                      </button>
+                                    ) : (
+                                      <span style={{ fontWeight: 500, color: 'var(--text, #111111)', fontSize: '0.82rem', fontVariantNumeric: 'tabular-nums' }}>
+                                        {orderId}
+                                      </span>
+                                    )}
                                   </div>
                                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                                     {(() => {
@@ -3965,6 +4027,13 @@ const JobOrders = ({ embedded = false, currentUser: currentUserProp = null }) =>
           }}
         />
       )}
+
+      <JobOrderEditHistoryModal
+        job={historyJob}
+        isOpen={Boolean(historyJob)}
+        onClose={() => setHistoryJob(null)}
+        onOpenJobDetail={(target) => navigate(`/jobs/${target.id}`)}
+      />
 
       {/* ── Scoped CRED Styles for Job Orders Page ── */}
       <style>{`

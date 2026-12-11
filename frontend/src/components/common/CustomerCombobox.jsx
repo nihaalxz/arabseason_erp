@@ -29,7 +29,10 @@ const CustomerCombobox = ({
   onSelectCustomer,
   onCustomerCreated,
   onCompanyChange,
-  customerCompanyName = ''
+  customerCompanyName = '',
+  inputHeight = '44px',
+  strongContrast = false,
+  placeholder = ''
 }) => {
   const [isOpen, setIsOpen] = useState(false)
   const [isEditing, setIsEditing] = useState(false)
@@ -255,17 +258,27 @@ const CustomerCombobox = ({
     (parseFloat(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })
 
   // Monochrome / slate palette
-  const bg         = isDarkMode ? '#1a1c20' : '#ffffff'
-  const border     = isDarkMode ? '1px solid #2e323a' : '1px solid #cbd5e1'
-  const borderOpen = isDarkMode ? '1px solid #52525b' : '1px solid #94a3b8'
-  const color      = isDarkMode ? '#ffffff' : '#0f172a'
-  const iconColor  = isDarkMode ? '#71767b' : '#94a3b8'
+  const bg         = isDarkMode ? '#181a1f' : '#ffffff'
+  const border     = strongContrast
+    ? (isDarkMode ? '2px solid #475569' : '2px solid #94a3b8')
+    : (isDarkMode ? '1px solid #2e323a' : '1px solid #cbd5e1')
+  const borderOpen = strongContrast
+    ? (isDarkMode ? '2px solid #e2e8f0' : '2px solid #0f172a')
+    : (isDarkMode ? '1px solid #52525b' : '1px solid #94a3b8')
+  const color      = isDarkMode ? '#ffffff' : '#090d16'
+  const iconColor  = strongContrast
+    ? (isDarkMode ? '#cbd5e1' : '#334155')
+    : (isDarkMode ? '#71767b' : '#94a3b8')
   const menuBg     = isDarkMode ? '#141517' : '#ffffff'
-  const menuBorder = isDarkMode ? '1px solid #232528' : '1px solid #e2e8f0'
+  const menuBorder = strongContrast
+    ? (isDarkMode ? '1.5px solid #475569' : '1.5px solid #94a3b8')
+    : (isDarkMode ? '1px solid #232528' : '1px solid #e2e8f0')
   const menuShadow = isDarkMode ? '0 12px 32px rgba(0,0,0,0.75)' : '0 8px 24px rgba(15,23,42,0.12)'
   const rowHover   = isDarkMode ? '#1e2024' : '#f8fafc'
   const rowSel     = isDarkMode ? '#27272a' : '#f1f5f9'
-  const subColor   = isDarkMode ? '#71767b' : '#64748b'
+  const subColor   = strongContrast
+    ? (isDarkMode ? '#cbd5e1' : '#475569')
+    : (isDarkMode ? '#71767b' : '#64748b')
 
   // When a valid customer is selected and the user is NOT actively typing to search:
   // Render the selected customer card view directly in the dropdown area!
@@ -429,10 +442,10 @@ const CustomerCombobox = ({
             transition: 'border-color 0.15s ease, box-shadow 0.15s ease'
           }}
           onMouseEnter={(e) => {
-            e.currentTarget.style.borderColor = isDarkMode ? '#52525b' : '#94a3b8'
+            e.currentTarget.style.borderColor = strongContrast ? (isDarkMode ? '#e2e8f0' : '#0f172a') : (isDarkMode ? '#52525b' : '#94a3b8')
           }}
           onMouseLeave={(e) => {
-            e.currentTarget.style.borderColor = isDarkMode ? '#2e323a' : '#cbd5e1'
+            e.currentTarget.style.borderColor = strongContrast ? (isDarkMode ? '#475569' : '#94a3b8') : (isDarkMode ? '#2e323a' : '#cbd5e1')
           }}
         >
           <div style={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column', gap: '3px' }}>
@@ -561,19 +574,21 @@ const CustomerCombobox = ({
               setIsOpen(true)
             }}
             
+            placeholder={placeholder}
             required={required}
             autoFocus={autoFocus}
             autoComplete="off"
+            className={strongContrast ? 'cred-input' : undefined}
             style={{
               width: '100%',
               boxSizing: 'border-box',
-              height: '44px',
+              height: inputHeight,
               background: bg,
               border: isOpen ? borderOpen : border,
               borderRadius: '10px',
               color,
               fontSize: '0.88rem',
-              fontWeight: '500',
+              fontWeight: strongContrast ? '600' : '500',
               padding: '0 36px 0 12px',
               outline: 'none',
               transition: 'border 0.15s ease',

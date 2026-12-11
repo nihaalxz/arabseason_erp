@@ -29,6 +29,8 @@ class CustomerSerializer(serializers.ModelSerializer):
     address = serializers.CharField(required=False, allow_blank=True, allow_null=True, default='')
     payable_amount = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, allow_null=True, default=Decimal('0.00'))
     custom_fields = serializers.JSONField(required=False, allow_null=True, default=dict)
+    salesperson_name = serializers.ReadOnlyField(source='salesperson.name')
+    salesperson_detail = serializers.SerializerMethodField()
     created_by_name = serializers.ReadOnlyField(source='created_by.username')
     total_billed = serializers.FloatField(read_only=True, default=0.0)
     paid_amount = serializers.FloatField(read_only=True, default=0.0)
@@ -49,7 +51,18 @@ class CustomerSerializer(serializers.ModelSerializer):
             'tax_number': {'required': False, 'allow_blank': True, 'allow_null': True},
             'payable_amount': {'required': False, 'allow_null': True},
             'custom_fields': {'required': False, 'allow_null': True},
+            'salesperson': {'required': False, 'allow_null': True},
         }
+
+    def get_salesperson_detail(self, obj):
+        if obj.salesperson_id and obj.salesperson:
+            return {
+                'id': obj.salesperson.id,
+                'name': obj.salesperson.name,
+                'phone': obj.salesperson.phone,
+                'email': obj.salesperson.email,
+            }
+        return None
 
     def get_pending_balance(self, obj):
         tb = getattr(obj, 'total_billed', None)
@@ -255,6 +268,7 @@ class JobOrderLookupSerializer(serializers.ModelSerializer):
         return self.get_balance(obj)
 
 class SalespersonSerializer(serializers.ModelSerializer):
+    customers_count = serializers.IntegerField(source='customers.count', read_only=True)
     enquiries_count = serializers.IntegerField(source='enquiries.count', read_only=True)
     job_orders_count = serializers.SerializerMethodField()
     total_sales = serializers.SerializerMethodField()
@@ -338,6 +352,8 @@ class JobOrderSerializer(serializers.ModelSerializer):
     linked_project = serializers.SerializerMethodField()
     cancelled_advance_retained = serializers.SerializerMethodField()
     advance_payment_source = serializers.SerializerMethodField()
+    edit_count = serializers.SerializerMethodField()
+    is_edited = serializers.SerializerMethodField()
     total_amount = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, default=Decimal('0.00'))
 
     class Meta:
@@ -665,6 +681,19 @@ class JobOrderSerializer(serializers.ModelSerializer):
             return 0.0
         return round((self.get_gross_margin(obj) / tot) * 100, 2)
 
+    def get_edit_count(self, obj):
+        counts_map = self.context.get('job_edit_counts')
+        if counts_map is not None:
+            return int(counts_map.get(str(obj.id), 0))
+        return AuditLog.objects.filter(
+            model_name='JobOrder',
+            action='JOB_ORDER_EDIT',
+            record_id=str(obj.id),
+        ).count()
+
+    def get_is_edited(self, obj):
+        return self.get_edit_count(obj) > 0
+
     def get_linked_project(self, obj):
         if self._is_list_view():
             return {'id': None, 'title': obj.project_name, 'status': 'Linked'} if obj.project_name else None
@@ -799,9 +828,17 @@ def build_job_order_financial_details(job, request=None):
         {'id': None, 'title': job.project_name, 'status': 'Linked'} if job.project_name else None
     )
 
+    job_edit_count = AuditLog.objects.filter(
+        model_name='JobOrder',
+        action='JOB_ORDER_EDIT',
+        record_id=str(job.id),
+    ).count()
+
     job_data = {
         'id': job.id,
         'order_id': job.order_id,
+        'edit_count': job_edit_count,
+        'is_edited': job_edit_count > 0,
         'title': job.title,
         'description': job.description or '',
         'status': job.status,

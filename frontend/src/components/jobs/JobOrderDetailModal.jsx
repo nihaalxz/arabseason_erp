@@ -592,287 +592,416 @@ export default function JobOrderDetailModal({
           </div>
         </div>
 
-        {/* ── REALISTIC A4 PDF DOCUMENT SHEET (DAILY JOB LOG) ── */}
-        <div 
-          className="job-order-pdf-page"
-          style={{
-            height: 'min(calc(94vh - 58px), 820px)',
-            width: 'calc(min(calc(94vh - 58px), 820px) * 0.7071)',
-            aspectRatio: '210 / 297',
-            maxWidth: '96vw',
-            backgroundColor: '#ffffff',
-            color: '#0f172a',
-            borderRadius: '4px',
-            boxShadow: '0 20px 60px rgba(0,0,0,0.35), 0 0 0 1px rgba(0,0,0,0.08)',
-            padding: '22px 26px 16px',
-            boxSizing: 'border-box',
-            fontFamily: 'Inter, system-ui, -apple-system, sans-serif',
-            position: 'relative',
-            overflow: 'hidden',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-            flexShrink: 0
-          }}
-        >
-          {/* Subtle floral watermark in center of page matching reference */}
-          <div style={{
-            position: 'absolute',
-            top: '50%',
-            left: '50%',
-            transform: 'translate(-50%, -50%)',
-            opacity: 0.045,
-            pointerEvents: 'none',
-            zIndex: 0
-          }}>
-            <img src="/logo_black.png" alt="" style={{ width: '220px', height: '220px', objectFit: 'contain' }} />
-          </div>
+        {/* ── LIGHT FINTECH A4 DOCUMENT SHEET (JOB LOG) ── */}
+        {(() => {
+          const fmtSar = (n) =>
+            `SAR ${Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+          const orderNumStr = activeJob.order_id || `JOB${activeJob.id}`
+          const clientLabel = (activeJob.customer_name || 'CLIENT').toUpperCase()
+          const salespersonLabel = activeJob.salesperson_name || activeJob.salesperson_detail?.name || '—'
+          const creatorLabel = activeJob.created_by_staff || activeJob.created_by_name || 'System'
+          const isSettled = totalVal > 0 && balanceVal <= 0.01
+          const heroAmountColor = isSettled ? '#16A34A' : '#0F172A'
 
-          {/* 1. DOCUMENT HEADER */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '10px', position: 'relative', zIndex: 1, flexShrink: 0 }}>
-            {/* Left: Logo & Customer / Status */}
-            <div>
-              <div style={{ marginBottom: '4px' }}>
-                <img src="/logo_colored_wordmark.png" alt="Arab Season" style={{ height: '32px', width: 'auto', objectFit: 'contain' }} />
+          return (
+            <div
+              className="job-order-pdf-page"
+              style={{
+                height: 'min(calc(94vh - 58px), 820px)',
+                width: 'calc(min(calc(94vh - 58px), 820px) * 0.7071)',
+                aspectRatio: '210 / 297',
+                maxWidth: '96vw',
+                backgroundColor: '#FFFFFF',
+                color: '#0F172A',
+                borderRadius: '6px',
+                boxShadow: '0 20px 60px rgba(0,0,0,0.35), 0 0 0 1px #E2E8F0',
+                padding: '22px 26px 14px',
+                boxSizing: 'border-box',
+                fontFamily: 'Inter, system-ui, -apple-system, sans-serif',
+                position: 'relative',
+                overflow: 'hidden',
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'space-between',
+                flexShrink: 0,
+              }}
+            >
+              {/* Subtle centered watermark */}
+              <div style={{
+                position: 'absolute',
+                top: '52%',
+                left: '50%',
+                transform: 'translate(-50%, -50%)',
+                opacity: 0.035,
+                pointerEvents: 'none',
+                zIndex: 0,
+              }}>
+                <img src="/logo_black.png" alt="" style={{ width: '210px', height: '210px', objectFit: 'contain' }} />
               </div>
-              <div style={{ fontSize: '11px', fontWeight: 800, color: '#0f172a', marginTop: '2px' }}>
-                Client Name : <span style={{ fontWeight: 800, textTransform: 'uppercase' }}>{activeJob.customer_name || 'CLIENT'}</span>
-              </div>
-              <div style={{ fontSize: '11px', fontWeight: 800, color: '#0f172a', marginTop: '1px' }}>
-                Status : <span style={{ fontWeight: 600 }}>{activeJob.status || 'Pending'}</span>
-              </div>
-              {(activeJob.salesperson_name || activeJob.salesperson_detail?.name) && (
-                <div style={{ fontSize: '11px', fontWeight: 800, color: '#0f172a', marginTop: '1px' }}>
-                  Salesperson : <span style={{ fontWeight: 600 }}>{activeJob.salesperson_name || activeJob.salesperson_detail?.name}</span>
-                </div>
-              )}
-            </div>
 
-            {/* Right: JOB LOG, Date, Order ID */}
-            <div style={{ textAlign: 'right' }}>
-              <div style={{ fontSize: '20px', fontWeight: 900, color: '#1E3A8A', letterSpacing: '-0.02em', textTransform: 'uppercase' }}>
-                JOB LOG
-              </div>
-              <div style={{ marginTop: '3px', fontSize: '11px', fontWeight: 800, color: '#0f172a' }}>
-                Date : <span>{formatDateDDMMYYYY(activeJob.created_at)}</span>
-              </div>
-              <div style={{ marginTop: '1px', fontSize: '11px', fontWeight: 800, color: '#0f172a' }}>
-                Job Order No : <span style={{ fontFamily: 'monospace', fontSize: '11.5px' }}>{activeJob.order_id || `JOB${activeJob.id}`}</span>
-              </div>
-              {(activeJob.created_by_staff || activeJob.created_by_name) && (
-                <div style={{ marginTop: '1px', fontSize: '11px', fontWeight: 800, color: '#0f172a' }}>
-                  Created By : <span style={{ fontWeight: 600 }}>{activeJob.created_by_staff || activeJob.created_by_name}</span>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* 2. MAIN 2-COLUMN TABLE (DESCRIPTION & REMARK) */}
-          <div 
-            style={{
-              flex: 1,
-              display: 'flex',
-              flexDirection: 'column',
-              minHeight: 0,
-              border: '1px solid #7F8080',
-              borderRadius: '10px',
-              overflow: 'hidden',
-              position: 'relative',
-              zIndex: 1,
-              backgroundColor: '#ffffff'
-            }}
-          >
-            {/* Header Row */}
-            <div style={{ display: 'flex', borderBottom: '1px solid #475569', backgroundColor: '#ffffff', flexShrink: 0 }}>
-              <div style={{ flex: 1, textAlign: 'center', padding: '5px 8px', fontSize: '10px', fontWeight: 800, color: '#0f172a', letterSpacing: '0.04em', borderRight: '1px solid #475569' }}>
-                DESCRIPTION
-              </div>
-              <div style={{ width: '130px', textAlign: 'center', padding: '5px 8px', fontSize: '10px', fontWeight: 800, color: '#0f172a', letterSpacing: '0.04em' }}>
-                REMARK
-              </div>
-            </div>
-
-            {/* Body Row */}
-            <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
-              {/* Left Column (DESCRIPTION) */}
-              <div style={{ flex: 1, padding: '12px 14px', borderRight: '1px solid #475569', display: 'flex', flexDirection: 'column', overflowY: 'auto' }}>
-                {/* Title */}
-                <div style={{ fontSize: '14px', fontWeight: 900, color: '#0f172a', textTransform: 'uppercase', letterSpacing: '-0.01em', marginBottom: '3px' }}>
-                  {activeJob.title || 'GENERAL CONTRACT WORK'}
-                </div>
-
-                {/* Optional description lines */}
-                {activeJob.description && activeJob.description.trim() && activeJob.description.trim() !== activeJob.title && (
-                  <div style={{ fontSize: '9.5px', color: '#475569', marginBottom: '8px', whiteSpace: 'pre-line', lineHeight: '1.35' }}>
-                    {activeJob.description.trim()}
+              {/* TOP SECTION: Header + Hero + Meta Grid */}
+              <div style={{ position: 'relative', zIndex: 1, flexShrink: 0 }}>
+                {/* 1. Brand & Document Header */}
+                <div style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  paddingBottom: '10px',
+                  borderBottom: '1px solid #E2E8F0',
+                }}>
+                  <img
+                    src="/logo_colored_wordmark.png"
+                    alt="Arab Season"
+                    style={{ height: '30px', width: 'auto', objectFit: 'contain' }}
+                  />
+                  <div style={{ textAlign: 'right' }}>
+                    <div style={{ fontSize: '14px', fontWeight: 800, color: '#0F172A', letterSpacing: '0.04em' }}>
+                      JOB ORDER LOG
+                    </div>
+                    <div style={{ fontSize: '9.5px', fontWeight: 600, color: '#64748B', marginTop: '1px' }}>
+                      #{orderNumStr} &nbsp;·&nbsp; {formatDateDDMMYYYY(activeJob.created_at)}
+                    </div>
                   </div>
-                )}
+                </div>
 
-                {/* 3-Column Image & PDF Grid */}
-                {isFetchingDetails && allAttachments.length === 0 && activeJob.has_attachment ? (
-                  <div style={{ padding: '16px', textAlign: 'center', color: '#64748b', fontSize: '11px' }}>
-                    Loading attached images & files...
+                {/* 2. Hero Amount & Status Pill */}
+                <div style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'flex-start',
+                  padding: '12px 0 10px',
+                  gap: '12px',
+                }}>
+                  <div>
+                    <div style={{ fontSize: '8.5px', fontWeight: 700, color: '#64748B', letterSpacing: '0.08em', textTransform: 'uppercase' }}>
+                      JOB ORDER VALUE
+                    </div>
+                    <div style={{
+                      fontSize: '23px',
+                      fontWeight: 800,
+                      color: heroAmountColor,
+                      letterSpacing: '-0.02em',
+                      lineHeight: 1.15,
+                      marginTop: '2px',
+                      fontVariantNumeric: 'tabular-nums',
+                    }}>
+                      {fmtSar(totalVal)}
+                    </div>
+                    <div style={{ fontSize: '9.5px', color: '#475569', marginTop: '2px', fontWeight: 500 }}>
+                      {isSettled ? 'Fully settled' : balanceVal > 0 ? `Balance due: ${fmtSar(balanceVal)}` : 'Open job order'}
+                    </div>
                   </div>
-                ) : allAttachments.length > 0 ? (
-                  <div 
-                    style={{
+
+                  <span style={{
+                    fontSize: '10px',
+                    fontWeight: 700,
+                    padding: '4px 11px',
+                    borderRadius: '9999px',
+                    backgroundColor: stBadge.bg,
+                    color: stBadge.text,
+                    border: `1px solid ${stBadge.border}`,
+                    whiteSpace: 'nowrap',
+                    marginTop: '2px',
+                  }}>
+                    {stBadge.label}
+                  </span>
+                </div>
+
+                {/* 3. 2-Column Key-Value Details Grid (Hairline Dividers) */}
+                <div style={{
+                  display: 'grid',
+                  gridTemplateColumns: '1fr 1fr',
+                  gap: '0 22px',
+                  borderTop: '1px solid #E2E8F0',
+                  marginBottom: '10px',
+                }}>
+                  {[
+                    { k: 'Client', v: clientLabel, bold: true },
+                    { k: 'Job Order No.', v: orderNumStr, mono: true, bold: true },
+                    { k: 'Date Created', v: formatDateDDMMYYYY(activeJob.created_at) },
+                    { k: 'Created By', v: creatorLabel },
+                    { k: 'Salesperson', v: salespersonLabel },
+                    { k: 'Reference', v: activeJob.invoice_number || activeJob.quotation_number || '—' },
+                  ].map((row, i) => (
+                    <div
+                      key={i}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '8px',
+                        padding: '5px 0',
+                        borderBottom: '1px solid #F1F5F9',
+                        fontSize: '9.5px',
+                      }}
+                    >
+                      <span style={{ color: '#64748B', fontWeight: 500, whiteSpace: 'nowrap' }}>{row.k}</span>
+                      <span style={{
+                        color: '#0F172A',
+                        fontWeight: row.bold ? 700 : 600,
+                        fontFamily: row.mono ? 'monospace' : 'inherit',
+                        textAlign: 'right',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}>
+                        {row.v}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* MIDDLE SECTION: Work Description & Attachments Rounded Card */}
+              <div style={{
+                flex: 1,
+                minHeight: 0,
+                display: 'flex',
+                flexDirection: 'column',
+                border: '1px solid #E2E8F0',
+                borderRadius: '10px',
+                backgroundColor: '#FFFFFF',
+                overflow: 'hidden',
+                position: 'relative',
+                zIndex: 1,
+                marginBottom: '10px',
+              }}>
+                <div style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  padding: '6px 12px',
+                  backgroundColor: '#F8FAFC',
+                  borderBottom: '1px solid #E2E8F0',
+                  flexShrink: 0,
+                }}>
+                  <span style={{ fontSize: '8.5px', fontWeight: 700, color: '#475569', letterSpacing: '0.07em', textTransform: 'uppercase' }}>
+                    WORK SCOPE & SITE ATTACHMENTS
+                  </span>
+                  <span style={{ fontSize: '8.5px', fontWeight: 600, color: '#64748B' }}>
+                    {allAttachments.length} {allAttachments.length === 1 ? 'file' : 'files'}
+                  </span>
+                </div>
+
+                <div style={{ flex: 1, padding: '10px 12px', overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
+                  <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#0F172A', textTransform: 'uppercase', letterSpacing: '-0.01em', marginBottom: '3px' }}>
+                    {activeJob.title || 'GENERAL CONTRACT WORK'}
+                  </div>
+
+                  {activeJob.description && activeJob.description.trim() && activeJob.description.trim() !== activeJob.title && (
+                    <div style={{ fontSize: '9.5px', color: '#475569', marginBottom: '8px', whiteSpace: 'pre-line', lineHeight: '1.4' }}>
+                      {activeJob.description.trim()}
+                    </div>
+                  )}
+
+                  {isFetchingDetails && allAttachments.length === 0 && activeJob.has_attachment ? (
+                    <div style={{ margin: 'auto 0', padding: '16px', textAlign: 'center', color: '#64748B', fontSize: '10px' }}>
+                      Loading attached images & files...
+                    </div>
+                  ) : allAttachments.length > 0 ? (
+                    <div style={{
                       display: 'grid',
                       gridTemplateColumns: 'repeat(3, 1fr)',
-                      gap: '4px 6px',
-                      marginTop: '3px'
-                    }}
-                  >
-                    {allAttachments.map((att, idx) => {
-                      const isImg = isImageAttachment(att)
-                      const isPdf = isPdfAttachment(att)
-                      const rawName = att.name || `ITEM-${idx + 1}`
-                      const cleanCaption = rawName.replace(/\.[a-zA-Z0-9]+$/, '').toUpperCase()
+                      gap: '6px',
+                      marginTop: '6px',
+                    }}>
+                      {allAttachments.map((att, idx) => {
+                        const isImg = isImageAttachment(att)
+                        const isPdf = isPdfAttachment(att)
+                        const rawName = att.name || `ITEM-${idx + 1}`
+                        const cleanCaption = rawName.replace(/\.[a-zA-Z0-9]+$/, '').toUpperCase()
 
-                      return (
-                        <div 
-                          key={idx}
-                          onClick={() => {
-                            if (isImg) {
-                              const imgIdx = imageAttachments.findIndex(i => i.url === att.url)
-                              setActiveLightboxIndex(imgIdx >= 0 ? imgIdx : 0)
-                            } else {
-                              handleOpenDocumentAttachment(att)
-                            }
-                          }}
-                          style={{
-                            display: 'flex',
-                            flexDirection: 'column',
-                            alignItems: 'center',
-                            cursor: 'pointer',
-                            transition: 'transform 0.12s ease'
-                          }}
-                          onMouseEnter={(e) => (e.currentTarget.style.transform = 'scale(1.02)')}
-                          onMouseLeave={(e) => (e.currentTarget.style.transform = 'scale(1)')}
-                        >
-                          <div 
+                        return (
+                          <div
+                            key={idx}
+                            onClick={() => {
+                              if (isImg) {
+                                const imgIdx = imageAttachments.findIndex(i => i.url === att.url)
+                                setActiveLightboxIndex(imgIdx >= 0 ? imgIdx : 0)
+                              } else {
+                                handleOpenDocumentAttachment(att)
+                              }
+                            }}
                             style={{
+                              display: 'flex',
+                              flexDirection: 'column',
+                              alignItems: 'center',
+                              cursor: 'pointer',
+                              transition: 'transform 0.12s ease',
+                            }}
+                            onMouseEnter={(e) => (e.currentTarget.style.transform = 'scale(1.02)')}
+                            onMouseLeave={(e) => (e.currentTarget.style.transform = 'scale(1)')}
+                          >
+                            <div style={{
                               width: '100%',
                               height: '62px',
-                              backgroundColor: '#ffffff',
-                              borderRadius: '3px',
+                              backgroundColor: '#F8FAFC',
+                              borderRadius: '6px',
                               overflow: 'hidden',
                               display: 'flex',
                               alignItems: 'center',
                               justifyContent: 'center',
-                              border: '1px solid #cbd5e1',
+                              border: '1px solid #E2E8F0',
                               boxSizing: 'border-box',
-                              position: 'relative'
-                            }}
-                          >
-                            {isImg ? (
-                              <>
-                                <img 
-                                  src={att.url} 
-                                  alt={cleanCaption}
-                                  onError={(e) => {
-                                    e.currentTarget.style.display = 'none';
-                                    if (e.currentTarget.nextElementSibling) {
-                                      e.currentTarget.nextElementSibling.style.display = 'flex';
-                                    }
-                                  }}
-                                  style={{ width: '100%', height: '100%', objectFit: 'contain', background: '#ffffff' }}
-                                />
-                                <div 
-                                  style={{ 
-                                    display: 'none', 
-                                    flexDirection: 'column', 
-                                    alignItems: 'center', 
+                            }}>
+                              {isImg ? (
+                                <>
+                                  <img
+                                    src={att.url}
+                                    alt={cleanCaption}
+                                    onError={(e) => {
+                                      e.currentTarget.style.display = 'none'
+                                      if (e.currentTarget.nextElementSibling) {
+                                        e.currentTarget.nextElementSibling.style.display = 'flex'
+                                      }
+                                    }}
+                                    style={{ width: '100%', height: '100%', objectFit: 'contain', background: '#FFFFFF' }}
+                                  />
+                                  <div style={{
+                                    display: 'none',
+                                    flexDirection: 'column',
+                                    alignItems: 'center',
                                     justifyContent: 'center',
-                                    gap: '2px', 
-                                    color: '#475569', 
-                                    width: '100%', 
-                                    height: '100%', 
-                                    backgroundColor: '#f8fafc' 
-                                  }}
-                                >
-                                  <FileText size={18} style={{ color: '#0F7638' }} />
-                                  <span style={{ fontSize: '7.5px', fontWeight: 800, color: '#334155' }}>
-                                    {(rawName.split('.').pop() || 'FILE').toUpperCase()}
-                                  </span>
+                                    gap: '2px',
+                                    color: '#475569',
+                                    width: '100%',
+                                    height: '100%',
+                                    backgroundColor: '#F8FAFC',
+                                  }}>
+                                    <FileText size={16} style={{ color: '#0F7638' }} />
+                                    <span style={{ fontSize: '7.5px', fontWeight: 700, color: '#334155' }}>
+                                      {(rawName.split('.').pop() || 'FILE').toUpperCase()}
+                                    </span>
+                                  </div>
+                                </>
+                              ) : isPdf ? (
+                                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', color: '#DC2626', backgroundColor: '#FEF2F2', width: '100%', height: '100%', justifyContent: 'center' }}>
+                                  <FileText size={18} />
+                                  <span style={{ fontSize: '8px', fontWeight: 800, letterSpacing: '0.04em' }}>PDF</span>
                                 </div>
-                              </>
-                            ) : isPdf ? (
-                              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', color: '#dc2626', backgroundColor: '#fef2f2', width: '100%', height: '100%', justifyContent: 'center' }}>
-                                <FileText size={20} />
-                                <span style={{ fontSize: '8.5px', fontWeight: 800, letterSpacing: '0.04em' }}>PDF</span>
-                              </div>
-                            ) : (
-                              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', color: '#2563eb', backgroundColor: '#eff6ff', width: '100%', height: '100%', justifyContent: 'center' }}>
-                                <FileText size={20} />
-                                <span style={{ fontSize: '8px', fontWeight: 700 }}>DOCUMENT</span>
-                              </div>
-                            )}
+                              ) : (
+                                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', color: '#2563EB', backgroundColor: '#EFF6FF', width: '100%', height: '100%', justifyContent: 'center' }}>
+                                  <FileText size={18} />
+                                  <span style={{ fontSize: '7.5px', fontWeight: 700 }}>DOCUMENT</span>
+                                </div>
+                              )}
+                            </div>
+                            <div style={{ marginTop: '3px', fontSize: '7.5px', fontWeight: 700, color: '#334155', textAlign: 'center', wordBreak: 'break-word', lineHeight: '1.15' }}>
+                              {cleanCaption}
+                            </div>
                           </div>
-                          <div style={{ marginTop: '3px', fontSize: '8px', fontWeight: 800, color: '#0f172a', textAlign: 'center', wordBreak: 'break-word', lineHeight: '1.15' }}>
-                            {cleanCaption}
-                          </div>
-                        </div>
-                      )
-                    })}
-                  </div>
-                ) : (
-                  <div style={{ padding: '16px', textAlign: 'center', color: '#94a3b8', fontSize: '11px' }}>
-                    No site images attached.
-                  </div>
-                )}
+                        )
+                      })}
+                    </div>
+                  ) : (
+                    <div style={{
+                      margin: 'auto 0',
+                      padding: '12px',
+                      border: '1px dashed #CBD5E1',
+                      borderRadius: '8px',
+                      backgroundColor: '#F8FAFC',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '6px',
+                      color: '#64748B',
+                      fontSize: '9.5px',
+                    }}>
+                      <Paperclip size={12} />
+                      <span>No site images attached.</span>
+                    </div>
+                  )}
+                </div>
               </div>
 
-              {/* Right Column (REMARK + Bottom 3 Financial Boxes) */}
-              <div style={{ width: '130px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', backgroundColor: '#ffffff' }}>
-                {/* Remarks Area */}
-                <div style={{ padding: '6px', flex: 1, fontSize: '9.5px', color: '#64748b' }}>
-                  {/* Space for notes / comments */}
+              {/* BOTTOM SECTION: 2 Side-by-Side Rounded Cards + Signatures + Footer */}
+              <div style={{ position: 'relative', zIndex: 1, flexShrink: 0 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '12px' }}>
+                  {/* Card 1: Customer Billing Summary */}
+                  <div style={{
+                    border: '1px solid #E2E8F0',
+                    borderRadius: '10px',
+                    padding: '9px 12px',
+                    backgroundColor: '#FFFFFF',
+                  }}>
+                    <div style={{ fontSize: '8px', fontWeight: 700, color: '#64748B', letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: '6px' }}>
+                      CLIENT BILLING · {clientLabel.slice(0, 18)}
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '9.5px', color: '#475569', marginBottom: '3px' }}>
+                      <span>Total Amount</span>
+                      <span style={{ fontWeight: 600, color: '#0F172A', fontVariantNumeric: 'tabular-nums' }}>{fmtSar(totalVal)}</span>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '9.5px', color: '#475569', paddingBottom: '5px', borderBottom: '1px solid #F1F5F9' }}>
+                      <span>Amount Received</span>
+                      <span style={{ fontWeight: 600, color: paidVal > 0 ? '#16A34A' : '#0F172A', fontVariantNumeric: 'tabular-nums' }}>
+                        {paidVal > 0 ? `- ${fmtSar(paidVal)}` : fmtSar(0)}
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '10px', fontWeight: 700, marginTop: '5px' }}>
+                      <span style={{ color: '#0F172A' }}>Balance Due</span>
+                      <span style={{ color: balanceVal > 0.01 ? '#DC2626' : '#16A34A', fontVariantNumeric: 'tabular-nums' }}>
+                        {fmtSar(balanceVal)}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Card 2: Order Summary / Remarks */}
+                  <div style={{
+                    border: '1px solid #E2E8F0',
+                    borderRadius: '10px',
+                    padding: '9px 12px',
+                    backgroundColor: '#FFFFFF',
+                  }}>
+                    <div style={{ fontSize: '8px', fontWeight: 700, color: '#64748B', letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: '6px' }}>
+                      ORDER SUMMARY
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '9.5px', color: '#475569', marginBottom: '3px' }}>
+                      <span>Advance Logged</span>
+                      <span style={{ fontWeight: 600, color: '#0F172A', fontVariantNumeric: 'tabular-nums' }}>{fmtSar(advVal)}</span>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '9.5px', color: '#475569', paddingBottom: '5px', borderBottom: '1px solid #F1F5F9' }}>
+                      <span>Payment Terms</span>
+                      <span style={{ fontWeight: 600, color: '#0F172A' }}>{activeJob.payment_type || 'Standard'}</span>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '10px', fontWeight: 700, marginTop: '5px' }}>
+                      <span style={{ color: '#0F172A' }}>Collection State</span>
+                      <span style={{ color: isSettled ? '#16A34A' : '#C2410C' }}>
+                        {isSettled ? 'Settled' : balanceVal > 0.01 ? 'Due' : 'Open'}
+                      </span>
+                    </div>
+                  </div>
                 </div>
 
-                {/* 3-Row Financial Box at Bottom */}
-                <div style={{ borderTop: '1px solid #475569', flexShrink: 0 }}>
-                  {/* Box 1: Total Amount (Read-only) */}
-                  <div style={{ borderBottom: '1px solid #475569', padding: '4px 8px', minHeight: '30px', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-                    <span style={{ fontSize: '9px', fontWeight: 800, color: '#0f172a' }}>Total Amount</span>
-                    {totalVal > 0 && (
-                      <div style={{ fontSize: '10.5px', fontWeight: 800, color: '#0f172a', marginTop: '1px' }}>
-                        SAR {totalVal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                      </div>
-                    )}
-                  </div>
+                {/* 3-Column Signature Strip */}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '18px', marginTop: '4px', marginBottom: '8px' }}>
+                  {['Prepared by', 'Project Lead', 'Approved by'].map((lbl) => (
+                    <div key={lbl} style={{ borderTop: '1px solid #CBD5E1', paddingTop: '3px', fontSize: '8px', color: '#64748B' }}>
+                      {lbl}
+                    </div>
+                  ))}
+                </div>
 
-                  {/* Box 2: Amount Update */}
-                  <div style={{ borderBottom: '1px solid #475569', padding: '4px 8px', minHeight: '30px', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-                    <div style={{ fontSize: '9px', fontWeight: 800, color: '#0f172a' }}>Amount Update</div>
-                    {paidVal > 0 && (
-                      <div style={{ fontSize: '10.5px', fontWeight: 800, color: '#0f172a', marginTop: '1px' }}>
-                        SAR {paidVal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Box 3: Balance Amount */}
-                  <div style={{ padding: '4px 8px', minHeight: '30px', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-                    <div style={{ fontSize: '9px', fontWeight: 800, color: '#0f172a' }}>Balance Amount</div>
-                    {balanceVal > 0 && (
-                      <div style={{ fontSize: '10.5px', fontWeight: 800, color: balanceVal > 0.01 ? '#dc2626' : '#16a34a', marginTop: '1px' }}>
-                        SAR {balanceVal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                      </div>
-                    )}
-                  </div>
+                {/* Minimal Footer */}
+                <div style={{
+                  borderTop: '1px solid #F1F5F9',
+                  paddingTop: '5px',
+                  textAlign: 'center',
+                  fontSize: '8.5px',
+                  fontWeight: 600,
+                  color: '#64748B',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '12px',
+                }}>
+                  <span>057 078 7710 / 057 528 7403</span>
+                  <span>·</span>
+                  <span>ad@arabseason.net</span>
                 </div>
               </div>
             </div>
-          </div>
-
-          {/* 3. FOOTER */}
-          <div style={{ marginTop: '8px', textAlign: 'center', position: 'relative', zIndex: 1, flexShrink: 0 }}>
-            <div style={{ fontSize: '9px', fontWeight: 700, color: '#1E293B', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '12px' }}>
-              <span>057 078 7710 / 057 528 7403</span>
-              <span>ad@arabseason.net</span>
-            </div>
-          </div>
-        </div>
+          )
+        })()}
       </div>
     </div>
 

@@ -7,12 +7,13 @@ import {
 } from '../icons'
 import { 
   Pencil, CheckCircle2, Folder, ArrowDownRight, Clock, UserPlus, ArrowLeft,
-  UploadCloud, Paperclip, FileText, Eye, XCircle, RotateCcw
+  UploadCloud, Paperclip, FileText, Eye, XCircle, RotateCcw, History
 } from 'lucide-react'
 import api from '../../api'
 import Modal from '../common/Modal'
 import JobOrderModal from '../jobs/JobOrderModal'
 import JobOrderDetailModal from '../jobs/JobOrderDetailModal'
+import JobOrderEditHistoryModal from '../jobs/JobOrderEditHistoryModal'
 import InlineJobStatusSelect, { applyInlineJobOrderStatus } from '../jobs/InlineJobStatusSelect'
 import { isUserAdmin } from '../../constants/permissions'
 import CashbookSelect from '../common/CashbookSelect'
@@ -187,6 +188,7 @@ export default function CashbookJobOrders({
   const [cashbooks, setCashbooks] = useState(initialBooks || [])
   const [searchQuery, setSearchQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState('All')
+  const [historyJob, setHistoryJob] = useState(null)
 
   // Sync initialJobOrders if passed or updated from parent without creating loop
   useEffect(() => {
@@ -1526,7 +1528,8 @@ export default function CashbookJobOrders({
             const hasDue = due > 0.01;
             const initialLetter = (job.title || 'J').charAt(0).toUpperCase();
             const refCode = formatJobRef(job.order_id || job.id);
-            const sublineText = `${refCode} · ${job.customer_name || 'Client'}${job.vendor_name ? ' · ' + job.vendor_name : ''}`;
+            const editCount = Number(job.edit_count || 0);
+            const isEdited = Boolean(job.is_edited || editCount > 0);
             const s = (job.status || '').toLowerCase();
             const isProgress = s === 'in progress';
             const isCompleted = s === 'completed' || s === 'settled';
@@ -1584,7 +1587,37 @@ export default function CashbookJobOrders({
                         marginTop: '2px',
                         lineHeight: 1.3
                       }}>
-                        {sublineText}
+                        {isEdited ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setHistoryJob(job);
+                            }}
+                            title={`Edited ${editCount || 1} time${(editCount || 1) > 1 ? 's' : ''} — Click to view edit history`}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '3px',
+                              background: 'none',
+                              border: 'none',
+                              padding: 0,
+                              font: 'inherit',
+                              fontWeight: 600,
+                              color: isDarkMode ? '#fbbf24' : '#b45309',
+                              cursor: 'pointer',
+                              textDecoration: 'underline',
+                              textDecorationStyle: 'dotted',
+                              textUnderlineOffset: '2px'
+                            }}
+                          >
+                            <span>{refCode}</span>
+                            <History size={11} />
+                          </button>
+                        ) : (
+                          <span>{refCode}</span>
+                        )}
+                        {` · ${job.customer_name || 'Client'}${job.vendor_name ? ' · ' + job.vendor_name : ''}`}
                       </div>
                     </div>
                   </div>
@@ -1846,6 +1879,8 @@ export default function CashbookJobOrders({
                   const due = !isNaN(bal) ? bal : Math.max(0, total - paid)
                   const hasDue = due > 0.01
                   const orderIdCode = formatJobRef(job.order_id || `JOB${job.id.toString().padStart(4, '0')}`)
+                  const editCount = Number(job.edit_count || 0)
+                  const isEdited = Boolean(job.is_edited || editCount > 0)
                   
                   const statusNormalized = String(job.status || '').toLowerCase().trim()
                   const statusTone = (statusNormalized === 'in progress' || statusNormalized === 'in_progress')
@@ -1873,7 +1908,37 @@ export default function CashbookJobOrders({
                             {job.title}
                           </span>
                           <span className="cred-cell-2l__secondary">
-                            {orderIdCode}{job.project_name ? ` • ${job.project_name}` : ''}
+                            {isEdited ? (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  setHistoryJob(job)
+                                }}
+                                title={`Edited ${editCount || 1} time${(editCount || 1) > 1 ? 's' : ''} — Click to view edit history`}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '4px',
+                                  background: 'none',
+                                  border: 'none',
+                                  padding: 0,
+                                  font: 'inherit',
+                                  fontWeight: 600,
+                                  color: isDarkMode ? '#fbbf24' : '#b45309',
+                                  cursor: 'pointer',
+                                  textDecoration: 'underline',
+                                  textDecorationStyle: 'dotted',
+                                  textUnderlineOffset: '2px'
+                                }}
+                              >
+                                <span>{orderIdCode}</span>
+                                <History size={11} />
+                              </button>
+                            ) : (
+                              orderIdCode
+                            )}
+                            {job.project_name ? ` • ${job.project_name}` : ''}
                           </span>
                         </div>
                       </td>
@@ -2587,6 +2652,14 @@ export default function CashbookJobOrders({
           </div>
         </form>
       </Modal>
+
+      <JobOrderEditHistoryModal
+        job={historyJob}
+        isOpen={Boolean(historyJob)}
+        onClose={() => setHistoryJob(null)}
+        isDarkMode={isDarkMode}
+        onOpenJobDetail={(target) => navigate(`/jobs/${target.id}?from=officebook`)}
+      />
 
     </div>
   )

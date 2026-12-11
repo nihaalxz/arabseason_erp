@@ -221,7 +221,11 @@ export function buildEntryVoucherPayload(entry) {
     : (isIn ? 'RECEIPT VOUCHER' : 'PAYMENT VOUCHER');
 
   const rawDate = entry.date || (entry.created_at ? String(entry.created_at).slice(0, 10) : '') || new Date().toISOString().slice(0, 10);
-  const jobOrder = entry.job_order_number || entry.job_order_title || entry.job_order_ref || '';
+  const jobOrderNum = entry.job_order_number || entry.job_order_ref || '';
+  const jobOrderTitle = entry.job_order_title || '';
+  const jobOrder = (jobOrderNum && jobOrderTitle)
+    ? `${jobOrderNum} · ${jobOrderTitle}`
+    : (jobOrderNum || jobOrderTitle || '');
   const accountName =
     entry.bank_account_name ||
     entry.petty_cash_account_name ||
@@ -232,21 +236,31 @@ export function buildEntryVoucherPayload(entry) {
   const notes = (isVend && billedAmt > 0 && billedAmt !== paidAmt)
     ? `Total Billed: ${formatCurrency(billedAmt)} | Paid Now: ${formatCurrency(paidAmt)}`
     : '';
+  const cf = (entry.custom_fields && typeof entry.custom_fields === 'object') ? entry.custom_fields : {};
+  const attachmentName = entry.attachment_name || cf.attachment_name || (Array.isArray(cf.attachments) && cf.attachments[0]?.name) || '';
 
   return {
+    entryId: entry.id || null,
+    entryType: entryType || (isIn ? 'in' : 'out'),
+    debitType,
     voucherType,
     voucherNo: entry.voucher_no || entry.reference_number || `VCH-${entry.id || Date.now().toString().slice(-6)}`,
     date: rawDate,
     amount: displayAmt,
+    billedAmount: billedAmt,
     payeeName,
     payeeRole,
     payeePhone: entry.phone || entry.mobile || '-',
     payeeId: entry.id_number || entry.tax_number || '',
+    paymentMode: entry.payment_mode || (entry.bank_account_name ? 'Bank Transfer' : 'Petty Cash'),
     accountName,
     referenceNo: entry.reference_no || entry.reference_number || (entry.id ? `TX-${entry.id}` : ''),
     jobOrder,
+    invoiceNumber: entry.invoice_number || '',
     category: entry.category || 'General',
     description,
+    runningBalance: entry.running_balance ?? entry.runningBalance ?? null,
+    attachmentName,
     particulars: [
       {
         item: description,

@@ -122,7 +122,7 @@ export default function JobOrderModal({
 
   // Quick Customer Creation Modal
   const [isCustomerModalOpen, setIsCustomerModalOpen] = useState(false)
-  const [customerForm, setCustomerForm] = useState({ name: '', company_name: '', phone: '', email: '' })
+  const [customerForm, setCustomerForm] = useState({ name: '', company_name: '', phone: '', email: '', salesperson: '' })
   const [submittingCustomer, setSubmittingCustomer] = useState(false)
 
   // Quick Salesperson Creation Modal
@@ -519,11 +519,20 @@ export default function JobOrderModal({
     if (!customerForm.name.trim()) return
     try {
       setSubmittingCustomer(true)
-      const res = await api.post('customers/', customerForm)
+      const payload = {
+        ...customerForm,
+        salesperson: customerForm.salesperson ? parseInt(customerForm.salesperson, 10) : null
+      }
+      const res = await api.post('customers/', payload)
       setCustomers(prev => [...prev, res.data].sort((a, b) => a.name.localeCompare(b.name)))
-      setFormData(prev => ({ ...prev, customer: res.data.id }))
+      setFormData(prev => ({
+        ...prev,
+        customer: res.data.id,
+        salesperson: prev.salesperson || (res.data.salesperson ? String(res.data.salesperson) : ''),
+        salesperson_name: prev.salesperson_name || res.data.salesperson_name || ''
+      }))
       setIsCustomerModalOpen(false)
-      setCustomerForm({ name: '', company_name: '', phone: '', email: '' })
+      setCustomerForm({ name: '', company_name: '', phone: '', email: '', salesperson: '' })
       showToast('Customer created', 'success')
     } catch (err) {
       console.error('Customer creation failed:', err)
@@ -898,7 +907,14 @@ export default function JobOrderModal({
                   } : null}
                   onChange={(selected) => {
                     const newCustomerId = selected ? selected.value : ''
-                    setFormData({ ...formData, customer: newCustomerId })
+                    const custObj = newCustomerId ? customers.find(x => String(x.id) === String(newCustomerId)) : null
+                    setFormData(prev => ({
+                      ...prev,
+                      customer: newCustomerId,
+                      ...(!editingJob && !prev.salesperson && custObj?.salesperson
+                        ? { salesperson: String(custObj.salesperson), salesperson_name: custObj.salesperson_name || '' }
+                        : {})
+                    }))
                     if (!editingJob) fetchCustomerPriorBalance(newCustomerId)
                   }}
                   noOptionsMessage={() => 'No customers found'}
@@ -1224,6 +1240,22 @@ export default function JobOrderModal({
               onChange={e => setCustomerForm({ ...customerForm, email: e.target.value })}
               placeholder="e.g. abdullah@example.com"
             />
+          </Field>
+
+          <Field label="Salesman">
+            <CredSelect
+              value={customerForm.salesperson || ''}
+              onChange={e => setCustomerForm({ ...customerForm, salesperson: e.target.value })}
+            >
+              <option value="">-- Select Salesman (Optional) --</option>
+              {salespersons
+                .filter(s => s.is_active !== false || String(s.id) === String(customerForm.salesperson))
+                .map(s => (
+                  <option key={s.id} value={String(s.id)}>
+                    {s.name}{s.phone ? ` (${s.phone})` : ''}
+                  </option>
+                ))}
+            </CredSelect>
           </Field>
         </form>
       </ModalShell>

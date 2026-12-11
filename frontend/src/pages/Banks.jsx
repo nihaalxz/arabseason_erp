@@ -360,14 +360,14 @@ const Banks = () => {
         account_holder_name: formData.account_holder_name.trim(),
         iban: formData.iban.trim(),
         branch_name: formData.branch_name.trim(),
-        balance: parseFloat(formData.balance || 0),
+        ...(editingBank ? {} : { balance: parseFloat(formData.balance || 0) }),
         currency: formData.currency || 'SAR',
         status: formData.status || 'Active',
         notes: formData.notes.trim()
       }
 
       if (editingBank) {
-        await api.put(`banks/${editingBank.id}/`, payload)
+        await api.patch(`banks/${editingBank.id}/`, payload)
       } else {
         await api.post('banks/', payload)
       }
@@ -1641,6 +1641,7 @@ const Banks = () => {
                 <NumberInput
                   prefix="SAR"
                   step="0.01"
+                  disabled={Boolean(editingBank)}
                   value={formData.balance}
                   onChange={(e) => setFormData({ ...formData, balance: e.target.value })}
                 />

@@ -15,7 +15,7 @@ from .views import (
     LabourPriceQuoteViewSet, VendorPriceQuoteViewSet, CustomerWorkRecordViewSet,
     CashbookExportTablePdfView, CashbookVoucherPdfView,
     EmployeeOTRateViewSet, ShiftViewSet, ShiftAssignmentViewSet, ShiftOverrideViewSet,
-    HolidayViewSet, PayrollSettingsViewSet, AuditLogViewSet
+    HolidayViewSet, PayrollSettingsViewSet, AuditLogViewSet, MyHistoryAPIView
 )
 
 router = DefaultRouter()
@@ -71,5 +71,6 @@ urlpatterns = [
     path('cashbook/export-table-pdf/', CashbookExportTablePdfView.as_view(), name='cashbook-export-table-pdf'),
     path('cashbook/voucher-pdf/', CashbookVoucherPdfView.as_view(), name='cashbook-voucher-pdf'),
     path('kiosk/config/', StaffTimesheetViewSet.as_view({'get': 'kiosk_config'}), name='kiosk-config'),
+    path('my-history/', MyHistoryAPIView.as_view(), name='my-history'),
     path('', include(router.urls)),
 ]

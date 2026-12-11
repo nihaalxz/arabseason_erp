@@ -711,8 +711,10 @@ const CredSalesmenView = ({
                   margin: '6px 0 8px'
                 }}>
                   <div>
-                    <div style={{ fontSize: '9px', fontWeight: 600, color: 'var(--text-muted, #8C8C8C)', textTransform: 'uppercase' }}>Orders</div>
-                    <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text, #0A0A0A)' }}>{s.job_orders_count || 0} deals</div>
+                    <div style={{ fontSize: '9px', fontWeight: 600, color: 'var(--text-muted, #8C8C8C)', textTransform: 'uppercase' }}>Orders / Clients</div>
+                    <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text, #0A0A0A)' }}>
+                      {s.job_orders_count || 0} deals{s.customers_count ? ` · ${s.customers_count} clients` : ''}
+                    </div>
                   </div>
                   <div>
                     <div style={{ fontSize: '9px', fontWeight: 600, color: 'var(--text-muted, #8C8C8C)', textTransform: 'uppercase' }}>Sales (SAR)</div>
@@ -944,17 +946,32 @@ const CredSalesmenView = ({
 
                       {/* ORDERS / DEALS */}
                       <td style={{ ...bodyCellStyle, textAlign: 'center' }}>
-                        <span style={{
-                          display: 'inline-block',
-                          padding: '3px 8px',
-                          borderRadius: '999px',
-                          background: isDarkMode ? '#1e2024' : '#f1f5f9',
-                          color: 'var(--text, #0A0A0A)',
-                          fontSize: '11.5px',
-                          fontWeight: 700
-                        }}>
-                          {s.job_orders_count || 0} orders
-                        </span>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap', justifyContent: 'center' }}>
+                          <span style={{
+                            display: 'inline-block',
+                            padding: '3px 8px',
+                            borderRadius: '999px',
+                            background: isDarkMode ? '#1e2024' : '#f1f5f9',
+                            color: 'var(--text, #0A0A0A)',
+                            fontSize: '11.5px',
+                            fontWeight: 700
+                          }}>
+                            {s.job_orders_count || 0} orders
+                          </span>
+                          {(s.customers_count || 0) > 0 && (
+                            <span style={{
+                              display: 'inline-block',
+                              padding: '3px 8px',
+                              borderRadius: '999px',
+                              background: isDarkMode ? '#1e2024' : '#eff6ff',
+                              color: isDarkMode ? '#93c5fd' : '#1d4ed8',
+                              fontSize: '11px',
+                              fontWeight: 600
+                            }}>
+                              {s.customers_count} {s.customers_count === 1 ? 'client' : 'clients'}
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       {/* TOTAL SALES */}

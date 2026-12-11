@@ -391,28 +391,16 @@ const CredAccountsView = ({
         </div>
       </div>
 
-      {/* ── 4. 4 KPI CARDS DECK ── */}
+      {/* ── 4. 3 KPI CARDS DECK ── */}
       <CredCardCarousel
         isMobile={isMobile}
         activeId={statementFlowFilter}
-        desktopGridColumns="repeat(4, 1fr)"
+        desktopGridColumns="repeat(3, 1fr)"
         style={{
           marginBottom: isMobile ? '16px' : '20px'
         }}
       >
-        {/* Card 1: Opening Balance */}
-        <MoneyCard
-          icon={Coins}
-          label="OPENING BALANCE"
-          value={summary.opening_balance}
-          caption="Starting balance"
-          isActive={isOpeningActive && statementFlowFilter === 'all'}
-          onClick={() => onFlowFilterChange?.('all')}
-          iconBg={isDarkMode ? 'rgba(255, 255, 255, 0.06)' : '#f1f5f9'}
-          iconColor={isDarkMode ? '#ffffff' : '#0f172a'}
-        />
-
-        {/* Card 2: Cash In / Received */}
+        {/* Card 1: Cash In / Received */}
         <MoneyCard
           icon={ArrowUpRight}
           label="TOTAL CASH IN"

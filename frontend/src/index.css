@@ -5431,3 +5431,78 @@ html[data-theme="dark"] .login-modal-card button[type="submit"] {
   background: #18181B !important;
   color: #ffffff !important;
 }
+
+/* ==========================================================================
+   CASHBOOK ENTRY MODAL — Stronger Borders & Higher Text Contrast
+   Uses #cashbook-entry-form ID specificity to match dropdown 2px borders
+   over theme !important input rules in soft-fintech.css / cashbook-pill.css.
+   ========================================================================== */
+[data-theme-scope] #cashbook-entry-form input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="file"]),
+#cashbook-entry-form input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="file"]),
+[data-theme-scope] #cashbook-entry-form textarea,
+#cashbook-entry-form textarea {
+  border: 2px solid #94a3b8 !important;
+  border-radius: 10px !important;
+  background: #ffffff !important;
+  background-color: #ffffff !important;
+  color: #090d16 !important;
+  -webkit-text-fill-color: #090d16 !important;
+  font-weight: 600 !important;
+}
+[data-theme-scope] #cashbook-entry-form input::placeholder,
+#cashbook-entry-form input::placeholder,
+[data-theme-scope] #cashbook-entry-form textarea::placeholder,
+#cashbook-entry-form textarea::placeholder {
+  color: #64748b !important;
+  -webkit-text-fill-color: #64748b !important;
+  opacity: 1 !important;
+  font-weight: 500 !important;
+  font-size: 13px !important;
+}
+[data-theme-scope] #cashbook-entry-form input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="file"]):hover:not(:disabled),
+#cashbook-entry-form input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="file"]):hover:not(:disabled) {
+  border-color: #64748b !important;
+}
+[data-theme-scope] #cashbook-entry-form input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="file"]):focus,
+#cashbook-entry-form input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="file"]):focus,
+[data-theme-scope] #cashbook-entry-form textarea:focus,
+#cashbook-entry-form textarea:focus {
+  border: 2px solid #0f172a !important;
+  box-shadow: 0 0 0 2px rgba(15, 23, 42, 0.12) !important;
+  background: #ffffff !important;
+  background-color: #ffffff !important;
+}
+#cashbook-entry-form input.cb-input-error,
+[data-theme-scope] #cashbook-entry-form input.cb-input-error {
+  border-color: #ef4444 !important;
+}
+.cashbook-entry-modal .cb-custom-select-trigger {
+  border-width: 2px !important;
+}
+[data-theme='dark'] #cashbook-entry-form input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="file"]),
+body.cb-dark-bw #cashbook-entry-form input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="file"]),
+[data-theme='dark'] [data-theme-scope] #cashbook-entry-form input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="file"]),
+body.cb-dark-bw [data-theme-scope] #cashbook-entry-form input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="file"]) {
+  background: #181a1f !important;
+  background-color: #181a1f !important;
+  border: 2px solid #475569 !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+}
+[data-theme='dark'] #cashbook-entry-form input::placeholder,
+body.cb-dark-bw #cashbook-entry-form input::placeholder,
+[data-theme='dark'] [data-theme-scope] #cashbook-entry-form input::placeholder,
+body.cb-dark-bw [data-theme-scope] #cashbook-entry-form input::placeholder {
+  color: #94a3b8 !important;
+  -webkit-text-fill-color: #94a3b8 !important;
+  opacity: 1 !important;
+}
+[data-theme='dark'] #cashbook-entry-form input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="file"]):focus,
+body.cb-dark-bw #cashbook-entry-form input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="file"]):focus,
+[data-theme='dark'] [data-theme-scope] #cashbook-entry-form input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="file"]):focus,
+body.cb-dark-bw [data-theme-scope] #cashbook-entry-form input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="file"]):focus {
+  background: #181a1f !important;
+  background-color: #181a1f !important;
+  border: 2px solid #e2e8f0 !important;
+  box-shadow: 0 0 0 2px rgba(226, 232, 240, 0.16) !important;
+}

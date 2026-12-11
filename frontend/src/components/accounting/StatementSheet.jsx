@@ -544,13 +544,13 @@ export default function StatementSheet({
             }}
           >
             <thead>
-              <tr style={{ background: '#1E293B', color: '#FFFFFF' }}>
-                <th style={{ padding: '8px 10px', textAlign: 'center', fontWeight: 600, width: '90px' }}>Date</th>
-                <th style={{ padding: '8px 10px', textAlign: 'left', fontWeight: 600, width: '130px' }}>Transactions</th>
-                <th style={{ padding: '8px 10px', textAlign: 'left', fontWeight: 600 }}>Details</th>
-                <th style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 600, width: '95px' }}>Amount</th>
-                <th style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 600, width: '95px' }}>Payments</th>
-                <th style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 600, width: '110px' }}>Balance</th>
+              <tr style={{ background: '#F8FAFC', color: '#475569', borderBottom: '1px solid #CBD5E1', fontSize: '10.5px', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                <th style={{ padding: '8px 10px', textAlign: 'center', fontWeight: 700, width: '90px' }}>Date</th>
+                <th style={{ padding: '8px 10px', textAlign: 'left', fontWeight: 700, width: '130px' }}>Transactions</th>
+                <th style={{ padding: '8px 10px', textAlign: 'left', fontWeight: 700 }}>Details</th>
+                <th style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 700, width: '95px' }}>Amount</th>
+                <th style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 700, width: '95px' }}>Payments</th>
+                <th style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 700, width: '110px' }}>Balance</th>
               </tr>
             </thead>
             <tbody>

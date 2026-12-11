@@ -248,7 +248,7 @@ const CashbookSelect = ({
               ? '0 2px 6px rgba(0, 0, 0, 0.25)'
               : '0 1px 3px rgba(15, 23, 42, 0.04)'),
           transition: 'all 150ms ease',
-          opacity: disabled ? 0.6 : 1,
+          opacity: disabled ? 0.85 : 1,
           boxSizing: 'border-box',
           overflow: 'hidden',
           ...triggerStyle

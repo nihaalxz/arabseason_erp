@@ -19,7 +19,8 @@ import {
   TrendingUp,
   BarChart3,
   MessageSquareQuote,
-  Layers
+  Layers,
+  History
 } from 'lucide-react';
 import { isUserAdmin, isUserCashStaff, canAccessPermission } from '../../../../constants/permissions';
 
@@ -47,6 +48,7 @@ const CredMoreView = ({
     { id: 'enquiries', label: 'enquiries', icon: MessageSquareQuote, count: counts.enquiries || 0 },
     { id: 'planning', label: 'planning', icon: Layers },
     { id: 'bank_accounts', label: 'accounts', icon: Landmark, count: counts.accounts || 0 },
+    { id: 'my_history', label: 'my history', icon: History },
     { id: 'recycle_bin', label: 'recycle bin', icon: Trash2, count: counts.recycleBin || 0 },
   ];
 
@@ -83,6 +85,7 @@ const CredMoreView = ({
   const isAdmin = isUserAdmin(user);
 
   const canAccess = (id) => {
+    if (id === 'my_history') return true;
     if (isAdmin) return true;
     if (id === 'expenses') return canAccessPermission(user, 'expenses');
     if (id === 'job_orders') return canAccessPermission(user, 'jobs');

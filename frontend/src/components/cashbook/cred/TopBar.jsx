@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { 
-  Bell, Sun, Moon, LogOut, Check, X, Banknote, User
+  Bell, Sun, Moon, LogOut, Check, X, Banknote, User, History
 } from 'lucide-react';
 import api from '../../../api';
 import { resolveNotificationRoute } from '../../../utils/notificationRoute';
@@ -12,6 +12,7 @@ const TopBar = ({
   onSearchClick = null,
   onNotificationClick = null,
   onProfileClick = null,
+  onOpenMyHistory = null,
   onLogout = null,
   isDarkMode = false,
   onToggleTheme = null,
@@ -351,8 +352,40 @@ const TopBar = ({
               </div>
             </div>
 
-            {/* Sign Out Button */}
-            <div style={{ display: 'flex', flexDirection: 'column' }}>
+            {/* My History & Sign Out */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowProfile(false);
+                  if (onOpenMyHistory) {
+                    onOpenMyHistory();
+                  } else {
+                    navigate('/officebook?tab=my_history');
+                  }
+                }}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  padding: '8px 10px',
+                  borderRadius: '10px',
+                  background: 'none',
+                  border: 'none',
+                  color: isDarkMode ? '#F4F4F5' : '#0A0A0A',
+                  fontSize: '12.5px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  textAlign: 'left',
+                  width: '100%',
+                  transition: 'background-color 0.15s ease'
+                }}
+                onMouseEnter={(e) => e.currentTarget.style.backgroundColor = isDarkMode ? 'rgba(255, 255, 255, 0.08)' : '#F5F5F5'}
+                onMouseLeave={(e) => e.currentTarget.style.backgroundColor = 'transparent'}
+              >
+                <History size={15} />
+                <span>My History</span>
+              </button>
               <button
                 type="button"
                 onClick={handleLogoutClick}

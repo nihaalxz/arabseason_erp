@@ -18,6 +18,10 @@ import { fadeFast } from '../motionTokens';
 
 import CredPagination from '../CredPagination';
 
+import CredSearchInput from '../CredSearchInput';
+
+import GooeyMenu from '../GooeyMenu';
+
 import { usePagination, PAGE_SIZE_DESKTOP, PAGE_SIZE_MOBILE, sortNewestFirst } from '../usePagination';
 
 /**
@@ -54,6 +58,12 @@ const CredOverviewView = ({
 
   expensesList = [],
 
+  reportsAllEntries = [],
+
+  reportsEditedEntries = [],
+
+  onOpenReportsAll = null,
+
   onNavigate = null,
 
   onNavigateSection = null,
@@ -74,13 +84,14 @@ const CredOverviewView = ({
 
     creditDue = '0.00',
 
-    totalExpenses = '0.00',
-
-    customersCount = customers.length
+    totalExpenses = '0.00'
 
   } = kpis;
 
-  // Active card filter: 'net_balance' | 'inflows' | 'credit_due' | 'expenses' | 'customers' | 'vendors' | 'salesmen' | 'labour'
+  const [reportSearch, setReportSearch] = useState('');
+  const [reportModeFilter, setReportModeFilter] = useState('All');
+
+  // Active card filter: 'net_balance' | 'inflows' | 'credit_due' | 'expenses' | 'all_reports' | 'vendors' | 'salesmen' | 'labour'
 
   // Preselect from ?view= URL param if an old URL contains view=inflows, view=credit_due, etc.
 
@@ -91,6 +102,8 @@ const CredOverviewView = ({
     if (initialDrawer === 'credit_due') return 'credit_due';
 
     if (initialDrawer === 'expenses') return 'expenses';
+
+    if (initialDrawer === 'all' || initialDrawer === 'all_reports' || initialDrawer === 'reports') return 'all_reports';
 
     if (initialDrawer === 'clientele' || initialDrawer === 'customers') return 'customers';
 
@@ -217,6 +230,52 @@ const CredOverviewView = ({
     return '0.00';
   }, [customersWithCreditDue, creditDue]);
 
+  // 3. Financial Reports -> All tab rows & edited audit rows (mirrors /reports?tab=all)
+  const filteredReportAllRows = useMemo(() => {
+    const q = reportSearch.trim().toLowerCase();
+    return (reportsAllEntries || []).filter((r) => {
+      if (reportModeFilter !== 'All') {
+        const m = String(r.payment_mode || '').toLowerCase();
+        if (reportModeFilter === 'Petty Cash' && !(m.includes('petty') || m === 'cash' || !m)) return false;
+        if (reportModeFilter === 'Bank Transfer' && !(m.includes('bank') || m.includes('transfer') || m.includes('card'))) return false;
+      }
+      if (!q) return true;
+      return [
+        r.date, r.type_label, r.party_or_desc, r.category, r.account_label,
+        r.job_order_number, r.remark, r.reference_number, r.created_by_name
+      ].some((v) => String(v || '').toLowerCase().includes(q));
+    });
+  }, [reportsAllEntries, reportSearch, reportModeFilter]);
+
+  const filteredReportEditedRows = useMemo(() => {
+    const q = reportSearch.trim().toLowerCase();
+    return (reportsEditedEntries || []).filter((r) => {
+      if (reportModeFilter !== 'All') {
+        const acct = String(r.account_label || '').toLowerCase();
+        if (reportModeFilter === 'Petty Cash' && acct.includes('bank')) return false;
+        if (reportModeFilter === 'Bank Transfer' && !acct.includes('bank')) return false;
+      }
+      if (!q) return true;
+      return [
+        r.edited_at, r.edit_type_label, r.entry_date, r.account_label,
+        r.party_or_desc, r.changes_summary, r.edited_by_name, r.reference_number
+      ].some((v) => String(v || '').toLowerCase().includes(q));
+    });
+  }, [reportsEditedEntries, reportSearch, reportModeFilter]);
+
+  const reportSummaryTotals = useMemo(() => {
+    let inflow = 0;
+    let outflow = 0;
+    let transfer = 0;
+    filteredReportAllRows.forEach((r) => {
+      const amt = Number(r.amount || 0);
+      if (r.flow === 'in') inflow += amt;
+      else if (r.flow === 'out') outflow += amt;
+      else if (r.flow === 'transfer') transfer += amt;
+    });
+    return { inflow, outflow, transfer };
+  }, [filteredReportAllRows]);
+
   // Section title, total count, view all text and destination
 
   const sectionConfig = useMemo(() => {
@@ -284,6 +343,26 @@ const CredOverviewView = ({
             if (onNavigate) onNavigate('customers', { due: '1' });
 
             else if (onNavigateSection) onNavigateSection('customers', { due: '1' });
+
+          }
+
+        };
+
+      case 'all_reports':
+
+        return {
+
+          title: 'ALL CASHBOOK & BANK TRANSACTIONS REPORT',
+
+          count: filteredReportAllRows.length,
+
+          viewAllText: 'open /reports?tab=all >',
+
+          ariaLabel: 'open financial reports all tab',
+
+          navigate: () => {
+
+            if (onOpenReportsAll) onOpenReportsAll();
 
           }
 
@@ -405,7 +484,7 @@ const CredOverviewView = ({
 
     }
 
-  }, [activeCard, cashInTransactions, cashOutTransactions, customersWithCreditDue, customers, vendors, salesmen, labourers, latestTransactions, onNavigate, onNavigateSection, onViewAllTransactions]);
+  }, [activeCard, cashInTransactions, cashOutTransactions, customersWithCreditDue, customers, vendors, salesmen, labourers, latestTransactions, filteredReportAllRows.length, onNavigate, onNavigateSection, onViewAllTransactions, onOpenReportsAll]);
 
   // Formatted date headline (e.g. "OCTOBER 24, 2026")
 
@@ -441,6 +520,8 @@ const CredOverviewView = ({
 
     if (activeCard === 'credit_due') return customersWithCreditDue;
 
+    if (activeCard === 'all_reports') return filteredReportAllRows;
+
     if (activeCard === 'customers') return customers;
 
     if (activeCard === 'vendors') return vendors;
@@ -451,9 +532,9 @@ const CredOverviewView = ({
 
     return sortNewestFirst(cleanLatestTransactions);
 
-  }, [activeCard, cashInTransactions, cashOutTransactions, customersWithCreditDue, customers, vendors, salesmen, labourers, cleanLatestTransactions]);
+  }, [activeCard, cashInTransactions, cashOutTransactions, customersWithCreditDue, filteredReportAllRows, customers, vendors, salesmen, labourers, cleanLatestTransactions]);
 
-  const resetKey = `${activeCard}`;
+  const resetKey = `${activeCard}-${reportSearch}-${reportModeFilter}`;
 
   const {
 
@@ -583,23 +664,23 @@ const CredOverviewView = ({
 
         />
 
-        {/* Card 5: Customers */}
+        {/* Card 5: All Transactions Report (/reports?tab=all) */}
 
         <MoneyCard
 
-          label="CUSTOMERS"
+          label="ALL REPORTS"
 
-          value={customersCount}
+          value={reportsAllEntries.length}
 
           isCount={true}
 
           variant="default"
 
-          caption="saved accounts"
+          caption="cashbook, bank & edited log"
 
-          isActive={activeCard === 'customers'}
+          isActive={activeCard === 'all_reports'}
 
-          onClick={() => handleCardClick('customers')}
+          onClick={() => handleCardClick('all_reports')}
 
         />
 
@@ -1156,7 +1237,783 @@ const CredOverviewView = ({
 
               >
 
-                {isDirectoryMode ? (
+                {activeCard === 'all_reports' ? (
+
+                  /* /reports?tab=all section embedded cleanly inside Overview */
+
+                  <div style={{ padding: isMobile ? '4px 0' : '20px' }}>
+
+                    {/* Summary Strip */}
+
+                    <div style={{
+
+                      display: isMobile ? 'grid' : 'flex',
+
+                      gridTemplateColumns: isMobile ? 'repeat(2, minmax(0, 1fr))' : undefined,
+
+                      flexWrap: 'wrap',
+
+                      gap: '8px',
+
+                      alignItems: 'center',
+
+                      marginBottom: '12px'
+
+                    }}>
+
+                      {[
+
+                        { label: 'All Transactions', val: filteredReportAllRows.length, color: 'var(--text, #0A0A0A)' },
+
+                        { label: 'Total Inflows', val: `SAR ${safeFormatAmount(reportSummaryTotals.inflow)}`, color: '#059669' },
+
+                        { label: 'Total Outflows', val: `SAR ${safeFormatAmount(reportSummaryTotals.outflow)}`, color: '#dc2626' },
+
+                        { label: 'Fund Transfers', val: `SAR ${safeFormatAmount(reportSummaryTotals.transfer)}`, color: '#2563eb' },
+
+                        { label: 'Edited Entries', val: filteredReportEditedRows.length, color: '#d97706' },
+
+                      ].map((k, idx) => (
+
+                        <div
+
+                          key={k.label}
+
+                          style={{
+
+                            padding: isMobile ? '8px 10px' : '7px 12px',
+
+                            borderRadius: '12px',
+
+                            border: '1px solid var(--border, #E4E4E4)',
+
+                            background: isMobile ? 'var(--card-bg, #FFFFFF)' : 'var(--bg-subtle, #F7F7F7)',
+
+                            fontSize: '12px',
+
+                            gridColumn: isMobile && idx === 4 ? '1 / -1' : undefined,
+
+                            display: 'flex',
+
+                            alignItems: 'center',
+
+                            justifyContent: 'space-between',
+
+                            gap: '6px'
+
+                          }}
+
+                        >
+
+                          <span style={{ color: 'var(--text-muted, #8C8C8C)', fontSize: '11.5px' }}>{k.label}</span>
+
+                          <strong style={{ color: k.color, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{k.val}</strong>
+
+                        </div>
+
+                      ))}
+
+                    </div>
+
+                    {/* Single Aligned Filter Row: Channel Dropdown + Search Bar */}
+
+                    <div style={{
+
+                      display: 'flex',
+
+                      flexDirection: isMobile ? 'column' : 'row',
+
+                      alignItems: isMobile ? 'stretch' : 'center',
+
+                      justifyContent: 'space-between',
+
+                      gap: '10px',
+
+                      marginBottom: '14px'
+
+                    }}>
+
+                      <div style={{ position: 'relative', zIndex: 30, flexShrink: 0 }}>
+
+                        <GooeyMenu
+
+                          id="cred-overview-reports-channel"
+
+                          value={reportModeFilter}
+
+                          onChange={(val) => setReportModeFilter(val)}
+
+                          options={[
+
+                            { value: 'All', id: 'All', label: 'All Channels' },
+
+                            { value: 'Petty Cash', id: 'Petty Cash', label: 'Petty Cash' },
+
+                            { value: 'Bank Transfer', id: 'Bank Transfer', label: 'Bank Transfer' }
+
+                          ]}
+
+                          width={isMobile ? '100%' : 175}
+
+                          pillHeight={38}
+
+                          className="case-preserve"
+
+                          ariaLabel="Channel Filter"
+
+                        />
+
+                      </div>
+
+                      <div style={{ flex: isMobile ? 'none' : '1 1 260px', maxWidth: isMobile ? '100%' : '340px' }}>
+
+                        <CredSearchInput
+
+                          value={reportSearch}
+
+                          onChange={(e) => setReportSearch(e.target.value)}
+
+                          placeholder="Search party, remark, category, ref..."
+
+                          compact={true}
+
+                          style={{ width: '100%' }}
+
+                        />
+
+                      </div>
+
+                    </div>
+
+                    {/* All Cashbook & Bank Transactions: Mobile Cards vs Desktop Table */}
+
+                    {isMobile ? (
+
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+
+                        {pageItems.length > 0 ? pageItems.map((row, idx) => {
+
+                          const isTransfer = row.flow === 'transfer';
+
+                          const isIn = row.flow === 'in';
+
+                          const badgeBg = isTransfer ? '#dbeafe' : isIn ? '#dcfce7' : '#fee2e2';
+
+                          const badgeColor = isTransfer ? '#1d4ed8' : isIn ? '#15803d' : '#b91c1c';
+
+                          const amtColor = isTransfer ? '#2563eb' : isIn ? '#059669' : '#dc2626';
+
+                          const amtPrefix = isIn ? '+' : isTransfer ? '' : '-';
+
+                          const initial = (row.party_or_desc || row.category || 'T')[0].toUpperCase();
+
+                          return (
+
+                            <div
+
+                              key={`${row.entry_type || 'tx'}-${row.id || idx}`}
+
+                              style={{
+
+                                background: 'var(--card-bg, #FFFFFF)',
+
+                                border: '1px solid var(--border, #E4E4E4)',
+
+                                borderRadius: '16px',
+
+                                padding: '14px 16px',
+
+                                display: 'flex',
+
+                                flexDirection: 'column',
+
+                                gap: '10px'
+
+                              }}
+
+                            >
+
+                              {/* Top Meta Row: Date & Type Badge */}
+
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+
+                                <span style={{ fontSize: '11.5px', fontWeight: 600, color: 'var(--text-muted, #8C8C8C)' }}>
+
+                                  {row.date}
+
+                                </span>
+
+                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+
+                                  <span style={{ fontSize: '10.5px', fontWeight: 700, padding: '2px 8px', borderRadius: '999px', background: badgeBg, color: badgeColor }}>
+
+                                    {row.type_label}
+
+                                  </span>
+
+                                  {row.is_edited && (
+
+                                    <span style={{ fontSize: '10px', fontWeight: 700, padding: '2px 6px', borderRadius: '999px', background: '#fef3c7', color: '#b45309', border: '1px solid #fde68a' }}>
+
+                                      Edited
+
+                                    </span>
+
+                                  )}
+
+                                </div>
+
+                              </div>
+
+                              {/* Middle Main Row: Avatar + Title + Amount */}
+
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0, flex: 1 }}>
+
+                                  <div style={{
+
+                                    width: '36px',
+
+                                    height: '36px',
+
+                                    borderRadius: '50%',
+
+                                    border: '1px solid var(--border, #E4E4E4)',
+
+                                    background: 'var(--bg-subtle, #F5F5F5)',
+
+                                    display: 'flex',
+
+                                    alignItems: 'center',
+
+                                    justifyContent: 'center',
+
+                                    fontWeight: 700,
+
+                                    fontSize: '13px',
+
+                                    color: 'var(--text, #0A0A0A)',
+
+                                    flexShrink: 0
+
+                                  }}>
+
+                                    {initial}
+
+                                  </div>
+
+                                  <div style={{ minWidth: 0, flex: 1 }}>
+
+                                    <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--text, #0A0A0A)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+
+                                      {row.party_or_desc || '-'}
+
+                                    </div>
+
+                                    <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)', marginTop: '2px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+
+                                      {[row.category, row.account_label, row.job_order_number].filter(Boolean).join(' • ') || 'Transaction'}
+
+                                    </div>
+
+                                  </div>
+
+                                </div>
+
+                                <div style={{ fontSize: '13.5px', fontWeight: 800, color: amtColor, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>
+
+                                  {amtPrefix}SAR {safeFormatAmount(row.amount)}
+
+                                </div>
+
+                              </div>
+
+                              {/* Optional Remark / Ref Footer */}
+
+                              {(row.remark || row.reference_number) && (
+
+                                <div style={{
+
+                                  fontSize: '11.5px',
+
+                                  color: 'var(--text-muted, #64748b)',
+
+                                  borderTop: '1px solid var(--border, #E4E4E4)',
+
+                                  paddingTop: '8px',
+
+                                  wordBreak: 'break-word'
+
+                                }}>
+
+                                  {row.remark || ''}{row.remark && row.reference_number ? ' · ' : ''}{row.reference_number ? `Ref: ${row.reference_number}` : ''}
+
+                                </div>
+
+                              )}
+
+                            </div>
+
+                          );
+
+                        }) : (
+
+                          <div style={{
+
+                            background: 'var(--card-bg, #FFFFFF)',
+
+                            border: '1px solid var(--border, #E4E4E4)',
+
+                            borderRadius: '16px',
+
+                            padding: '32px 16px',
+
+                            textAlign: 'center',
+
+                            color: 'var(--text-muted, #8C8C8C)',
+
+                            fontSize: '13px'
+
+                          }}>
+
+                            No transactions found matching the current filters.
+
+                          </div>
+
+                        )}
+
+                      </div>
+
+                    ) : (
+
+                      <div style={{ border: '1px solid var(--border, #E4E4E4)', borderRadius: '12px', overflowX: 'auto', background: 'var(--bg, #FFFFFF)' }}>
+
+                        <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: '880px', fontSize: '12.5px' }}>
+
+                          <thead>
+
+                            <tr style={{ borderBottom: '1px solid var(--border, #E4E4E4)', background: 'var(--bg-subtle, #F7F7F7)', textAlign: 'left' }}>
+
+                              <th style={{ padding: '10px 12px', fontSize: '11px', color: 'var(--text-muted, #8C8C8C)', fontWeight: 600 }}>DATE</th>
+
+                              <th style={{ padding: '10px 12px', fontSize: '11px', color: 'var(--text-muted, #8C8C8C)', fontWeight: 600 }}>TYPE</th>
+
+                              <th style={{ padding: '10px 12px', fontSize: '11px', color: 'var(--text-muted, #8C8C8C)', fontWeight: 600 }}>PARTY / DESCRIPTION</th>
+
+                              <th style={{ padding: '10px 12px', fontSize: '11px', color: 'var(--text-muted, #8C8C8C)', fontWeight: 600 }}>CATEGORY</th>
+
+                              <th style={{ padding: '10px 12px', fontSize: '11px', color: 'var(--text-muted, #8C8C8C)', fontWeight: 600 }}>ACCOUNT / ROUTE</th>
+
+                              <th style={{ padding: '10px 12px', fontSize: '11px', color: 'var(--text-muted, #8C8C8C)', fontWeight: 600 }}>JOB ORDER</th>
+
+                              <th style={{ padding: '10px 12px', fontSize: '11px', color: 'var(--text-muted, #8C8C8C)', fontWeight: 600 }}>REMARK / REF</th>
+
+                              <th style={{ padding: '10px 12px', fontSize: '11px', color: 'var(--text-muted, #8C8C8C)', fontWeight: 600, textAlign: 'right' }}>AMOUNT (SAR)</th>
+
+                            </tr>
+
+                          </thead>
+
+                          <tbody>
+
+                            {pageItems.length > 0 ? pageItems.map((row, idx) => {
+
+                              const isTransfer = row.flow === 'transfer';
+
+                              const isIn = row.flow === 'in';
+
+                              const badgeBg = isTransfer ? '#dbeafe' : isIn ? '#dcfce7' : '#fee2e2';
+
+                              const badgeColor = isTransfer ? '#1d4ed8' : isIn ? '#15803d' : '#b91c1c';
+
+                              const amtColor = isTransfer ? '#2563eb' : isIn ? '#059669' : '#dc2626';
+
+                              const amtPrefix = isIn ? '+' : isTransfer ? '' : '-';
+
+                              return (
+
+                                <tr key={`${row.entry_type || 'tx'}-${row.id || idx}`} style={{ borderBottom: '1px solid var(--border, #E4E4E4)' }}>
+
+                                  <td style={{ padding: '10px 12px', fontWeight: 600, color: 'var(--text-muted, #64748b)', whiteSpace: 'nowrap' }}>{row.date}</td>
+
+                                  <td style={{ padding: '10px 12px' }}>
+
+                                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
+
+                                      <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '999px', background: badgeBg, color: badgeColor, whiteSpace: 'nowrap' }}>
+
+                                        {row.type_label}
+
+                                      </span>
+
+                                      {row.is_edited && (
+
+                                        <span style={{ fontSize: '10px', fontWeight: 700, padding: '2px 6px', borderRadius: '999px', background: '#fef3c7', color: '#b45309', border: '1px solid #fde68a', whiteSpace: 'nowrap' }}>
+
+                                          Edited
+
+                                        </span>
+
+                                      )}
+
+                                    </div>
+
+                                  </td>
+
+                                  <td style={{ padding: '10px 12px', fontWeight: 700, color: 'var(--text, #0A0A0A)' }}>{row.party_or_desc || '-'}</td>
+
+                                  <td style={{ padding: '10px 12px', color: 'var(--text, #0A0A0A)' }}>{row.category || '-'}</td>
+
+                                  <td style={{ padding: '10px 12px', fontWeight: 600, color: 'var(--text, #334155)' }}>{row.account_label || '-'}</td>
+
+                                  <td style={{ padding: '10px 12px', fontFamily: 'monospace', fontSize: '12px', color: 'var(--text-muted, #64748b)' }}>{row.job_order_number || '-'}</td>
+
+                                  <td style={{ padding: '10px 12px', color: 'var(--text-muted, #475569)' }}>
+
+                                    <div>{row.remark || '-'}</div>
+
+                                    {row.reference_number ? <div style={{ fontSize: '11px', fontFamily: 'monospace' }}>Ref: {row.reference_number}</div> : null}
+
+                                  </td>
+
+                                  <td style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 800, color: amtColor, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+
+                                    {amtPrefix}SAR {safeFormatAmount(row.amount)}
+
+                                  </td>
+
+                                </tr>
+
+                              );
+
+                            }) : (
+
+                              <tr>
+
+                                <td colSpan="8" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted, #8C8C8C)' }}>
+
+                                  No transactions found matching the current filters.
+
+                                </td>
+
+                              </tr>
+
+                            )}
+
+                          </tbody>
+
+                        </table>
+
+                      </div>
+
+                    )}
+
+                    {/* Edited Entries Audit Section from /reports?tab=all */}
+
+                    <div style={{ marginTop: '22px', paddingTop: '16px', borderTop: '1px dashed var(--border, #CBD5E1)' }}>
+
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
+
+                        <div>
+
+                          <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text, #0A0A0A)' }}>
+
+                            Edited Entries (Cashbook &amp; Bank Accounts)
+
+                          </div>
+
+                          <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)' }}>
+
+                            Audit trail of edits made to bank account transactions, internal transfers, and cashbook entries.
+
+                          </div>
+
+                        </div>
+
+                        <span style={{ fontSize: '11px', fontWeight: 700, padding: '3px 10px', borderRadius: '999px', background: '#fef3c7', color: '#92400e', border: '1px solid #fde68a' }}>
+
+                          {filteredReportEditedRows.length} Edited {filteredReportEditedRows.length === 1 ? 'Entry' : 'Entries'}
+
+                        </span>
+
+                      </div>
+
+                      {isMobile ? (
+
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+
+                          {filteredReportEditedRows.length > 0 ? filteredReportEditedRows.slice(0, 20).map((row, idx) => {
+
+                            const isTransfer = row.action === 'TRANSFER_EDIT';
+
+                            const hasDiffAmt = row.old_amount !== null && row.old_amount !== undefined && Number(row.old_amount) !== Number(row.new_amount);
+
+                            return (
+
+                              <div
+
+                                key={row.id || idx}
+
+                                style={{
+
+                                  background: 'var(--card-bg, #FFFFFF)',
+
+                                  border: '1px solid var(--border, #E4E4E4)',
+
+                                  borderRadius: '16px',
+
+                                  padding: '14px 16px',
+
+                                  display: 'flex',
+
+                                  flexDirection: 'column',
+
+                                  gap: '8px'
+
+                                }}
+
+                              >
+
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+
+                                  <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted, #8C8C8C)' }}>
+
+                                    {row.edited_at || row.entry_date || '-'}
+
+                                  </span>
+
+                                  <span style={{ fontSize: '10.5px', fontWeight: 700, padding: '2px 8px', borderRadius: '999px', background: isTransfer ? '#fef3c7' : '#eef2ff', color: isTransfer ? '#b45309' : '#4338ca' }}>
+
+                                    {row.edit_type_label || (isTransfer ? 'Transfer Edit' : 'Entry Edit')}
+
+                                  </span>
+
+                                </div>
+
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+
+                                  <div style={{ minWidth: 0, flex: 1 }}>
+
+                                    <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--text, #0A0A0A)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+
+                                      {row.party_or_desc || '-'}
+
+                                    </div>
+
+                                    <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)', marginTop: '2px' }}>
+
+                                      {row.account_label || '-'} • by {row.edited_by_name || 'System'}
+
+                                    </div>
+
+                                  </div>
+
+                                  <div style={{ textAlign: 'right', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>
+
+                                    {hasDiffAmt ? (
+
+                                      <div>
+
+                                        <div style={{ fontSize: '11px', color: 'var(--text-muted, #94a3b8)', textDecoration: 'line-through' }}>SAR {safeFormatAmount(row.old_amount)}</div>
+
+                                        <div style={{ fontSize: '13px', fontWeight: 800, color: '#d97706' }}>SAR {safeFormatAmount(row.new_amount)}</div>
+
+                                      </div>
+
+                                    ) : (
+
+                                      <span style={{ fontSize: '13px', fontWeight: 800, color: 'var(--text, #0A0A0A)' }}>SAR {safeFormatAmount(row.new_amount)}</span>
+
+                                    )}
+
+                                  </div>
+
+                                </div>
+
+                                <div style={{
+
+                                  fontSize: '11.5px',
+
+                                  background: 'var(--bg-subtle, #F7F7F7)',
+
+                                  border: '1px solid var(--border, #E4E4E4)',
+
+                                  borderRadius: '8px',
+
+                                  padding: '6px 10px',
+
+                                  color: 'var(--text, #0A0A0A)',
+
+                                  wordBreak: 'break-word'
+
+                                }}>
+
+                                  {row.changes_summary || 'Modified'}
+
+                                </div>
+
+                              </div>
+
+                            );
+
+                          }) : (
+
+                            <div style={{
+
+                              background: 'var(--card-bg, #FFFFFF)',
+
+                              border: '1px solid var(--border, #E4E4E4)',
+
+                              borderRadius: '16px',
+
+                              padding: '24px 16px',
+
+                              textAlign: 'center',
+
+                              color: 'var(--text-muted, #8C8C8C)',
+
+                              fontSize: '13px'
+
+                            }}>
+
+                              No edited entries recorded for the current filters.
+
+                            </div>
+
+                          )}
+
+                        </div>
+
+                      ) : (
+
+                        <div style={{ border: '1px solid var(--border, #E4E4E4)', borderRadius: '12px', overflowX: 'auto', background: 'var(--bg, #FFFFFF)' }}>
+
+                          <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: '880px', fontSize: '12.5px' }}>
+
+                            <thead>
+
+                              <tr style={{ borderBottom: '1px solid var(--border, #E4E4E4)', background: 'var(--bg-subtle, #F7F7F7)', textAlign: 'left' }}>
+
+                                <th style={{ padding: '10px 12px', fontSize: '11px', color: 'var(--text-muted, #8C8C8C)', fontWeight: 600 }}>EDITED AT</th>
+
+                                <th style={{ padding: '10px 12px', fontSize: '11px', color: 'var(--text-muted, #8C8C8C)', fontWeight: 600 }}>ACTION</th>
+
+                                <th style={{ padding: '10px 12px', fontSize: '11px', color: 'var(--text-muted, #8C8C8C)', fontWeight: 600 }}>ENTRY DATE</th>
+
+                                <th style={{ padding: '10px 12px', fontSize: '11px', color: 'var(--text-muted, #8C8C8C)', fontWeight: 600 }}>ACCOUNT / ROUTE</th>
+
+                                <th style={{ padding: '10px 12px', fontSize: '11px', color: 'var(--text-muted, #8C8C8C)', fontWeight: 600 }}>PARTY / REMARK</th>
+
+                                <th style={{ padding: '10px 12px', fontSize: '11px', color: 'var(--text-muted, #8C8C8C)', fontWeight: 600 }}>CHANGES (OLD -&gt; NEW)</th>
+
+                                <th style={{ padding: '10px 12px', fontSize: '11px', color: 'var(--text-muted, #8C8C8C)', fontWeight: 600 }}>EDITED BY</th>
+
+                                <th style={{ padding: '10px 12px', fontSize: '11px', color: 'var(--text-muted, #8C8C8C)', fontWeight: 600, textAlign: 'right' }}>AMOUNT (SAR)</th>
+
+                              </tr>
+
+                            </thead>
+
+                            <tbody>
+
+                              {filteredReportEditedRows.length > 0 ? filteredReportEditedRows.slice(0, 20).map((row, idx) => {
+
+                                const isTransfer = row.action === 'TRANSFER_EDIT';
+
+                                const hasDiffAmt = row.old_amount !== null && row.old_amount !== undefined && Number(row.old_amount) !== Number(row.new_amount);
+
+                                return (
+
+                                  <tr key={row.id || idx} style={{ borderBottom: '1px solid var(--border, #E4E4E4)' }}>
+
+                                    <td style={{ padding: '10px 12px', fontSize: '12px', color: 'var(--text-muted, #64748b)', whiteSpace: 'nowrap' }}>{row.edited_at || '-'}</td>
+
+                                    <td style={{ padding: '10px 12px' }}>
+
+                                      <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '999px', background: isTransfer ? '#fef3c7' : '#eef2ff', color: isTransfer ? '#b45309' : '#4338ca', whiteSpace: 'nowrap' }}>
+
+                                        {row.edit_type_label || (isTransfer ? 'Transfer Edit' : 'Entry Edit')}
+
+                                      </span>
+
+                                    </td>
+
+                                    <td style={{ padding: '10px 12px', color: 'var(--text-muted, #64748b)', whiteSpace: 'nowrap' }}>{row.entry_date || '-'}</td>
+
+                                    <td style={{ padding: '10px 12px', fontWeight: 600, color: 'var(--text, #0A0A0A)' }}>{row.account_label || '-'}</td>
+
+                                    <td style={{ padding: '10px 12px', color: 'var(--text, #0A0A0A)' }}>
+
+                                      <div style={{ fontWeight: 600 }}>{row.party_or_desc || '-'}</div>
+
+                                      {row.reference_number ? <div style={{ fontSize: '11px', fontFamily: 'monospace', color: 'var(--text-muted, #8C8C8C)' }}>Ref: {row.reference_number}</div> : null}
+
+                                    </td>
+
+                                    <td style={{ padding: '10px 12px', fontSize: '12px', maxWidth: '280px' }}>
+
+                                      <span style={{ display: 'inline-block', background: 'var(--bg-subtle, #F7F7F7)', border: '1px solid var(--border, #E4E4E4)', borderRadius: '6px', padding: '2px 8px' }}>
+
+                                        {row.changes_summary || 'Modified'}
+
+                                      </span>
+
+                                    </td>
+
+                                    <td style={{ padding: '10px 12px', color: 'var(--text-muted, #475569)' }}>{row.edited_by_name || 'System'}</td>
+
+                                    <td style={{ padding: '10px 12px', textAlign: 'right', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+
+                                      {hasDiffAmt ? (
+
+                                        <div>
+
+                                          <div style={{ fontSize: '11px', color: 'var(--text-muted, #94a3b8)', textDecoration: 'line-through' }}>SAR {safeFormatAmount(row.old_amount)}</div>
+
+                                          <div style={{ fontWeight: 800, color: '#d97706' }}>SAR {safeFormatAmount(row.new_amount)}</div>
+
+                                        </div>
+
+                                      ) : (
+
+                                        <span style={{ fontWeight: 800, color: 'var(--text, #0A0A0A)' }}>SAR {safeFormatAmount(row.new_amount)}</span>
+
+                                      )}
+
+                                    </td>
+
+                                  </tr>
+
+                                );
+
+                              }) : (
+
+                                <tr>
+
+                                  <td colSpan="8" style={{ textAlign: 'center', padding: '24px', color: 'var(--text-muted, #8C8C8C)' }}>
+
+                                    No edited entries recorded for the current filters.
+
+                                  </td>
+
+                                </tr>
+
+                              )}
+
+                            </tbody>
+
+                          </table>
+
+                        </div>
+
+                      )}
+
+                    </div>
+
+                  </div>
+
+                ) : isDirectoryMode ? (
 
                   /* Directory Modes: Credit Due / Customers / Vendors / Salesmen / Labour */
 

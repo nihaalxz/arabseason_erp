@@ -18,7 +18,8 @@ import {
   Calendar,
   Paperclip,
   ExternalLink,
-  Store
+  Store,
+  History
 } from 'lucide-react'
 import api from '../api'
 import { CredAnimatedTabs } from '../components/cashbook/cred/CredAnimatedTabs'
@@ -34,6 +35,7 @@ import { showError } from '../utils/swal'
 
 const JobOrderModal = lazy(() => import('../components/jobs/JobOrderModal'))
 const JobOrderDetailModal = lazy(() => import('../components/jobs/JobOrderDetailModal'))
+const JobOrderEditHistoryModal = lazy(() => import('../components/jobs/JobOrderEditHistoryModal'))
 
 const STATUS_TONE_MAP = {
   accepted: 'success',
@@ -110,6 +112,7 @@ export default function JobOrderDetail({ currentUser = null }) {
   const [pdfPreviewOpen, setPdfPreviewOpen] = useState(false)
   const [fullJobForEdit, setFullJobForEdit] = useState(null)
   const [previewAtt, setPreviewAtt] = useState(null)
+  const [historyModalOpen, setHistoryModalOpen] = useState(false)
   const [isMobile, setIsMobile] = useState(() => (
     typeof window !== 'undefined' ? window.innerWidth <= 768 : false
   ))
@@ -442,17 +445,42 @@ export default function JobOrderDetail({ currentUser = null }) {
 
           <div style={{ minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-              <span style={{
-                fontSize: '12px',
-                fontWeight: 600,
-                padding: '3px 9px',
-                borderRadius: '7px',
-                background: isDarkMode ? 'rgba(255,255,255,0.08)' : '#F4F4F5',
-                color: 'var(--text, #0A0A0A)',
-                fontVariantNumeric: 'tabular-nums',
-              }}>
-                #{orderCode}
-              </span>
+              {(job.is_edited || Number(job.edit_count || 0) > 0) ? (
+                <button
+                  type="button"
+                  onClick={() => setHistoryModalOpen(true)}
+                  title={`Edited ${job.edit_count || 1} time${(job.edit_count || 1) > 1 ? 's' : ''} — Click to view edit history`}
+                  style={{
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    padding: '3px 9px',
+                    borderRadius: '7px',
+                    border: isDarkMode ? '1px solid rgba(251, 191, 36, 0.35)' : '1px solid #fde68a',
+                    background: isDarkMode ? 'rgba(245, 158, 11, 0.16)' : '#fef3c7',
+                    color: isDarkMode ? '#fbbf24' : '#b45309',
+                    fontVariantNumeric: 'tabular-nums',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                    cursor: 'pointer'
+                  }}
+                >
+                  <span>#{orderCode}</span>
+                  <History size={12} />
+                </button>
+              ) : (
+                <span style={{
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  padding: '3px 9px',
+                  borderRadius: '7px',
+                  background: isDarkMode ? 'rgba(255,255,255,0.08)' : '#F4F4F5',
+                  color: 'var(--text, #0A0A0A)',
+                  fontVariantNumeric: 'tabular-nums',
+                }}>
+                  #{orderCode}
+                </span>
+              )}
               <h2 style={{ fontSize: isMobile ? '18px' : '22px', lineHeight: 1.25, fontWeight: 600, letterSpacing: '-0.02em', color: 'var(--text, #0A0A0A)', margin: 0, wordBreak: 'break-word' }}>
                 {job.title}
               </h2>
@@ -1265,6 +1293,17 @@ export default function JobOrderDetail({ currentUser = null }) {
             </a>
           </div>
         </Modal>
+      )}
+      {/* Edit History Modal */}
+      {historyModalOpen && (
+        <Suspense fallback={null}>
+          <JobOrderEditHistoryModal
+            job={job}
+            isOpen={historyModalOpen}
+            onClose={() => setHistoryModalOpen(false)}
+            isDarkMode={isDarkMode}
+          />
+        </Suspense>
       )}
     </div>
   )

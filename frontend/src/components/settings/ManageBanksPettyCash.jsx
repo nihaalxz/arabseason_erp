@@ -186,14 +186,14 @@ const ManageBanksPettyCash = () => {
         account_holder_name: bankForm.account_holder_name.trim(),
         iban: bankForm.iban.trim(),
         branch_name: bankForm.branch_name.trim(),
-        balance: parseFloat(bankForm.balance) || 0,
+        ...(editingItem ? {} : { balance: parseFloat(bankForm.balance) || 0 }),
         currency: bankForm.currency || 'SAR',
         status: bankForm.status,
         notes: bankForm.notes.trim()
       }
 
       if (editingItem) {
-        await api.put(`banks/${editingItem.id}/`, payload)
+        await api.patch(`banks/${editingItem.id}/`, payload)
         showSuccess('Bank account updated successfully!')
       } else {
         await api.post('banks/', payload)
@@ -278,14 +278,14 @@ const ManageBanksPettyCash = () => {
         owner: linkedUserId,
         primary_user: linkedUserId,
         linked_user: linkedUserId,
-        balance: parseFloat(pettyForm.balance) || 0,
+        ...(editingItem ? {} : { balance: parseFloat(pettyForm.balance) || 0 }),
         currency: pettyForm.currency || 'SAR',
         status: pettyForm.status,
         notes: pettyForm.notes.trim()
       }
 
       if (editingItem) {
-        await api.put(`petty-cash-accounts/${editingItem.id}/`, payload)
+        await api.patch(`petty-cash-accounts/${editingItem.id}/`, payload)
         showSuccess('Petty cash account updated successfully!')
       } else {
         await api.post('petty-cash-accounts/', payload)
@@ -1005,6 +1005,7 @@ const ManageBanksPettyCash = () => {
                 prefix={bankForm.currency || 'SAR'}
                 step="0.01"
                 placeholder="0.00"
+                disabled={Boolean(editingItem)}
                 value={bankForm.balance}
                 onChange={(e) => setBankForm({ ...bankForm, balance: e.target.value })}
               />
@@ -1109,6 +1110,7 @@ const ManageBanksPettyCash = () => {
                   prefix="SAR"
                   step="0.01"
                   placeholder="0.00"
+                  disabled={Boolean(editingItem)}
                   value={pettyForm.balance}
                   onChange={(e) => setPettyForm({ ...pettyForm, balance: e.target.value })}
                 />

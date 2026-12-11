@@ -21,6 +21,7 @@ const AppShell = ({
   onToggleTheme = () => {},
   onOpenMembers = () => {},
   onOpenRecycleBin = () => {},
+  onOpenMyHistory = () => {},
   recycleBinCount = 0,
   topBarProps = {},
   counts = {},
@@ -55,7 +56,7 @@ const AppShell = ({
     return (
       <div className="cred-shell-mobile cred-app-root">
         <div className="cred-shell-mobile-content">
-          <TopBar {...topBarProps} />
+          <TopBar onOpenMyHistory={onOpenMyHistory} {...topBarProps} />
           {children}
         </div>
         <BottomNav
@@ -111,6 +112,7 @@ const AppShell = ({
           onToggleTheme={onToggleTheme}
           onOpenMembers={onOpenMembers}
           onOpenRecycleBin={onOpenRecycleBin}
+          onOpenMyHistory={onOpenMyHistory}
           recycleBinCount={recycleBinCount}
           breadcrumb={breadcrumb}
         />
