@@ -1,7 +1,7 @@
 import React from 'react'
 import { Link } from 'react-router-dom'
 import { Plus, Minus, AlertCircle, AlertTriangle, Trash2, X } from '../icons'
-import { Wallet as LucideWallet, Paperclip } from 'lucide-react'
+import { Wallet as LucideWallet, Paperclip, ArrowLeftRight } from 'lucide-react'
 import Modal from '../common/Modal'
 import DynamicCustomFields from '../common/DynamicCustomFields'
 import CashbookSelect from '../common/CashbookSelect'
@@ -11,6 +11,7 @@ import VendorCombobox from '../common/VendorCombobox'
 const CashbookEntryModal = ({
   isOpen,
   onClose,
+  onSwitchToTransfer,
   isCashStaff,
   isAdmin,
   isMobileScreen,
@@ -100,42 +101,52 @@ const CashbookEntryModal = ({
   dueLimitNotice,
   safeFormatAmount
 }) => {
-  const borderCol = isDarkMode ? '#475569' : '#94a3b8'
-  const panelBorderCol = isDarkMode ? '#3f4451' : '#cbd5e1'
-  const inputBg = isDarkMode ? '#181a1f' : '#ffffff'
-  const labelText = isDarkMode ? '#f1f5f9' : '#1e293b'
-  const mutedText = isDarkMode ? '#cbd5e1' : '#334155'
-  const primaryText = isDarkMode ? '#ffffff' : '#090d16'
-  const panelBg = isDarkMode ? '#101215' : '#f8fafc'
+  const borderCol = isDarkMode ? '#3f4451' : '#D4D4D8'
+  const dividerCol = isDarkMode ? '#272a30' : '#E4E4E7'
+  const panelBorderCol = isDarkMode ? '#3f4451' : '#E4E4E7'
+  const inputBg = isDarkMode ? '#181a1f' : '#FFFFFF'
+  const labelText = isDarkMode ? '#a1a1aa' : '#52525B'
+  const mutedText = isDarkMode ? '#a1a1aa' : '#52525B'
+  const lightText = isDarkMode ? '#71717a' : '#71717A'
+  const primaryText = isDarkMode ? '#FFFFFF' : '#0A0A0B'
+  const panelBg = isDarkMode ? '#181a1f' : '#FAFAFA'
+  const isOutMode = isCashStaff || entryType === 'out'
+  const receiptGreen = '#15803D'
+  const paymentRed = '#B91C1C'
+  const accentColor = isOutMode ? paymentRed : receiptGreen
 
   const labelStyle = {
     display: 'block',
     margin: 0,
-    fontSize: '11px',
-    fontWeight: 800,
+    fontSize: '12px',
+    fontWeight: 600,
     textTransform: 'uppercase',
-    letterSpacing: '0.04em',
+    letterSpacing: '0.03em',
     color: labelText,
     lineHeight: 1.2
   }
 
   const fieldInputStyle = {
-    height: '40px',
-    minHeight: '40px',
+    height: '44px',
+    minHeight: '44px',
     borderRadius: '10px',
-    border: `2px solid ${borderCol}`,
+    border: `1px solid ${borderCol}`,
     background: inputBg,
     color: primaryText,
-    fontSize: '13.5px',
-    fontWeight: 600,
+    fontSize: '14px',
+    fontWeight: 500,
+    padding: '0 12px',
     boxSizing: 'border-box',
     width: '100%'
   }
 
   const selectTriggerStyle = {
-    border: `2px solid ${borderCol}`,
+    border: `1px solid ${borderCol}`,
     borderRadius: '10px',
-    fontWeight: 600,
+    height: '44px',
+    minHeight: '44px',
+    fontWeight: 500,
+    fontSize: '14px',
     color: primaryText,
     background: inputBg
   }
@@ -143,7 +154,7 @@ const CashbookEntryModal = ({
   const twoColGridStyle = {
     display: 'grid',
     gridTemplateColumns: isMobileScreen ? '1fr' : 'repeat(2, minmax(0, 1fr))',
-    gap: '12px',
+    gap: '16px 20px',
     alignItems: 'start'
   }
 
@@ -212,22 +223,23 @@ const CashbookEntryModal = ({
   }
 
   const renderActionButtons = (stacked = false) => (
-    <div style={{ display: 'flex', flexDirection: stacked ? 'column' : 'row', gap: '8px', width: '100%' }}>
+    <div style={{ display: 'flex', flexDirection: stacked ? 'column' : 'row', gap: '10px', alignItems: 'center' }}>
       <button
         type="button"
         onClick={onClose}
         disabled={submittingEntry}
         style={{
-          height: '40px',
-          padding: '0 16px',
+          height: '44px',
+          padding: '0 20px',
           borderRadius: '10px',
-          border: `2px solid ${borderCol}`,
-          background: isDarkMode ? '#181a1f' : '#ffffff',
+          border: `1px solid ${borderCol}`,
+          background: inputBg,
           color: primaryText,
-          fontSize: '13px',
-          fontWeight: 700,
+          fontSize: '14px',
+          fontWeight: 600,
           cursor: 'pointer',
-          width: stacked ? '100%' : 'auto'
+          width: stacked ? '100%' : 'auto',
+          whiteSpace: 'nowrap'
         }}
       >
         Cancel
@@ -242,20 +254,17 @@ const CashbookEntryModal = ({
             : (isOverDueAmount && activeDueLimit ? `Amount cannot exceed ${activeDueLimit.label} (SAR ${safeFormatAmount(activeDueLimit.max)})` : '')
         }
         style={{
-          height: '42px',
-          padding: '0 16px',
+          height: '44px',
+          padding: '0 22px',
           borderRadius: '10px',
-          border: 'none',
-          background: isCashStaff || entryType === 'out'
-            ? '#dc2626'
-            : (isDarkMode ? '#ffffff' : '#0f172a'),
-          color: (isCashStaff || entryType === 'out' || !isDarkMode) ? '#ffffff' : '#0f172a',
-          fontSize: '13px',
-          fontWeight: 700,
+          border: `1px solid ${accentColor}`,
+          background: accentColor,
+          color: '#FFFFFF',
+          fontSize: '14px',
+          fontWeight: 600,
           cursor: isSubmitDisabled ? 'not-allowed' : 'pointer',
           opacity: isSubmitDisabled ? 0.5 : 1,
           width: stacked ? '100%' : 'auto',
-          flex: stacked ? 'none' : 1,
           whiteSpace: 'nowrap'
         }}
       >
@@ -310,7 +319,7 @@ const CashbookEntryModal = ({
           triggerStyle={selectTriggerStyle}
         />
       ) : (
-        <div style={{ display: 'flex', gap: '6px', alignItems: 'center', height: '40px' }}>
+        <div style={{ display: 'flex', gap: '6px', alignItems: 'center', height: '44px' }}>
           <input
             type="text"
             className="cred-input"
@@ -333,16 +342,16 @@ const CashbookEntryModal = ({
             onClick={() => handleSaveCategory(newCategoryInput, 'entry')}
             disabled={!newCategoryInput.trim()}
             style={{
-              background: isDarkMode ? '#ffffff' : '#0f172a',
-              color: isDarkMode ? '#0f172a' : '#ffffff',
+              background: accentColor,
+              color: '#FFFFFF',
               border: 'none',
               borderRadius: '10px',
-              padding: '0 10px',
-              fontSize: '12px',
-              fontWeight: 700,
+              padding: '0 14px',
+              fontSize: '13px',
+              fontWeight: 600,
               cursor: newCategoryInput.trim() ? 'pointer' : 'not-allowed',
               opacity: newCategoryInput.trim() ? 1 : 0.6,
-              height: '40px'
+              height: '44px'
             }}
           >
             Save
@@ -354,15 +363,15 @@ const CashbookEntryModal = ({
               setNewCategoryInput('')
             }}
             style={{
-              background: isDarkMode ? '#1e2024' : '#f1f5f9',
-              color: isDarkMode ? '#cbd5e1' : '#475569',
+              background: inputBg,
+              color: mutedText,
               border: `1px solid ${borderCol}`,
               borderRadius: '10px',
-              padding: '0 9px',
-              fontSize: '12px',
+              padding: '0 12px',
+              fontSize: '13px',
               fontWeight: 600,
               cursor: 'pointer',
-              height: '40px'
+              height: '44px'
             }}
           >
             Cancel
@@ -427,13 +436,13 @@ const CashbookEntryModal = ({
           </div>
           <div style={{
             padding: '0 12px',
-            height: '40px',
+            height: '44px',
             borderRadius: '10px',
-            background: isDarkMode ? '#181a1f' : '#f8fafc',
-            border: `2px solid ${borderCol}`,
-            fontSize: '13px',
+            background: isDarkMode ? '#181a1f' : '#F4F4F5',
+            border: `1px solid ${borderCol}`,
+            fontSize: '14px',
             color: primaryText,
-            fontWeight: 600,
+            fontWeight: 500,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between'
@@ -646,18 +655,25 @@ const CashbookEntryModal = ({
   }
 
   const renderRemarkField = () => (
-    <div className="form-group" style={{ margin: 0 }}>
-      <div style={{ height: '18px', display: 'flex', alignItems: 'center', marginBottom: '5px' }}>
+    <div className="form-group" style={{ margin: 0, gridColumn: '1 / -1' }}>
+      <div style={{ height: '18px', display: 'flex', alignItems: 'center', marginBottom: '6px' }}>
         <label style={labelStyle}>Remark *</label>
       </div>
-      <input
-        type="text"
+      <textarea
+        rows={2}
         className="cred-input"
         placeholder={entryType === 'in' ? 'Part payment for office branding' : (entryFormData.debit_type === 'CUSTOMER' ? 'Refund payout, deposit return...' : 'e.g. Office supplies, travel, fuel...')}
         value={entryFormData.remark}
         onChange={(e) => setEntryFormData(prev => ({ ...prev, remark: e.target.value }))}
         required
-        style={fieldInputStyle}
+        style={{
+          ...fieldInputStyle,
+          height: 'auto',
+          minHeight: '64px',
+          padding: '10px 12px',
+          resize: 'vertical',
+          lineHeight: 1.45
+        }}
       />
     </div>
   )
@@ -909,6 +925,34 @@ const CashbookEntryModal = ({
     }
 
     const forecast = getAccountForecast()
+    const totalColor = entryType === 'in' ? receiptGreen : paymentRed
+    const modeDisplay = isCashStaff ? 'Petty Cash' : ((entryFormData.payment_mode && entryFormData.payment_mode !== 'Cash') ? entryFormData.payment_mode : 'Petty Cash')
+    const jobDisplay = entryType === 'in'
+      ? (selectedCustomerJobOrder ? `#${String(selectedCustomerJobOrder.order_id || selectedCustomerJobOrder.id || '').replace(/^#+/, '')}` : (entryFormData.is_creating_rough_job ? (entryFormData.rough_job_title || 'New Job Order') : ''))
+      : (selectedVendorJobOrder ? `#${String(selectedVendorJobOrder.order_id || selectedVendorJobOrder.id || '').replace(/^#+/, '')}` : '')
+
+    // Compute clean semantic pill for Customer Receipts when balance context exists
+    let pillClass = ''
+    let pillLabel = statusBadge?.label || ''
+    if (statusBadge) {
+      if (statusBadge.label === 'Paid in Full' || statusBadge.label === 'Settlement Only') pillClass = 'settled'
+      else if (statusBadge.label === 'Partial Payment') pillClass = 'partly'
+      else if (statusBadge.label === 'Unpaid Credit Bill') pillClass = 'credit'
+    } else if (entryType === 'in' && (autoFillValue !== null || paidAmt > 0)) {
+      if (autoFillValue > 0 && paidAmt >= autoFillValue) {
+        pillLabel = 'Fully settled'
+        pillClass = 'settled'
+      } else if (paidAmt > 0 && autoFillValue > 0) {
+        pillLabel = 'Partly received'
+        pillClass = 'partly'
+      } else if (paidAmt === 0 && autoFillValue > 0) {
+        pillLabel = 'On credit'
+        pillClass = 'credit'
+      } else if (paidAmt > 0) {
+        pillLabel = 'Advance / old balance'
+        pillClass = 'advance'
+      }
+    }
 
     return (
       <div style={{
@@ -917,53 +961,93 @@ const CashbookEntryModal = ({
         justifyContent: 'space-between',
         height: '100%',
         background: panelBg,
-        border: `1.5px solid ${panelBorderCol}`,
-        borderRadius: '14px',
-        padding: '16px',
+        borderLeft: isMobileScreen ? 'none' : `1.5px solid ${dividerCol}`,
+        borderTop: isMobileScreen ? `1.5px solid ${dividerCol}` : 'none',
+        boxShadow: isMobileScreen ? 'none' : (isOutMode ? 'inset 0 4px 0 #FECACA' : 'inset 0 4px 0 #BBF7D0'),
+        padding: isMobileScreen ? '18px 16px' : '22px 24px',
         boxSizing: 'border-box',
         gap: '14px'
       }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-            <span style={labelStyle}>{headerLabel}</span>
-            {statusBadge && (
-              <span style={{
-                fontSize: '10.5px',
-                fontWeight: 700,
-                padding: '2px 8px',
-                borderRadius: '999px',
-                background: statusBadge.bg,
-                color: statusBadge.fg
-              }}>
-                {statusBadge.label}
-              </span>
-            )}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <div>
+            <div style={{
+              fontSize: '12px',
+              fontWeight: 600,
+              letterSpacing: '0.04em',
+              textTransform: 'uppercase',
+              color: mutedText,
+              marginBottom: '6px'
+            }}>
+              {entryType === 'in' ? 'Receipt summary' : 'Payment summary'}
+            </div>
+            <div style={{
+              fontSize: '32px',
+              fontWeight: 700,
+              lineHeight: 1.1,
+              letterSpacing: '-0.02em',
+              color: totalColor,
+              fontVariantNumeric: 'tabular-nums'
+            }}>
+              {entryType === 'in' ? '+' : '-'} SAR {safeFormatAmount(paidAmt)}
+            </div>
           </div>
 
-          <div>
-            <div style={{ fontSize: '15px', fontWeight: 700, color: primaryText, lineHeight: 1.3 }}>
-              {titlePrimary}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', fontSize: '14px' }}>
+              <span style={{ color: mutedText }}>{entryType === 'in' ? 'Received from' : 'Paid to'}</span>
+              <strong style={{ fontWeight: 700, color: primaryText, textAlign: 'right', wordBreak: 'break-word' }}>{titlePrimary}</strong>
             </div>
+            {jobDisplay && (
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', fontSize: '14px' }}>
+                <span style={{ color: mutedText }}>Job</span>
+                <strong style={{ fontWeight: 700, color: primaryText, textAlign: 'right' }}>{jobDisplay}</strong>
+              </div>
+            )}
+            {entryFormData.category && (
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', fontSize: '14px' }}>
+                <span style={{ color: mutedText }}>Category</span>
+                <strong style={{ fontWeight: 700, color: primaryText, textAlign: 'right' }}>{entryFormData.category}</strong>
+              </div>
+            )}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', fontSize: '14px' }}>
+              <span style={{ color: mutedText }}>Mode</span>
+              <strong style={{ fontWeight: 700, color: primaryText, textAlign: 'right' }}>{modeDisplay}</strong>
+            </div>
+          </div>
+
+          <div style={{
+            borderTop: `1px solid ${dividerCol}`,
+            paddingTop: '14px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '8px'
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+              <span style={{ fontSize: '11px', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: lightText }}>
+                {headerLabel}
+              </span>
+              {pillLabel && (
+                <span className={`rc-pill ${pillClass}`}>{pillLabel}</span>
+              )}
+            </div>
+
             {titleSub && (
-              <div style={{ fontSize: '12px', color: mutedText, marginTop: '2px', wordBreak: 'break-word' }}>
+              <div style={{ fontSize: '12px', color: lightText, wordBreak: 'break-word' }}>
                 {titleSub}
               </div>
             )}
-          </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '7px', paddingTop: '2px' }}>
-            {rows.map((r, idx) => (
-              <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12.5px' }}>
-                <span style={{ color: mutedText }}>{r.label}</span>
-                <span style={{ fontWeight: 700, color: r.color || primaryText, fontVariantNumeric: 'tabular-nums' }}>
-                  {r.value}
-                </span>
-              </div>
-            ))}
-          </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              {rows.map((r, idx) => (
+                <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', fontSize: '14px' }}>
+                  <span style={{ color: mutedText }}>{r.label}</span>
+                  <strong style={{ fontWeight: 700, color: r.color || primaryText, fontVariantNumeric: 'tabular-nums' }}>
+                    {r.value}
+                  </strong>
+                </div>
+              ))}
+            </div>
 
-          <div style={{ borderTop: `1.5px solid ${panelBorderCol}`, paddingTop: '10px' }}>
-            <div style={{ fontSize: '11.5px', color: mutedText, marginBottom: '2px' }}>{heroLabel}</div>
             <div
               onClick={() => {
                 if (autoFillValue && autoFillValue > 0 && !entryFormData.amount) {
@@ -972,86 +1056,176 @@ const CashbookEntryModal = ({
               }}
               title={autoFillValue > 0 && !entryFormData.amount ? 'Click to auto-fill due amount' : ''}
               style={{
-                fontSize: '1.5rem',
-                fontWeight: 800,
-                color: primaryText,
-                letterSpacing: '-0.02em',
-                fontVariantNumeric: 'tabular-nums',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '12px',
+                paddingTop: '6px',
+                borderTop: `1px dashed ${dividerCol}`,
+                fontSize: '14px',
                 cursor: autoFillValue > 0 && !entryFormData.amount ? 'pointer' : 'default'
               }}
             >
-              SAR {safeFormatAmount(heroValue)}
+              <span style={{ fontWeight: 600, color: heroValue > 0 ? '#B45309' : mutedText }}>{heroLabel}</span>
+              <strong style={{
+                fontSize: '15px',
+                fontWeight: 700,
+                color: heroValue > 0 && (entryType === 'in' || ['VENDOR', 'LABOUR', 'CUSTOMER', 'SALARY'].includes(entryFormData.debit_type)) ? '#B45309' : primaryText,
+                fontVariantNumeric: 'tabular-nums'
+              }}>
+                SAR {safeFormatAmount(heroValue)}
+              </strong>
             </div>
           </div>
 
           {forecast && (
-            <div style={{
-              background: isInsufficientCashoutBalance
-                ? (isDarkMode ? 'rgba(239, 68, 68, 0.14)' : '#fef2f2')
-                : (isDarkMode ? '#16181d' : '#ffffff'),
-              border: isInsufficientCashoutBalance
-                ? '1.5px solid #fca5a5'
-                : `1.5px solid ${panelBorderCol}`,
-              borderRadius: '10px',
-              padding: '9px 11px',
-              fontSize: '12px',
-              color: isInsufficientCashoutBalance ? '#dc2626' : mutedText,
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: '8px'
-            }}>
-              <span>
-                {forecast.isBank ? 'Bank balance' : 'Petty cash'} after this {entryType === 'in' ? 'receipt' : 'payment'}:
-              </span>
-              <strong style={{ color: isInsufficientCashoutBalance ? '#dc2626' : primaryText, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+            <div style={{ borderTop: `1px solid ${dividerCol}`, paddingTop: '14px' }}>
+              <div style={{ fontSize: '12.5px', fontWeight: 500, color: mutedText }}>
+                {forecast.isBank ? 'Bank' : 'Petty cash'} after {entryType === 'in' ? 'receipt' : 'payment'}
+                {forecast.accName ? ` · ${forecast.accName}` : ''}
+              </div>
+              <div style={{
+                marginTop: '4px',
+                fontSize: '28px',
+                fontWeight: 700,
+                lineHeight: 1.15,
+                letterSpacing: '-0.02em',
+                color: isInsufficientCashoutBalance ? paymentRed : primaryText,
+                fontVariantNumeric: 'tabular-nums'
+              }}>
                 SAR {safeFormatAmount(forecast.afterBal)}
-              </strong>
+              </div>
+              {isInsufficientCashoutBalance && (
+                <div className="rc-warn" style={{ marginTop: '8px' }}>
+                  Insufficient funds in {forecast.accName || 'selected account'}.
+                </div>
+              )}
             </div>
           )}
         </div>
-
-        {!isMobileScreen && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', paddingTop: '4px' }}>
-            {renderActionButtons(true)}
-            {renderDeleteButton(false)}
-          </div>
-        )}
       </div>
     )
   }
+
+  const handleSwitchTab = (targetType) => {
+    if (editingEntry || isCashStaff || entryType === targetType) return
+    setEntryError('')
+    setEntryType(targetType)
+    if (targetType === 'in') {
+      if (entryFormData.vendor || entryFormData.labour || entryFormData.staff_user) {
+        setEntryFormData(prev => ({
+          ...prev,
+          party_name: '',
+          vendor: '',
+          labour: '',
+          staff_user: '',
+          staff_name: '',
+          job_order: '',
+          job_order_title: '',
+          billed_amount: ''
+        }))
+      }
+    } else {
+      if (entryFormData.customer) {
+        setEntryFormData(prev => ({
+          ...prev,
+          party_name: '',
+          customer: '',
+          job_order: '',
+          job_order_title: ''
+        }))
+      }
+    }
+  }
+
+  const customHeaderEl = (
+    <div className={`rc-header ${isOutMode ? 'is-out' : ''}`}>
+      <div className="rc-header-left">
+        <div className="rc-icon">
+          {isOutMode ? <Minus size={20} strokeWidth={2.75} /> : <Plus size={20} strokeWidth={2.75} />}
+        </div>
+        <div>
+          <h3 className="rc-title">
+            {editingEntry ? (isCashStaff ? 'Edit expense' : 'Edit transaction') : 'Add transaction'}
+          </h3>
+          <div className="rc-subtitle">
+            Record money coming in or going out
+          </div>
+        </div>
+      </div>
+
+      <div className="rc-header-right">
+        {!isCashStaff && !editingEntry && (
+          <div className="rc-tabs" role="tablist" aria-label="Transaction mode">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={entryType === 'in'}
+              className={`rc-tab ${entryType === 'in' ? 'on' : ''}`}
+              onClick={() => handleSwitchTab('in')}
+            >
+              <Plus size={13} strokeWidth={2.5} /> Receipt
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={entryType === 'out'}
+              className={`rc-tab ${entryType === 'out' ? 'on is-out' : ''}`}
+              onClick={() => handleSwitchTab('out')}
+            >
+              <Minus size={13} strokeWidth={2.5} /> Payment
+            </button>
+            {onSwitchToTransfer && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={false}
+                className="rc-tab"
+                onClick={onSwitchToTransfer}
+              >
+                <ArrowLeftRight size={13} strokeWidth={2.2} /> Transfer
+              </button>
+            )}
+          </div>
+        )}
+        <button
+          type="button"
+          className="rc-close-btn"
+          onClick={onClose}
+          aria-label="Close modal"
+        >
+          <X size={18} />
+        </button>
+      </div>
+    </div>
+  )
 
   return (
     <Modal
       className="cred-modal-shell cashbook-entry-modal"
       isOpen={isOpen}
       onClose={onClose}
-      title={(
-        <div>
-          <div style={{ fontSize: '1.1rem', fontWeight: 700, lineHeight: 1.25, color: primaryText }}>
-            {editingEntry ? (isCashStaff ? 'Edit expense' : 'Edit transaction') : 'Add transaction'}
+      customHeader={customHeaderEl}
+      maxWidth={isMobileScreen ? '680px' : '1120px'}
+      bodyStyle={{ padding: 0 }}
+      footerStyle={{ padding: 0, borderTop: 'none', background: 'transparent' }}
+      footer={(
+        <div className="rc-footer">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <span style={{
+              fontSize: '13px',
+              fontWeight: 400,
+              color: (entryError || isInsufficientCashoutBalance || isOverDueAmount) ? paymentRed : mutedText
+            }}>
+              * Required
+            </span>
+            {renderDeleteButton(true)}
           </div>
-          <div style={{ fontSize: '0.78rem', fontWeight: 500, color: mutedText, marginTop: '2px' }}>
-            Record money coming in or going out
-          </div>
-        </div>
-      )}
-      maxWidth={isMobileScreen ? '680px' : '940px'}
-      style={{
-        borderRadius: '20px',
-        background: isDarkMode ? '#141517' : '#ffffff',
-        border: `1.5px solid ${panelBorderCol}`,
-        color: primaryText,
-        boxShadow: isDarkMode ? '0 24px 64px rgba(0, 0, 0, 0.8)' : '0 20px 48px rgba(0, 0, 0, 0.16)'
-      }}
-      footer={isMobileScreen ? (
-        <div style={{ display: 'flex', justifyContent: editingEntry ? 'space-between' : 'flex-end', alignItems: 'center', flexWrap: 'wrap', gap: '8px', width: '100%' }}>
-          {renderDeleteButton(true)}
-          <div style={{ display: 'flex', gap: '8px', flex: editingEntry ? '1 1 auto' : '1 1 100%', justifyContent: 'flex-end' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginLeft: 'auto' }}>
             {renderActionButtons(false)}
           </div>
         </div>
-      ) : null}
+      )}
     >
       <form
         id="cashbook-entry-form"
@@ -1059,154 +1233,30 @@ const CashbookEntryModal = ({
         style={{ width: '100%', maxWidth: '100%', minWidth: 0, boxSizing: 'border-box' }}
       >
         {entryError && (
-          <div className="error-message" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '1rem' }}>
+          <div className="error-message" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', margin: '16px 24px 0' }}>
             <AlertCircle size={18} /> {entryError}
           </div>
         )}
 
         <div style={{
           display: 'grid',
-          gridTemplateColumns: isMobileScreen ? 'minmax(0, 1fr)' : 'minmax(0, 1.48fr) minmax(275px, 1fr)',
-          gap: isMobileScreen ? '1rem' : '1.35rem',
+          gridTemplateColumns: isMobileScreen ? 'minmax(0, 1fr)' : 'minmax(0, 1fr) 340px',
+          gap: 0,
           alignItems: 'stretch'
         }}>
           {/* LEFT COLUMN: FORM INPUTS */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', minWidth: 0 }}>
-            {/* Admin Credit/Debit Toggle + Debit Type (side by side for Debit) */}
-            {!isCashStaff ? (
-              <div style={entryType === 'out' ? twoColGridStyle : { display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ height: '18px', display: 'flex', alignItems: 'center', marginBottom: '5px' }}>
-                    <label style={labelStyle}>Designation *</label>
-                  </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '12px' }}>
-                    {entryType === 'in' ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEntryType('in')
-                          if (entryFormData.vendor) {
-                            setEntryFormData(prev => ({ ...prev, party_name: '', vendor: '', job_order: '', job_order_title: '', billed_amount: '' }))
-                          }
-                        }}
-                        style={{
-                          height: '40px',
-                          minHeight: '40px',
-                          padding: '0 12px',
-                          boxSizing: 'border-box',
-                          borderRadius: '10px',
-                          border: '2px solid #15803d',
-                          background: '#16a34a',
-                          color: '#ffffff',
-                          fontWeight: 700,
-                          fontSize: '13px',
-                          lineHeight: 1,
-                          whiteSpace: 'nowrap',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          gap: '5px',
-                          cursor: 'default'
-                        }}
-                      >
-                        <Plus size={14} strokeWidth={2.5} /> Credit (In)
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEntryType('out')
-                          if (entryFormData.customer) {
-                            setEntryFormData(prev => ({ ...prev, party_name: '', customer: '', job_order: '', job_order_title: '' }))
-                          }
-                        }}
-                        style={{
-                          height: '40px',
-                          minHeight: '40px',
-                          padding: '0 12px',
-                          boxSizing: 'border-box',
-                          borderRadius: '10px',
-                          border: '2px solid #b91c1c',
-                          background: '#dc2626',
-                          color: '#ffffff',
-                          fontWeight: 700,
-                          fontSize: '13px',
-                          lineHeight: 1,
-                          whiteSpace: 'nowrap',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          gap: '5px',
-                          cursor: 'default'
-                        }}
-                      >
-                        <Minus size={14} strokeWidth={2.5} /> Debit (Out)
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {entryType === 'out' && (
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ height: '18px', display: 'flex', alignItems: 'center', marginBottom: '5px' }}>
-                      <label style={labelStyle}>Type *</label>
-                    </div>
-                    <CashbookSelect
-                      value={entryFormData.debit_type || 'Company Expense'}
-                      onChange={(val) => {
-                        if (val === 'SALARY') fetchStaffUsers()
-                        if (val === 'LABOUR') fetchLabourList()
-                        setEntryFormData(prev => ({
-                          ...prev,
-                          debit_type: val,
-                          party_name: val === 'Company Expense' ? '' : prev.party_name,
-                          vendor: val === 'VENDOR' ? prev.vendor : '',
-                          customer: val === 'CUSTOMER' ? prev.customer : '',
-                          labour: val === 'LABOUR' ? prev.labour : '',
-                          staff_user: val === 'SALARY' ? prev.staff_user : '',
-                          staff_name: val === 'SALARY' ? prev.staff_name : '',
-                          job_order: (val === 'VENDOR' || val === 'CUSTOMER' || val === 'LABOUR') ? prev.job_order : '',
-                          job_order_title: (val === 'VENDOR' || val === 'CUSTOMER' || val === 'LABOUR') ? prev.job_order_title : '',
-                          category: val === 'SALARY' ? 'Salary' : (val === 'LABOUR' ? 'Labour' : prev.category)
-                        }))
-                      }}
-                      options={[
-                        { id: 'Company Expense', label: 'Company Expense' },
-                        { id: 'VENDOR', label: 'VENDOR' },
-                        { id: 'LABOUR', label: 'Labourers' },
-                        ...(isAdmin ? [{ id: 'SALARY', label: 'SALARY' }] : []),
-                        { id: 'CUSTOMER', label: 'CUSTOMER' }
-                      ]}
-                      variant="modal-field"
-                      ariaLabel="Debit Type"
-                      isDark={isDarkMode}
-                      triggerStyle={selectTriggerStyle}
-                    />
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                padding: '6px 12px',
-                borderRadius: '999px',
-                background: 'rgba(220, 38, 38, 0.1)',
-                color: '#dc2626',
-                fontSize: '12px',
-                fontWeight: 700,
-                width: 'fit-content'
-              }}>
-                <Minus size={14} strokeWidth={2.5} /> Debit • Company Expense
-              </div>
-            )}
-
+          <div style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '16px',
+            padding: isMobileScreen ? '16px' : '20px 24px 24px',
+            minWidth: 0
+          }}>
             {/* Row 1: DATE | REFERENCE NO. */}
-            <div style={{ display: 'grid', gridTemplateColumns: isMobileScreen ? '1fr' : 'repeat(2, minmax(0, 1fr))', gap: '12px' }}>
+            <div style={twoColGridStyle}>
               <div className="form-group" style={{ margin: 0 }}>
-                <div style={{ height: '18px', display: 'flex', alignItems: 'center', marginBottom: '5px' }}>
-                  <label style={labelStyle}>Date</label>
+                <div style={{ height: '18px', display: 'flex', alignItems: 'center', marginBottom: '6px' }}>
+                  <label style={labelStyle}>Date *</label>
                 </div>
                 <input
                   type="date"
@@ -1218,7 +1268,7 @@ const CashbookEntryModal = ({
               </div>
 
               <div className="form-group" style={{ margin: 0 }}>
-                <div style={{ height: '18px', display: 'flex', alignItems: 'center', marginBottom: '5px' }}>
+                <div style={{ height: '18px', display: 'flex', alignItems: 'center', marginBottom: '6px' }}>
                   <label style={labelStyle}>Reference No.</label>
                 </div>
                 <input
@@ -1227,13 +1277,55 @@ const CashbookEntryModal = ({
                   placeholder="Auto-generated"
                   value={entryFormData.reference_number || ''}
                   onChange={(e) => setEntryFormData(prev => ({ ...prev, reference_number: e.target.value }))}
-                  style={{
-                    ...fieldInputStyle,
-                    background: inputBg
-                  }}
+                  style={fieldInputStyle}
                 />
               </div>
             </div>
+
+            <div className="rc-section">
+              {isCashStaff ? 'Expense Details' : (entryType === 'in' ? 'Received From' : 'Paid To')}
+            </div>
+
+            {!isCashStaff && entryType === 'out' && (
+              <div style={twoColGridStyle}>
+                <div style={{ minWidth: 0, gridColumn: '1 / -1' }}>
+                  <div style={{ height: '18px', display: 'flex', alignItems: 'center', marginBottom: '6px' }}>
+                    <label style={labelStyle}>Payment Type *</label>
+                  </div>
+                  <CashbookSelect
+                    value={entryFormData.debit_type || 'Company Expense'}
+                    onChange={(val) => {
+                      if (val === 'SALARY') fetchStaffUsers()
+                      if (val === 'LABOUR') fetchLabourList()
+                      setEntryFormData(prev => ({
+                        ...prev,
+                        debit_type: val,
+                        party_name: val === 'Company Expense' ? '' : prev.party_name,
+                        vendor: val === 'VENDOR' ? prev.vendor : '',
+                        customer: val === 'CUSTOMER' ? prev.customer : '',
+                        labour: val === 'LABOUR' ? prev.labour : '',
+                        staff_user: val === 'SALARY' ? prev.staff_user : '',
+                        staff_name: val === 'SALARY' ? prev.staff_name : '',
+                        job_order: (val === 'VENDOR' || val === 'CUSTOMER' || val === 'LABOUR') ? prev.job_order : '',
+                        job_order_title: (val === 'VENDOR' || val === 'CUSTOMER' || val === 'LABOUR') ? prev.job_order_title : '',
+                        category: val === 'SALARY' ? 'Salary' : (val === 'LABOUR' ? 'Labour' : prev.category)
+                      }))
+                    }}
+                    options={[
+                      { id: 'Company Expense', label: 'Company Expense' },
+                      { id: 'VENDOR', label: 'Vendor Payment / Bill' },
+                      { id: 'LABOUR', label: 'Labourers' },
+                      ...(isAdmin ? [{ id: 'SALARY', label: 'Staff Salary' }] : []),
+                      { id: 'CUSTOMER', label: 'Customer Refund' }
+                    ]}
+                    variant="modal-field"
+                    ariaLabel="Payment Type"
+                    isDark={isDarkMode}
+                    triggerStyle={selectTriggerStyle}
+                  />
+                </div>
+              </div>
+            )}
 
             {/* Entity Selection */}
             {!isCashStaff && entryType === 'in' && (
@@ -1299,8 +1391,8 @@ const CashbookEntryModal = ({
                       isDarkMode={isDarkMode}
                       onCompanyChange={(comp) => setEntryFormData(prev => ({ ...prev, customer_company_name: comp }))}
                       customerCompanyName={entryFormData.customer_company_name || ''}
-                      inputHeight="40px"
-                      strongContrast
+                      inputHeight="44px"
+                      strongContrast={false}
                       placeholder="Select customer..."
                       required
                     />
@@ -1564,8 +1656,8 @@ const CashbookEntryModal = ({
                           isDarkMode={isDarkMode}
                           required
                           showPayable={true}
-                          inputHeight="40px"
-                          strongContrast
+                          inputHeight="44px"
+                          strongContrast={false}
                           onFillAmount={(due) => setEntryFormData(prev => ({ ...prev, amount: due.toFixed(2) }))}
                         />
                       </div>
@@ -1784,8 +1876,8 @@ const CashbookEntryModal = ({
                           isDarkMode={isDarkMode}
                           onCompanyChange={(comp) => setEntryFormData(prev => ({ ...prev, customer_company_name: comp }))}
                           customerCompanyName={entryFormData.customer_company_name || ''}
-                          inputHeight="40px"
-                          strongContrast
+                          inputHeight="44px"
+                          strongContrast={false}
                           placeholder="Select customer..."
                           required
                           onFillAmount={(amt) => setEntryFormData(prev => ({ ...prev, amount: typeof amt === 'number' ? amt.toFixed(2) : String(amt) }))}
@@ -1935,39 +2027,31 @@ const CashbookEntryModal = ({
               </div>
             )}
 
+            <div className="rc-section">Amount and Payment</div>
+
             {/* Vendor Dual Input Row OR Standard Amount + Payment Mode */}
             {!isCashStaff && entryType === 'out' && entryFormData.debit_type === 'VENDOR' ? (
               <>
-                <div style={{ display: 'grid', gridTemplateColumns: isMobileScreen ? '1fr' : 'repeat(2, minmax(0, 1fr))', gap: '12px', alignItems: 'start' }}>
+                <div style={twoColGridStyle}>
                   <div className="form-group" style={{ margin: 0 }}>
-                    <div style={{ height: '18px', display: 'flex', alignItems: 'center', marginBottom: '5px' }}>
+                    <div style={{ height: '18px', display: 'flex', alignItems: 'center', marginBottom: '6px' }}>
                       <label style={labelStyle}>Total Billed (SAR)</label>
                     </div>
                     <input
                       type="number"
                       step="0.01"
                       min="0"
-                      className="cred-input"
+                      className="cred-input rc-amount-field"
                       placeholder="0.00"
                       value={entryFormData.billed_amount}
                       onChange={(e) => setEntryFormData(prev => ({ ...prev, billed_amount: e.target.value }))}
-                      style={{ ...fieldInputStyle, fontSize: '1rem', fontWeight: 700 }}
+                      style={{ ...fieldInputStyle, fontSize: '18px', fontWeight: 700 }}
                     />
-                    <div style={{ display: 'flex', gap: '6px', marginTop: '6px', flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', gap: '8px', marginTop: '8px', flexWrap: 'wrap' }}>
                       <button
                         type="button"
+                        className="rc-chip"
                         onClick={() => setEntryFormData(prev => ({ ...prev, billed_amount: '0.00' }))}
-                        style={{
-                          height: '24px',
-                          padding: '0 8px',
-                          borderRadius: '6px',
-                          border: `1px solid ${borderCol}`,
-                          background: isDarkMode ? '#1e2024' : '#f1f5f9',
-                          fontSize: '11px',
-                          fontWeight: 600,
-                          color: mutedText,
-                          cursor: 'pointer'
-                        }}
                       >
                         0.00 (Settlement)
                       </button>
@@ -1975,7 +2059,7 @@ const CashbookEntryModal = ({
                   </div>
 
                   <div className="form-group" style={{ margin: 0 }}>
-                    <div style={{ height: '18px', display: 'flex', alignItems: 'center', marginBottom: '5px' }}>
+                    <div style={{ height: '18px', display: 'flex', alignItems: 'center', marginBottom: '6px' }}>
                       <label style={labelStyle}>Paid Amount (SAR)</label>
                     </div>
                     <input
@@ -1983,33 +2067,24 @@ const CashbookEntryModal = ({
                       step="0.01"
                       min="0"
                       max={activeDueLimit !== null ? activeDueLimit.max.toFixed(2) : undefined}
-                      className={`cred-input ${(isInsufficientCashoutBalance || isOverDueAmount || dueLimitNotice) ? 'cb-input-error' : ''}`.trim()}
+                      className={`cred-input rc-amount-field is-out ${(isInsufficientCashoutBalance || isOverDueAmount || dueLimitNotice) ? 'cb-input-error' : ''}`.trim()}
                       placeholder="0.00"
                       value={entryFormData.amount}
                       onChange={(e) => handlePaidAmountChange(e.target.value)}
                       style={{
                         ...fieldInputStyle,
-                        fontSize: '1rem',
+                        fontSize: '18px',
                         fontWeight: 700,
-                        border: (isInsufficientCashoutBalance || isOverDueAmount || dueLimitNotice) ? '2px solid #ef4444' : fieldInputStyle.border
+                        color: paymentRed,
+                        border: (isInsufficientCashoutBalance || isOverDueAmount || dueLimitNotice) ? `1px solid ${paymentRed}` : fieldInputStyle.border
                       }}
                     />
-                    <div style={{ display: 'flex', gap: '6px', marginTop: '6px', flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', gap: '8px', marginTop: '8px', flexWrap: 'wrap' }}>
                       {billedAmtNow > 0 && (
                         <button
                           type="button"
+                          className="rc-chip"
                           onClick={() => setEntryFormData(prev => ({ ...prev, amount: String(prev.billed_amount) }))}
-                          style={{
-                            height: '24px',
-                            padding: '0 8px',
-                            borderRadius: '6px',
-                            border: '1px solid #86efac',
-                            background: isDarkMode ? 'rgba(22, 163, 74, 0.15)' : '#f0fdf4',
-                            fontSize: '11px',
-                            fontWeight: 700,
-                            color: '#16a34a',
-                            cursor: 'pointer'
-                          }}
                         >
                           Pay Full
                         </button>
@@ -2017,20 +2092,10 @@ const CashbookEntryModal = ({
                       {selectedVendor && Math.max(0, (parseFloat(selectedVendor.total_billed || 0)) - (parseFloat(selectedVendor.paid_amount || 0))) > 0 && (
                         <button
                           type="button"
+                          className="rc-chip"
                           onClick={() => {
                             const due = Math.max(0, (parseFloat(selectedVendor.total_billed || 0)) - (parseFloat(selectedVendor.paid_amount || 0)))
                             setEntryFormData(prev => ({ ...prev, amount: due.toFixed(2) }))
-                          }}
-                          style={{
-                            height: '24px',
-                            padding: '0 8px',
-                            borderRadius: '6px',
-                            border: '1px solid #fecaca',
-                            background: isDarkMode ? 'rgba(220, 38, 38, 0.15)' : '#fef2f2',
-                            fontSize: '11px',
-                            fontWeight: 700,
-                            color: '#dc2626',
-                            cursor: 'pointer'
                           }}
                         >
                           Clear Due
@@ -2041,21 +2106,21 @@ const CashbookEntryModal = ({
                 </div>
 
                 {(isOverDueAmount || dueLimitNotice) && activeDueLimit && (
-                  <div style={{ fontSize: '11.5px', fontWeight: 600, color: '#dc2626' }}>
+                  <div style={{ fontSize: '12px', fontWeight: 600, color: paymentRed }}>
                     {dueLimitNotice || `Amount cannot exceed ${activeDueLimit.label} (SAR ${safeFormatAmount(activeDueLimit.max)}).`}
                   </div>
                 )}
 
-                <div style={{ display: 'grid', gridTemplateColumns: isMobileScreen ? '1fr' : 'repeat(2, minmax(0, 1fr))', gap: '12px', alignItems: 'start' }}>
+                <div style={twoColGridStyle}>
                   {renderPaymentModeField()}
                   {renderAccountChannelField()}
                 </div>
               </>
             ) : (
               <>
-                <div style={{ display: 'grid', gridTemplateColumns: isMobileScreen ? '1fr' : 'repeat(2, minmax(0, 1fr))', gap: '10px' }}>
+                <div style={twoColGridStyle}>
                   <div className="form-group" style={{ margin: 0 }}>
-                    <div style={{ height: '18px', display: 'flex', alignItems: 'center', marginBottom: '5px' }}>
+                    <div style={{ height: '18px', display: 'flex', alignItems: 'center', marginBottom: '6px' }}>
                       <label style={labelStyle}>
                         {entryType === 'in'
                           ? (entryFormData.is_creating_rough_job ? 'Amount Received (SAR) (0 if none)' : 'Amount Received (SAR) *')
@@ -2067,16 +2132,17 @@ const CashbookEntryModal = ({
                       step="0.01"
                       min={entryType === 'out' && isCashStaff ? '0.01' : '0'}
                       max={activeDueLimit !== null ? activeDueLimit.max.toFixed(2) : undefined}
-                      className={`cred-input ${(isInsufficientCashoutBalance || isOverDueAmount || dueLimitNotice) ? 'cb-input-error' : ''}`.trim()}
+                      className={`cred-input rc-amount-field ${entryType === 'in' ? 'is-in' : 'is-out'} ${(isInsufficientCashoutBalance || isOverDueAmount || dueLimitNotice) ? 'cb-input-error' : ''}`.trim()}
                       placeholder="0.00"
                       value={entryFormData.amount}
                       onChange={(e) => handlePaidAmountChange(e.target.value)}
                       required={!(entryType === 'in' && entryFormData.is_creating_rough_job)}
                       style={{
                         ...fieldInputStyle,
-                        fontSize: '1.05rem',
-                        fontWeight: 800,
-                        border: (isInsufficientCashoutBalance || isOverDueAmount || dueLimitNotice) ? '2px solid #ef4444' : fieldInputStyle.border
+                        fontSize: '18px',
+                        fontWeight: 700,
+                        color: accentColor,
+                        border: (isInsufficientCashoutBalance || isOverDueAmount || dueLimitNotice) ? `1px solid ${paymentRed}` : fieldInputStyle.border
                       }}
                     />
                   </div>
@@ -2085,7 +2151,7 @@ const CashbookEntryModal = ({
                 </div>
 
                 {(isOverDueAmount || dueLimitNotice) && activeDueLimit && (
-                  <div style={{ fontSize: '11.5px', fontWeight: 600, color: '#dc2626' }}>
+                  <div style={{ fontSize: '12px', fontWeight: 600, color: paymentRed }}>
                     {dueLimitNotice || `Amount cannot exceed ${activeDueLimit.label} (SAR ${safeFormatAmount(activeDueLimit.max)}).`}
                   </div>
                 )}
@@ -2093,16 +2159,16 @@ const CashbookEntryModal = ({
                   <div style={{
                     display: 'flex',
                     alignItems: 'center',
-                    gap: '6px',
-                    padding: '6px 10px',
-                    borderRadius: '8px',
-                    background: isDarkMode ? 'rgba(239, 68, 68, 0.14)' : '#fef2f2',
-                    border: '1px solid #fecaca',
-                    color: '#dc2626',
-                    fontSize: '12px',
-                    fontWeight: 600
+                    gap: '8px',
+                    padding: '10px 12px',
+                    borderRadius: '10px',
+                    background: isDarkMode ? 'rgba(239, 68, 68, 0.14)' : '#FFEDD5',
+                    border: '1px solid #FED7AA',
+                    color: isDarkMode ? '#FCA5A5' : '#9A3412',
+                    fontSize: '13px',
+                    fontWeight: 500
                   }}>
-                    <AlertTriangle size={14} style={{ flexShrink: 0 }} />
+                    <AlertTriangle size={15} style={{ flexShrink: 0 }} />
                     <span>
                       Insufficient balance in {selectedCashoutAccount?.name || 'account'} (Available: SAR {safeFormatAmount(currentCashoutAvailableBalance)}).
                     </span>

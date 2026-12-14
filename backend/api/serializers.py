@@ -1126,6 +1126,9 @@ class ExpenseSerializer(serializers.ModelSerializer):
     billed_amount = serializers.SerializerMethodField()
     paid_amount = serializers.SerializerMethodField()
     due_amount = serializers.SerializerMethodField()
+    payment_mode = serializers.SerializerMethodField()
+    bank_account_name = serializers.SerializerMethodField()
+    petty_cash_account_name = serializers.SerializerMethodField()
 
     class Meta:
         model = Expense
@@ -1156,6 +1159,31 @@ class ExpenseSerializer(serializers.ModelSerializer):
 
     def get_due_amount(self, obj):
         return self._get_amounts(obj)[2]
+
+    def _get_channel_info(self, obj):
+        if hasattr(obj, '_cached_channel_info'):
+            return obj._cached_channel_info
+        cf = obj.custom_fields if isinstance(getattr(obj, 'custom_fields', None), dict) else {}
+        linked = obj.cashbook_entries.filter(entry_type='out').exclude(approval_status='rejected').select_related('bank_account', 'petty_cash_account').first()
+        if linked:
+            p_mode = linked.payment_mode or cf.get('payment_method') or cf.get('payment_mode') or ('Bank Transfer' if (linked.bank_account_id or linked.bank_account_name) else 'Petty Cash')
+            b_name = linked.bank_account_name or (linked.bank_account.bank_name if linked.bank_account else '') or cf.get('bank_account_name') or ''
+            pc_name = linked.petty_cash_account_name or (linked.petty_cash_account.name if linked.petty_cash_account else '') or cf.get('petty_cash_account_name') or ''
+        else:
+            p_mode = cf.get('payment_method') or cf.get('payment_mode') or 'Cash'
+            b_name = cf.get('bank_account_name') or ''
+            pc_name = cf.get('petty_cash_account_name') or ''
+        obj._cached_channel_info = (p_mode, b_name, pc_name)
+        return obj._cached_channel_info
+
+    def get_payment_mode(self, obj):
+        return self._get_channel_info(obj)[0]
+
+    def get_bank_account_name(self, obj):
+        return self._get_channel_info(obj)[1]
+
+    def get_petty_cash_account_name(self, obj):
+        return self._get_channel_info(obj)[2]
 
     def validate_amount(self, value):
         if value is None or value <= Decimal('0.00'):

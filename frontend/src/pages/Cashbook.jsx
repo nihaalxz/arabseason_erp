@@ -802,9 +802,10 @@ const Cashbook = ({ currentUser = null }) => {
   const [statementDateRangePreset, setStatementDateRangePreset] = useState('all')
   const [statementStartDate, setStatementStartDate] = useState('')
   const [statementEndDate, setStatementEndDate] = useState('')
-  const [statementFlowFilter, setStatementFlowFilter] = useState('all') // 'all' | 'in' | 'out'
+  const [statementFlowFilter, setStatementFlowFilter] = useState('all') // 'all' | 'in' | 'out' | 'transfer'
+  const [statementChannelFilter, setStatementChannelFilter] = useState('all') // 'all' | 'bank' | 'petty_cash' | 'transfer'
   const [statementSearchQuery, setStatementSearchQuery] = useState('')
-  const [accountsFilterTab, setAccountsFilterTab] = useState(isCashStaff ? 'petty_cash' : 'banks') // 'banks' | 'petty_cash'
+  const [accountsFilterTab, setAccountsFilterTab] = useState('all') // 'all' | 'banks' | 'petty_cash'
   const [accountsSearchQuery, setAccountsSearchQuery] = useState('')
   const [isAccountDropdownOpen, setIsAccountDropdownOpen] = useState(false)
   const accountDropdownRef = useRef(null)
@@ -827,7 +828,8 @@ const Cashbook = ({ currentUser = null }) => {
 
   const fetchAccountStatement = useCallback(async (target = null, overrideParams = {}) => {
     const accountTarget = target || selectedAccountForStatement
-    if (!accountTarget || !accountTarget.account?.id) return
+    const isAllMode = accountTarget?.type === 'all' || (!accountTarget && accountsFilterTab === 'all')
+    if (!isAllMode && (!accountTarget || !accountTarget.account?.id)) return
 
     try {
       setStatementLoading(true)
@@ -835,16 +837,20 @@ const Cashbook = ({ currentUser = null }) => {
       const sDate = overrideParams.startDate !== undefined ? overrideParams.startDate : statementStartDate
       const eDate = overrideParams.endDate !== undefined ? overrideParams.endDate : statementEndDate
       const fFlow = overrideParams.flow !== undefined ? overrideParams.flow : statementFlowFilter
+      const fChannel = overrideParams.channel !== undefined ? overrideParams.channel : statementChannelFilter
       const sQuery = overrideParams.search !== undefined ? overrideParams.search : statementSearchQuery
 
       if (sDate) params.start_date = sDate
       if (eDate) params.end_date = eDate
       if (fFlow && fFlow !== 'all') params.flow_type = fFlow
+      if (isAllMode && fChannel && fChannel !== 'all') params.channel = fChannel
       if (sQuery && sQuery.trim()) params.search = sQuery.trim()
 
-      const endpoint = accountTarget.type === 'bank'
-        ? `banks/${accountTarget.account.id}/statement/`
-        : `petty-cash-accounts/${accountTarget.account.id}/statement/`
+      const endpoint = isAllMode
+        ? 'accounts-statement/'
+        : (accountTarget.type === 'bank'
+          ? `banks/${accountTarget.account.id}/statement/`
+          : `petty-cash-accounts/${accountTarget.account.id}/statement/`)
 
       const res = await api.get(endpoint, { params })
       setStatementData(res.data)
@@ -854,20 +860,23 @@ const Cashbook = ({ currentUser = null }) => {
     } finally {
       setStatementLoading(false)
     }
-  }, [selectedAccountForStatement, statementStartDate, statementEndDate, statementFlowFilter, statementSearchQuery])
+  }, [selectedAccountForStatement, accountsFilterTab, statementStartDate, statementEndDate, statementFlowFilter, statementChannelFilter, statementSearchQuery])
 
   useEffect(() => {
     if (activeTab === 'bank_accounts') {
-      const targetFilterTab = isCashStaff ? 'petty_cash' : accountsFilterTab
-      if (isCashStaff && accountsFilterTab !== 'petty_cash') {
-        setAccountsFilterTab('petty_cash')
+      const targetFilterTab = (isCashStaff && accountsFilterTab === 'banks') ? 'all' : accountsFilterTab
+      if (isCashStaff && accountsFilterTab === 'banks') {
+        setAccountsFilterTab('all')
       }
       const isTypeMismatch = selectedAccountForStatement && (
+        (targetFilterTab === 'all' && selectedAccountForStatement.type !== 'all') ||
         (targetFilterTab === 'banks' && selectedAccountForStatement.type !== 'bank') ||
         (targetFilterTab === 'petty_cash' && selectedAccountForStatement.type !== 'petty_cash')
       )
       if (!selectedAccountForStatement || isTypeMismatch) {
-        if (!isCashStaff && targetFilterTab === 'banks' && banks.length > 0) {
+        if (targetFilterTab === 'all') {
+          setSelectedAccountForStatement({ type: 'all', account: { id: 'all', name: 'All Accounts' } })
+        } else if (!isCashStaff && targetFilterTab === 'banks' && banks.length > 0) {
           setSelectedAccountForStatement({ type: 'bank', account: banks[0] })
         } else if (targetFilterTab === 'petty_cash' && pettyCashAccounts.length > 0) {
           const staffAcc = (isCashStaff ? (staffPrimaryAccount || findUserPettyCashAccount(pettyCashAccounts, user)) : null) || pettyCashAccounts[0]
@@ -923,21 +932,42 @@ const Cashbook = ({ currentUser = null }) => {
       showSuccess('No statement transactions to export')
       return
     }
+    const isAllMode = accountsFilterTab === 'all' || selectedAccountForStatement?.type === 'all'
     const acc = statementData.bank || statementData.account || selectedAccountForStatement?.account || {}
-    const accName = acc.bank_name || acc.name || 'Account'
-    const headers = ['Date', 'Time', 'Voucher / Ref #', 'Description / Remark', 'Party / Payee', 'Category', 'Debit (Out)', 'Credit (In)', 'Running Balance', 'Book / Channel']
-    const rows = statementData.transactions.map(t => [
-      `"${t.date || ''}"`,
-      `"${t.time || ''}"`,
-      `"${(t.reference_number || '').replace(/"/g, '""')}"`,
-      `"${(t.remark || '').replace(/"/g, '""')}"`,
-      `"${(t.party_name || '').replace(/"/g, '""')}"`,
-      `"${(t.category || '').replace(/"/g, '""')}"`,
-      t.debit || 0,
-      t.credit || 0,
-      t.running_balance || 0,
-      `"${(t.cashbook_name || '').replace(/"/g, '""')}"`
-    ])
+    const accName = isAllMode ? 'All_Accounts' : (acc.bank_name || acc.name || 'Account')
+    const headers = isAllMode
+      ? ['Date', 'Time', 'Voucher / Ref #', 'Account / Channel', 'Done By', 'Description / Remark', 'Party / Payee', 'Category', 'Debit (Out)', 'Credit (In)', 'Transfer', 'Running Balance', 'Book / Channel']
+      : ['Date', 'Time', 'Voucher / Ref #', 'Description / Remark', 'Party / Payee', 'Category', 'Debit (Out)', 'Credit (In)', 'Running Balance', 'Book / Channel']
+    const rows = statementData.transactions.map(t => (
+      isAllMode
+        ? [
+            `"${t.date || ''}"`,
+            `"${t.time || ''}"`,
+            `"${(t.reference_number || '').replace(/"/g, '""')}"`,
+            `"${(t.account_name || '').replace(/"/g, '""')}"`,
+            `"${(t.created_by_name || '').replace(/"/g, '""')}"`,
+            `"${(t.remark || '').replace(/"/g, '""')}"`,
+            `"${(t.party_name || '').replace(/"/g, '""')}"`,
+            `"${(t.category || '').replace(/"/g, '""')}"`,
+            t.debit || 0,
+            t.credit || 0,
+            t.transfer_amount || 0,
+            t.running_balance || 0,
+            `"${(t.cashbook_name || '').replace(/"/g, '""')}"`
+          ]
+        : [
+            `"${t.date || ''}"`,
+            `"${t.time || ''}"`,
+            `"${(t.reference_number || '').replace(/"/g, '""')}"`,
+            `"${(t.remark || '').replace(/"/g, '""')}"`,
+            `"${(t.party_name || '').replace(/"/g, '""')}"`,
+            `"${(t.category || '').replace(/"/g, '""')}"`,
+            t.debit || 0,
+            t.credit || 0,
+            t.running_balance || 0,
+            `"${(t.cashbook_name || '').replace(/"/g, '""')}"`
+          ]
+    ))
     const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(r => r.join(','))].join('\n')
     const encodedUri = encodeURI(csvContent)
     const link = document.createElement('a')
@@ -13286,6 +13316,7 @@ const Cashbook = ({ currentUser = null }) => {
             isMobile={isMobileScreen}
             kpi={credHomeKpi}
             transactions={credHomeKpi.filteredTransactions}
+            banks={banks}
             accounts={[...banks, ...pettyCashAccounts]}
             pettyCashAccounts={pettyCashAccounts}
             duration={duration}
@@ -13530,9 +13561,10 @@ const Cashbook = ({ currentUser = null }) => {
             onNavigate={(tab, params) => navigateToTab(tab, params)}
             banks={isCashStaff ? [] : banks}
             pettyCashAccounts={pettyCashAccounts}
-            accountsFilterTab={isCashStaff ? 'petty_cash' : (accountsFilterTab === 'salaries' ? 'banks' : accountsFilterTab)}
+            accountsFilterTab={isCashStaff && accountsFilterTab === 'banks' ? 'all' : (accountsFilterTab === 'salaries' ? 'banks' : accountsFilterTab)}
             onAccountsFilterTabChange={(tab) => {
-              if (!isCashStaff) setAccountsFilterTab(tab === 'salaries' ? 'banks' : tab)
+              const nextTab = (isCashStaff && tab === 'banks') ? 'all' : (tab === 'salaries' ? 'banks' : tab)
+              setAccountsFilterTab(nextTab)
             }}
             selectedAccountForStatement={selectedAccountForStatement}
             onSelectAccount={(acc) => {
@@ -13545,6 +13577,11 @@ const Cashbook = ({ currentUser = null }) => {
             onFlowFilterChange={(flow) => {
               setStatementFlowFilter(flow)
               fetchAccountStatement(selectedAccountForStatement, { flow })
+            }}
+            statementChannelFilter={statementChannelFilter}
+            onChannelFilterChange={(channel) => {
+              setStatementChannelFilter(channel)
+              fetchAccountStatement(selectedAccountForStatement, { channel })
             }}
             statementSearchQuery={statementSearchQuery}
             onSearchChange={(query) => {
@@ -13676,6 +13713,7 @@ const Cashbook = ({ currentUser = null }) => {
             isMobile={isMobileScreen}
             kpi={credHomeKpi}
             transactions={credHomeKpi.filteredTransactions}
+            banks={banks}
             accounts={[...banks, ...pettyCashAccounts]}
             pettyCashAccounts={pettyCashAccounts}
             duration={duration}
@@ -14751,13 +14789,8 @@ const Cashbook = ({ currentUser = null }) => {
                 {activeTab === 'bank_accounts' ? (
                   <Landmark size={18} strokeWidth={2.2} />
                 ) : activeTab === 'my_history' ? (
-          <CredMyHistoryView
-            isMobile={isMobileScreen}
-            isDarkMode={isDarkMode}
-            currentUser={user}
-            onBack={() => navigateToTab('ledger')}
-          />
-        ) : activeTab === 'recycle_bin' ? (
+                  <History size={18} strokeWidth={2.2} />
+                ) : activeTab === 'recycle_bin' ? (
                   <Trash2 size={18} strokeWidth={2.2} style={{ color: '#ef4444' }} />
                 ) : (
                   <BookMarked size={18} strokeWidth={2.2} />
@@ -14790,13 +14823,8 @@ const Cashbook = ({ currentUser = null }) => {
                       <span>Accounts</span>
                     )
                   ) : activeTab === 'my_history' ? (
-          <CredMyHistoryView
-            isMobile={isMobileScreen}
-            isDarkMode={isDarkMode}
-            currentUser={user}
-            onBack={() => navigateToTab('ledger')}
-          />
-        ) : activeTab === 'recycle_bin' ? (
+                    <span>My History</span>
+                  ) : activeTab === 'recycle_bin' ? (
                     <span>Recycle Bin</span>
                   ) : (
                     <>
@@ -18650,6 +18678,7 @@ const Cashbook = ({ currentUser = null }) => {
       <CashbookEntryModal
         isOpen={isEntryModalOpen}
         onClose={() => { setIsEntryModalOpen(false); setIsAddingLabourer(false); }}
+        onSwitchToTransfer={() => { setIsEntryModalOpen(false); setIsAddingLabourer(false); handleOpenTransferModal(); }}
         isCashStaff={isCashStaff}
         isAdmin={isAdmin}
         isMobileScreen={isMobileScreen}

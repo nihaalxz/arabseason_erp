@@ -11,10 +11,13 @@ import {
   Receipt,
   Briefcase,
   Trash2,
+  Pencil,
   ChevronRight,
+  ChevronDown,
   Calendar,
   X,
-  ArrowLeft
+  ArrowLeft,
+  ExternalLink
 } from 'lucide-react';
 import api from '../../../../api';
 import CredPageHeader from '../CredPageHeader';
@@ -31,7 +34,8 @@ const CATEGORY_META = {
   payments: { label: 'payments', icon: CreditCard, bg: '#ECFEFF', color: '#0E7490', darkBg: 'rgba(6, 182, 212, 0.2)', darkColor: '#67E8F9' },
   expenses: { label: 'expenses', icon: Receipt, bg: '#FEF2F2', color: '#B91C1C', darkBg: 'rgba(239, 68, 68, 0.2)', darkColor: '#FCA5A5' },
   jobs: { label: 'jobs', icon: Briefcase, bg: '#F5F3FF', color: '#6D28D9', darkBg: 'rgba(139, 92, 246, 0.2)', darkColor: '#C4B5FD' },
-  edits_deletions: { label: 'edits & deletions', icon: Trash2, bg: '#FEFCE8', color: '#A16207', darkBg: 'rgba(234, 179, 8, 0.2)', darkColor: '#FDE047' },
+  edits: { label: 'edits', icon: Pencil, bg: '#FEFCE8', color: '#A16207', darkBg: 'rgba(234, 179, 8, 0.2)', darkColor: '#FDE047' },
+  deletions: { label: 'deletions', icon: Trash2, bg: '#FEF2F2', color: '#DC2626', darkBg: 'rgba(239, 68, 68, 0.2)', darkColor: '#FCA5A5' },
 };
 
 const TAB_KEYS = [
@@ -43,7 +47,8 @@ const TAB_KEYS = [
   'payments',
   'expenses',
   'jobs',
-  'edits_deletions',
+  'edits',
+  'deletions',
 ];
 
 const formatSar = (val) => {
@@ -88,6 +93,16 @@ const CredMyHistoryView = ({
   const [items, setItems] = useState([]);
   const [counts, setCounts] = useState({});
   const [total, setTotal] = useState(0);
+  const [expandedRowIds, setExpandedRowIds] = useState(() => new Set());
+
+  const toggleExpandRow = (rowId) => {
+    setExpandedRowIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(rowId)) next.delete(rowId);
+      else next.add(rowId);
+      return next;
+    });
+  };
 
   // Debounce search query
   useEffect(() => {
@@ -168,8 +183,200 @@ const CredMyHistoryView = ({
   };
 
   const handleRowClick = (item) => {
-    if (!item?.route) return;
-    navigate(item.route);
+    const canExpand = Boolean(
+      (Array.isArray(item?.sub_records) && item.sub_records.length > 0) ||
+      (Array.isArray(item?.changes) && item.changes.length > 0) ||
+      item?.category === 'edits' ||
+      item?.category === 'deletions'
+    );
+    if (canExpand) {
+      toggleExpandRow(item.id);
+      return;
+    }
+    if (item?.route) {
+      navigate(item.route);
+    }
+  };
+
+  const renderEditedBadge = () => (
+    <span
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: '3px',
+        padding: '2px 7px',
+        borderRadius: '999px',
+        background: isDarkMode ? 'rgba(234, 179, 8, 0.2)' : '#FEF3C7',
+        color: isDarkMode ? '#FDE047' : '#B45309',
+        fontSize: '10px',
+        fontWeight: 700,
+        letterSpacing: '0.02em',
+        textTransform: 'lowercase',
+        flexShrink: 0,
+      }}
+    >
+      <Pencil size={9} />
+      <span>edited</span>
+    </span>
+  );
+
+  const renderExpandedAudit = (item) => {
+    const subs = Array.isArray(item.sub_records) ? item.sub_records : [];
+    const changes = Array.isArray(item.changes) ? item.changes : [];
+    return (
+      <div
+        style={{
+          padding: '12px 16px',
+          background: isDarkMode ? '#18181B' : '#F8FAFC',
+          borderTop: `1px solid ${borderColor}`,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '10px',
+        }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Summary Metadata Strip */}
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', fontSize: '11.5px', color: mutedText }}>
+            {item.ref_no && (
+              <span style={{ padding: '2px 8px', borderRadius: '6px', background: surfaceBg, border: `1px solid ${borderColor}`, fontFamily: 'monospace', color: primaryText }}>
+                Ref: {item.ref_no}
+              </span>
+            )}
+            {item.account_label && (
+              <span style={{ padding: '2px 8px', borderRadius: '6px', background: surfaceBg, border: `1px solid ${borderColor}`, color: primaryText }}>
+                Account: {item.account_label}
+              </span>
+            )}
+            {item.expense_category && (
+              <span style={{ padding: '2px 8px', borderRadius: '6px', background: surfaceBg, border: `1px solid ${borderColor}`, color: primaryText }}>
+                Category: {item.expense_category}
+              </span>
+            )}
+            {item.done_by && (
+              <span style={{ padding: '2px 8px', borderRadius: '6px', background: surfaceBg, border: `1px solid ${borderColor}`, color: primaryText }}>
+                Done by: {item.done_by}
+              </span>
+            )}
+          </div>
+          {item.route && (
+            <button
+              type="button"
+              onClick={() => navigate(item.route)}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                padding: '4px 10px',
+                borderRadius: '999px',
+                border: `1px solid ${borderColor}`,
+                background: surfaceBg,
+                color: primaryText,
+                fontSize: '11.5px',
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              <span>Open module</span>
+              <ExternalLink size={11} />
+            </button>
+          )}
+        </div>
+
+        {/* Field Diffs for Edits */}
+        {changes.length > 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            <div style={{ fontSize: '11px', fontWeight: 700, color: mutedText, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+              Field Changes
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : 'repeat(auto-fill, minmax(260px, 1fr))', gap: '6px' }}>
+              {changes.map((ch, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    padding: '8px 10px',
+                    borderRadius: '10px',
+                    background: surfaceBg,
+                    border: `1px solid ${borderColor}`,
+                    fontSize: '12px',
+                  }}
+                >
+                  <div style={{ fontWeight: 700, color: primaryText, marginBottom: '2px' }}>{ch.field}</div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                    <span style={{ color: isDarkMode ? '#F87171' : '#DC2626', textDecoration: 'line-through' }}>{ch.old}</span>
+                    <span style={{ color: mutedText }}>→</span>
+                    <span style={{ color: isDarkMode ? '#34D399' : '#059669', fontWeight: 600 }}>{ch.new}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Deletion Read-Only Summary */}
+        {item.category === 'deletions' && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', fontSize: '12px', color: primaryText }}>
+            <span><strong>Record:</strong> {item.record_label || item.title}</span>
+            <span><strong>Vendor / Party:</strong> {item.party_name || '—'}</span>
+            <span><strong>Reason:</strong> {item.reason || '—'}</span>
+            {item.is_restored && (
+              <span style={{ padding: '1px 7px', borderRadius: '999px', background: '#DCFCE7', color: '#166534', fontSize: '11px', fontWeight: 700 }}>
+                restored later (trail preserved)
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* Linked Sub-Records Audit Trail */}
+        {subs.length > 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            <div style={{ fontSize: '11px', fontWeight: 700, color: mutedText, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+              Linked Sub-Records ({subs.length})
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+              {subs.map((sub, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '10px',
+                    padding: '7px 10px',
+                    borderRadius: '10px',
+                    background: surfaceBg,
+                    border: `1px solid ${borderColor}`,
+                    fontSize: '12px',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
+                    <span style={{ fontWeight: 700, color: primaryText, whiteSpace: 'nowrap' }}>{sub.kind}</span>
+                    <span style={{ fontFamily: 'monospace', fontSize: '11px', color: mutedText, whiteSpace: 'nowrap' }}>{sub.ref}</span>
+                    <span style={{ color: mutedText, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{sub.summary}</span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+                    {sub.amount !== null && sub.amount !== undefined && (
+                      <span style={{ fontWeight: 700, color: getFlowColor(sub.flow, isDarkMode), fontVariantNumeric: 'tabular-nums' }}>
+                        {formatSar(sub.amount)}
+                      </span>
+                    )}
+                    {sub.route && (
+                      <button
+                        type="button"
+                        onClick={() => navigate(sub.route)}
+                        style={{ background: 'none', border: 'none', color: '#2563EB', cursor: 'pointer', fontSize: '11.5px', fontWeight: 600, padding: 0 }}
+                      >
+                        View
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    );
   };
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
@@ -484,97 +691,111 @@ const CredMyHistoryView = ({
             const pillBg = isDarkMode ? meta.darkBg : meta.bg;
             const pillColor = isDarkMode ? meta.darkColor : meta.color;
             const hasAmount = item.amount !== null && item.amount !== undefined;
+            const isExpanded = expandedRowIds.has(item.id);
+            const hasExpandable = Boolean(
+              (Array.isArray(item.sub_records) && item.sub_records.length > 0) ||
+              (Array.isArray(item.changes) && item.changes.length > 0) ||
+              item.category === 'edits' ||
+              item.category === 'deletions'
+            );
 
             return (
               <div
                 key={item.id}
                 onClick={() => handleRowClick(item)}
-                role={item.route ? 'button' : undefined}
-                tabIndex={item.route ? 0 : undefined}
+                role={hasExpandable || item.route ? 'button' : undefined}
+                tabIndex={hasExpandable || item.route ? 0 : undefined}
                 style={{
                   background: surfaceBg,
                   border: `1px solid ${borderColor}`,
                   borderRadius: '16px',
-                  padding: '14px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '10px',
-                  cursor: item.route ? 'pointer' : 'default',
+                  overflow: 'hidden',
+                  cursor: hasExpandable || item.route ? 'pointer' : 'default',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-                  <span
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '5px',
-                      padding: '4px 10px',
-                      borderRadius: '999px',
-                      background: pillBg,
-                      color: pillColor,
-                      fontSize: '11px',
-                      fontWeight: 700,
-                      textTransform: 'capitalize',
-                    }}
-                  >
-                    <IconComp size={12} />
-                    <span>{item.action || meta.label}</span>
-                  </span>
-                  <span style={{ fontSize: '11px', color: mutedText, fontWeight: 500 }}>
-                    {item.date_display || item.timestamp}
-                  </span>
-                </div>
-
-                <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '10px' }}>
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div
-                      style={{
-                        fontSize: '14.5px',
-                        fontWeight: 700,
-                        color: primaryText,
-                        lineHeight: 1.35,
-                        wordBreak: 'break-word',
-                      }}
-                    >
-                      {item.title}
+                <div style={{ padding: '14px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                      <span
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                          padding: '4px 10px',
+                          borderRadius: '999px',
+                          background: pillBg,
+                          color: pillColor,
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          textTransform: 'capitalize',
+                        }}
+                      >
+                        <IconComp size={12} />
+                        <span>{item.action || meta.label}</span>
+                      </span>
+                      {item.is_edited && renderEditedBadge()}
                     </div>
-                    {item.details && (
+                    <span style={{ fontSize: '11px', color: mutedText, fontWeight: 500 }}>
+                      {item.date_display || item.timestamp}
+                    </span>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '10px' }}>
+                    <div style={{ minWidth: 0, flex: 1 }}>
                       <div
                         style={{
-                          fontSize: '12.5px',
-                          color: mutedText,
-                          marginTop: '3px',
-                          lineHeight: 1.4,
+                          fontSize: '14.5px',
+                          fontWeight: 700,
+                          color: primaryText,
+                          lineHeight: 1.35,
                           wordBreak: 'break-word',
                         }}
                       >
-                        {item.details}
+                        {item.title}
                       </div>
-                    )}
-                  </div>
+                      {item.details && (
+                        <div
+                          style={{
+                            fontSize: '12.5px',
+                            color: mutedText,
+                            marginTop: '3px',
+                            lineHeight: 1.4,
+                            wordBreak: 'break-word',
+                          }}
+                        >
+                          {item.details}
+                        </div>
+                      )}
+                    </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
-                    {hasAmount && (
-                      <span
-                        style={{
-                          fontSize: '13.5px',
-                          fontWeight: 700,
-                          color: getFlowColor(item.flow, isDarkMode),
-                          fontVariantNumeric: 'tabular-nums',
-                        }}
-                      >
-                        {formatSar(item.amount)}
-                      </span>
-                    )}
-                    {item.route && <ChevronRight size={15} color={mutedText} />}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                      {hasAmount && (
+                        <span
+                          style={{
+                            fontSize: '13.5px',
+                            fontWeight: 700,
+                            color: getFlowColor(item.flow, isDarkMode),
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        >
+                          {formatSar(item.amount)}
+                        </span>
+                      )}
+                      {hasExpandable ? (
+                        isExpanded ? <ChevronDown size={15} color={mutedText} /> : <ChevronRight size={15} color={mutedText} />
+                      ) : (
+                        item.route && <ChevronRight size={15} color={mutedText} />
+                      )}
+                    </div>
                   </div>
                 </div>
+                {isExpanded && renderExpandedAudit(item)}
               </div>
             );
           })}
         </div>
       ) : (
-        /* Desktop Table */
+        /* Desktop Table (adapts columns cleanly for Edits and Deletions tabs) */
         <div
           style={{
             background: surfaceBg,
@@ -592,7 +813,12 @@ const CredMyHistoryView = ({
                     borderBottom: `1px solid ${borderColor}`,
                   }}
                 >
-                  {['DATE & TIME', 'CATEGORY', 'ACTION', 'TITLE / ENTITY', 'DETAILS', 'AMOUNT (SAR)', ''].map((col) => (
+                  {(category === 'edits'
+                    ? ['DATE & TIME', 'EDITED BY', 'RECORD', 'CHANGES (OLD → NEW)', 'AMOUNT (SAR)', '']
+                    : category === 'deletions'
+                    ? ['DATE & TIME', 'DELETED BY', 'RECORD', 'VENDOR / PARTY', 'REASON', 'ORIGINAL AMOUNT', '']
+                    : ['DATE & TIME', 'CATEGORY', 'ACTION', 'TITLE / ENTITY', 'DETAILS', 'AMOUNT (SAR)', '']
+                  ).map((col) => (
                     <th
                       key={col}
                       style={{
@@ -602,7 +828,7 @@ const CredMyHistoryView = ({
                         letterSpacing: '0.06em',
                         color: mutedText,
                         whiteSpace: 'nowrap',
-                        textAlign: col === 'AMOUNT (SAR)' ? 'right' : 'left',
+                        textAlign: (col === 'AMOUNT (SAR)' || col === 'ORIGINAL AMOUNT') ? 'right' : 'left',
                       }}
                     >
                       {col}
@@ -616,102 +842,207 @@ const CredMyHistoryView = ({
                   const IconComp = meta.icon;
                   const pillBg = isDarkMode ? meta.darkBg : meta.bg;
                   const pillColor = isDarkMode ? meta.darkColor : meta.color;
+                  const isExpanded = expandedRowIds.has(item.id);
+                  const hasExpandable = Boolean(
+                    (Array.isArray(item.sub_records) && item.sub_records.length > 0) ||
+                    (Array.isArray(item.changes) && item.changes.length > 0) ||
+                    item.category === 'edits' ||
+                    item.category === 'deletions'
+                  );
+                  const colCount = category === 'edits' ? 6 : 7;
 
                   return (
-                    <tr
-                      key={item.id}
-                      onClick={() => handleRowClick(item)}
-                      style={{
-                        borderBottom: `1px solid ${borderColor}`,
-                        cursor: item.route ? 'pointer' : 'default',
-                        transition: 'background 0.12s ease',
-                      }}
-                      onMouseEnter={(e) => {
-                        if (item.route) e.currentTarget.style.background = subtleBg;
-                      }}
-                      onMouseLeave={(e) => {
-                        e.currentTarget.style.background = 'transparent';
-                      }}
-                    >
-                      <td
+                    <React.Fragment key={item.id}>
+                      <tr
+                        onClick={() => handleRowClick(item)}
                         style={{
-                          padding: '13px 16px',
-                          fontSize: '12.5px',
-                          color: mutedText,
-                          whiteSpace: 'nowrap',
-                          fontVariantNumeric: 'tabular-nums',
+                          borderBottom: isExpanded ? 'none' : `1px solid ${borderColor}`,
+                          cursor: hasExpandable || item.route ? 'pointer' : 'default',
+                          transition: 'background 0.12s ease',
+                        }}
+                        onMouseEnter={(e) => {
+                          if (hasExpandable || item.route) e.currentTarget.style.background = subtleBg;
+                        }}
+                        onMouseLeave={(e) => {
+                          e.currentTarget.style.background = 'transparent';
                         }}
                       >
-                        {item.date_display || item.timestamp}
-                      </td>
-                      <td style={{ padding: '13px 16px', whiteSpace: 'nowrap' }}>
-                        <span
+                        <td
                           style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '6px',
-                            padding: '4px 10px',
-                            borderRadius: '999px',
-                            background: pillBg,
-                            color: pillColor,
-                            fontSize: '11.5px',
-                            fontWeight: 700,
-                            textTransform: 'capitalize',
+                            padding: '13px 16px',
+                            fontSize: '12.5px',
+                            color: mutedText,
+                            whiteSpace: 'nowrap',
+                            fontVariantNumeric: 'tabular-nums',
                           }}
                         >
-                          <IconComp size={12} />
-                          <span>{meta.label}</span>
-                        </span>
-                      </td>
-                      <td
-                        style={{
-                          padding: '13px 16px',
-                          fontSize: '13px',
-                          fontWeight: 600,
-                          color: primaryText,
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        {item.action}
-                      </td>
-                      <td
-                        style={{
-                          padding: '13px 16px',
-                          fontSize: '13.5px',
-                          fontWeight: 700,
-                          color: primaryText,
-                          maxWidth: '280px',
-                        }}
-                      >
-                        {item.title}
-                      </td>
-                      <td
-                        style={{
-                          padding: '13px 16px',
-                          fontSize: '12.5px',
-                          color: mutedText,
-                          maxWidth: '340px',
-                        }}
-                      >
-                        {item.details || '—'}
-                      </td>
-                      <td
-                        style={{
-                          padding: '13px 16px',
-                          fontSize: '13.5px',
-                          fontWeight: 700,
-                          color: getFlowColor(item.flow, isDarkMode),
-                          textAlign: 'right',
-                          whiteSpace: 'nowrap',
-                          fontVariantNumeric: 'tabular-nums',
-                        }}
-                      >
-                        {formatSar(item.amount)}
-                      </td>
-                      <td style={{ padding: '13px 12px', textAlign: 'right', width: '32px' }}>
-                        {item.route && <ChevronRight size={15} color={mutedText} />}
-                      </td>
-                    </tr>
+                          {item.date_display || item.timestamp}
+                        </td>
+
+                        {category === 'edits' ? (
+                          <>
+                            <td style={{ padding: '13px 16px', fontSize: '13px', fontWeight: 600, color: primaryText, whiteSpace: 'nowrap' }}>
+                              {item.edited_by || item.done_by || '—'}
+                            </td>
+                            <td style={{ padding: '13px 16px', fontSize: '13px', fontWeight: 700, color: primaryText, maxWidth: '240px' }}>
+                              {item.record_label || item.title}
+                            </td>
+                            <td style={{ padding: '13px 16px', fontSize: '12.5px', color: mutedText, maxWidth: '380px' }}>
+                              {Array.isArray(item.changes) && item.changes.length > 0 ? (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                                  {item.changes.slice(0, 2).map((ch, idx) => (
+                                    <div key={idx}>
+                                      <strong style={{ color: primaryText }}>{ch.field}:</strong>{' '}
+                                      <span style={{ color: isDarkMode ? '#F87171' : '#DC2626' }}>{ch.old}</span>{' '}
+                                      <span>→</span>{' '}
+                                      <span style={{ color: isDarkMode ? '#34D399' : '#059669', fontWeight: 600 }}>{ch.new}</span>
+                                    </div>
+                                  ))}
+                                  {item.changes.length > 2 && (
+                                    <span style={{ fontSize: '11px', color: mutedText }}>+{item.changes.length - 2} more field(s)</span>
+                                  )}
+                                </div>
+                              ) : (
+                                item.details || '—'
+                              )}
+                            </td>
+                            <td
+                              style={{
+                                padding: '13px 16px',
+                                fontSize: '13.5px',
+                                fontWeight: 700,
+                                color: primaryText,
+                                textAlign: 'right',
+                                whiteSpace: 'nowrap',
+                                fontVariantNumeric: 'tabular-nums',
+                              }}
+                            >
+                              {formatSar(item.amount)}
+                            </td>
+                          </>
+                        ) : category === 'deletions' ? (
+                          <>
+                            <td style={{ padding: '13px 16px', fontSize: '13px', fontWeight: 600, color: primaryText, whiteSpace: 'nowrap' }}>
+                              {item.deleted_by || item.done_by || '—'}
+                            </td>
+                            <td style={{ padding: '13px 16px', fontSize: '13px', fontWeight: 700, color: primaryText, maxWidth: '240px' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                <span>{item.record_label || item.title}</span>
+                                {item.is_restored && (
+                                  <span style={{ padding: '1px 7px', borderRadius: '999px', background: '#DCFCE7', color: '#166534', fontSize: '10px', fontWeight: 700 }}>
+                                    restored
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td style={{ padding: '13px 16px', fontSize: '13px', fontWeight: 600, color: primaryText, maxWidth: '200px' }}>
+                              {item.party_name || '—'}
+                            </td>
+                            <td style={{ padding: '13px 16px', fontSize: '12.5px', color: mutedText, maxWidth: '280px' }}>
+                              {item.reason || '—'}
+                            </td>
+                            <td
+                              style={{
+                                padding: '13px 16px',
+                                fontSize: '13.5px',
+                                fontWeight: 700,
+                                color: getFlowColor(item.flow, isDarkMode),
+                                textAlign: 'right',
+                                whiteSpace: 'nowrap',
+                                fontVariantNumeric: 'tabular-nums',
+                              }}
+                            >
+                              {formatSar(item.amount)}
+                            </td>
+                          </>
+                        ) : (
+                          <>
+                            <td style={{ padding: '13px 16px', whiteSpace: 'nowrap' }}>
+                              <span
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '6px',
+                                  padding: '4px 10px',
+                                  borderRadius: '999px',
+                                  background: pillBg,
+                                  color: pillColor,
+                                  fontSize: '11.5px',
+                                  fontWeight: 700,
+                                  textTransform: 'capitalize',
+                                }}
+                              >
+                                <IconComp size={12} />
+                                <span>{meta.label}</span>
+                              </span>
+                            </td>
+                            <td
+                              style={{
+                                padding: '13px 16px',
+                                fontSize: '13px',
+                                fontWeight: 600,
+                                color: primaryText,
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                                <span>{item.action}</span>
+                                {item.is_edited && renderEditedBadge()}
+                              </div>
+                            </td>
+                            <td
+                              style={{
+                                padding: '13px 16px',
+                                fontSize: '13.5px',
+                                fontWeight: 700,
+                                color: primaryText,
+                                maxWidth: '280px',
+                              }}
+                            >
+                              {item.title}
+                            </td>
+                            <td
+                              style={{
+                                padding: '13px 16px',
+                                fontSize: '12.5px',
+                                color: mutedText,
+                                maxWidth: '340px',
+                              }}
+                            >
+                              {item.details || '—'}
+                            </td>
+                            <td
+                              style={{
+                                padding: '13px 16px',
+                                fontSize: '13.5px',
+                                fontWeight: 700,
+                                color: getFlowColor(item.flow, isDarkMode),
+                                textAlign: 'right',
+                                whiteSpace: 'nowrap',
+                                fontVariantNumeric: 'tabular-nums',
+                              }}
+                            >
+                              {formatSar(item.amount)}
+                            </td>
+                          </>
+                        )}
+
+                        <td style={{ padding: '13px 12px', textAlign: 'right', width: '32px' }}>
+                          {hasExpandable ? (
+                            isExpanded ? <ChevronDown size={15} color={mutedText} /> : <ChevronRight size={15} color={mutedText} />
+                          ) : (
+                            item.route && <ChevronRight size={15} color={mutedText} />
+                          )}
+                        </td>
+                      </tr>
+                      {isExpanded && (
+                        <tr style={{ borderBottom: `1px solid ${borderColor}` }}>
+                          <td colSpan={colCount} style={{ padding: 0 }}>
+                            {renderExpandedAudit(item)}
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
                   );
                 })}
               </tbody>

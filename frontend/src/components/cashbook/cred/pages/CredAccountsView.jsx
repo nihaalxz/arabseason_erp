@@ -30,7 +30,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
-  ExternalLink
+  ExternalLink,
+  Layers
 } from 'lucide-react';
 import CredAnimatedTabs from '../CredAnimatedTabs';
 import GooeyMenu from '../GooeyMenu';
@@ -52,6 +53,13 @@ const PERIOD_OPTIONS = [
   { id: 'year', value: 'year', label: 'This Year' }
 ];
 
+const CHANNEL_OPTIONS = [
+  { id: 'all', value: 'all', label: 'All Channels (Banks & Petty Cash)', icon: Layers },
+  { id: 'bank', value: 'bank', label: 'Bank Accounts & Transfers', icon: Landmark },
+  { id: 'petty_cash', value: 'petty_cash', label: 'Petty Cash Accounts', icon: Wallet },
+  { id: 'transfer', value: 'transfer', label: 'Internal Fund Transfers', icon: ArrowLeftRight }
+];
+
 const CredAccountsView = ({
   isCashStaff = false,
   isMobile = false,
@@ -61,12 +69,14 @@ const CredAccountsView = ({
   pettyCashAccounts = [],
   selectedAccountForStatement = null,
   onSelectAccount,
-  accountsFilterTab = 'banks',
+  accountsFilterTab = 'all',
   onAccountsFilterTabChange,
   statementData = null,
   statementLoading = false,
   statementFlowFilter = 'all',
   onFlowFilterChange,
+  statementChannelFilter = 'all',
+  onChannelFilterChange,
   statementSearchQuery = '',
   onSearchChange,
   statementDateRangePreset = 'all',
@@ -89,17 +99,24 @@ const CredAccountsView = ({
     return num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
 }) => {
+  const isAllTab = accountsFilterTab === 'all';
   const isBanksTab = !isCashStaff && accountsFilterTab === 'banks';
-  const isPettyCashTab = isCashStaff || accountsFilterTab === 'petty_cash';
+  const isPettyCashTab = accountsFilterTab === 'petty_cash';
 
-  const activeAccObj = selectedAccountForStatement?.account || (isBanksTab ? banks[0] : pettyCashAccounts[0]) || {};
-  const isBankType = !isCashStaff && (selectedAccountForStatement?.type || (isBanksTab ? 'bank' : 'petty_cash')) === 'bank';
-  const activeAccName = activeAccObj.name || activeAccObj.bank_name || (isBankType ? 'Selected Bank' : 'Selected Petty Cash');
+  const activeAccObj = isAllTab
+    ? { id: 'all', name: 'All Accounts (Banks & Petty Cash)' }
+    : (selectedAccountForStatement?.account || (isBanksTab ? banks[0] : pettyCashAccounts[0]) || {});
+  const isBankType = !isAllTab && !isCashStaff && (selectedAccountForStatement?.type || (isBanksTab ? 'bank' : 'petty_cash')) === 'bank';
+  const activeAccName = isAllTab
+    ? 'All Accounts'
+    : (activeAccObj.name || activeAccObj.bank_name || (isBankType ? 'Selected Bank' : 'Selected Petty Cash'));
 
-  // Handle switching between Banks and Petty Cash
+  // Handle switching between All, Banks and Petty Cash
   const handleTabChange = (newTab) => {
     onAccountsFilterTabChange?.(newTab);
-    if (newTab === 'banks') {
+    if (newTab === 'all') {
+      onSelectAccount?.({ type: 'all', account: { id: 'all', name: 'All Accounts' } });
+    } else if (newTab === 'banks') {
       if (banks.length > 0) {
         onSelectAccount?.({ type: 'bank', account: banks[0] });
       }
@@ -145,7 +162,7 @@ const CredAccountsView = ({
   const sortedTransactions = useMemo(() => sortNewestFirst(transactionsList), [transactionsList]);
 
   // Pagination for statement transactions
-  const statementResetKey = `${statementFlowFilter}_${statementSearchQuery}_${statementDateRangePreset}_${activeAccObj?.id}`;
+  const statementResetKey = `${accountsFilterTab}_${statementChannelFilter}_${statementFlowFilter}_${statementSearchQuery}_${statementDateRangePreset}_${activeAccObj?.id}`;
   const {
     pageItems: pagedTransactions,
     page: statementPage,
@@ -158,20 +175,28 @@ const CredAccountsView = ({
 
   const mapTxToVoucher = (tx) => {
     if (!tx) return null;
+    const isTransfer = Boolean(tx.is_transfer);
     const isCredit = (parseFloat(tx.credit) || 0) > 0;
-    const amt = isCredit ? parseFloat(tx.credit) : parseFloat(tx.debit || 0);
+    const amt = isTransfer && (parseFloat(tx.transfer_amount) || 0) > 0
+      ? parseFloat(tx.transfer_amount)
+      : (isCredit ? parseFloat(tx.credit) : parseFloat(tx.debit || tx.amount || 0));
+    const txAccLabel = tx.account_name || activeAccName;
     return {
-      voucherType: isCredit ? 'RECEIPT VOUCHER - BANK / CASH DEPOSIT' : 'PAYMENT VOUCHER - BANK / CASH DISBURSEMENT',
+      entryId: tx.id,
+      type: isTransfer ? 'transfer' : (isCredit ? 'receipt' : 'payment'),
+      voucherType: isTransfer
+        ? 'INTERNAL FUND TRANSFER VOUCHER'
+        : (isCredit ? 'RECEIPT VOUCHER - BANK / CASH DEPOSIT' : 'PAYMENT VOUCHER - BANK / CASH DISBURSEMENT'),
       voucherNo: tx.reference_number || `ACC-${tx.id || 'TX'}`,
       date: tx.date || new Date().toISOString().split('T')[0],
       amount: amt,
       payeeName: tx.party_name || (isCredit ? 'Depositor / Client' : 'Beneficiary / Payee'),
       payeeRole: isCredit ? 'Payer / Depositor' : 'Beneficiary / Payee',
       payeePhone: '-',
-      paymentMode: isBankType ? `Bank Transfer (${activeAccName})` : `Petty Cash (${activeAccName})`,
-      accountName: activeAccName,
+      paymentMode: tx.payment_mode || (isBankType ? `Bank Transfer (${txAccLabel})` : `Petty Cash (${txAccLabel})`),
+      accountName: txAccLabel,
       category: tx.category || 'Bank / Cash Operations',
-      description: tx.remark || `${isCredit ? 'Deposit into' : 'Disbursement from'} ${activeAccName}`,
+      description: tx.remark || `${isCredit ? 'Deposit into' : 'Disbursement from'} ${txAccLabel}`,
       particulars: [
         { item: tx.remark || 'Account Transaction', qty: '1', rate: formatCurrency(amt), amount: formatCurrency(amt) }
       ],
@@ -181,29 +206,45 @@ const CredAccountsView = ({
   };
 
   const handleExportPDF = () => {
-    const columns = [
-      { header: 'DATE', dataKey: 'date' },
-      { header: 'REF #', dataKey: 'ref' },
-      { header: 'DESCRIPTION', dataKey: 'desc' },
-      { header: 'PARTY / BENEFICIARY', dataKey: 'party' },
-      { header: 'CATEGORY', dataKey: 'cat' },
-      { header: 'MONEY OUT (DEBIT)', dataKey: 'debit' },
-      { header: 'MONEY IN (CREDIT)', dataKey: 'credit' },
-      { header: 'RUNNING BALANCE', dataKey: 'bal' }
-    ];
+    const columns = isAllTab
+      ? [
+          { header: 'DATE', dataKey: 'date' },
+          { header: 'REF #', dataKey: 'ref' },
+          { header: 'ACCOUNT / BY', dataKey: 'account' },
+          { header: 'DESCRIPTION', dataKey: 'desc' },
+          { header: 'PARTY / BENEFICIARY', dataKey: 'party' },
+          { header: 'OUT', dataKey: 'debit' },
+          { header: 'IN', dataKey: 'credit' },
+          { header: 'BALANCE', dataKey: 'bal' }
+        ]
+      : [
+          { header: 'DATE', dataKey: 'date' },
+          { header: 'REF #', dataKey: 'ref' },
+          { header: 'DESCRIPTION', dataKey: 'desc' },
+          { header: 'PARTY / BENEFICIARY', dataKey: 'party' },
+          { header: 'CATEGORY', dataKey: 'cat' },
+          { header: 'MONEY OUT (DEBIT)', dataKey: 'debit' },
+          { header: 'MONEY IN (CREDIT)', dataKey: 'credit' },
+          { header: 'RUNNING BALANCE', dataKey: 'bal' }
+        ];
     const rows = sortedTransactions.map(tx => ({
       date: `${formatDateDisplay(tx.date)} ${formatTimeDisplay(tx.time)}`.trim(),
       ref: tx.reference_number || `TX-${tx.id}`,
+      account: [tx.account_name, tx.created_by_name ? `by ${tx.created_by_name}` : ''].filter(Boolean).join(' · '),
       desc: tx.remark || 'Transaction',
       party: tx.party_name || '-',
       cat: tx.category || 'General',
-      debit: tx.debit > 0 ? formatCurrency(tx.debit) : '-',
+      debit: tx.debit > 0 ? formatCurrency(tx.debit) : (tx.is_transfer && tx.transfer_amount > 0 ? `TRF ${formatCurrency(tx.transfer_amount)}` : '-'),
       credit: tx.credit > 0 ? formatCurrency(tx.credit) : '-',
       bal: formatCurrency(tx.running_balance)
     }));
     exportTableToPdf({
-      title: `${activeAccName} Statement & Transaction Ledger`,
-      subtitle: `Period: ${statementDateRangePreset} | Flow: ${statementFlowFilter} | Total Transactions: ${sortedTransactions.length}`,
+      title: isAllTab
+        ? 'All Accounts Combined Statement (Banks & Petty Cash)'
+        : `${activeAccName} Statement & Transaction Ledger`,
+      subtitle: isAllTab
+        ? `Period: ${statementDateRangePreset} | Channel: ${statementChannelFilter} | Flow: ${statementFlowFilter} | Total: ${sortedTransactions.length}`
+        : `Period: ${statementDateRangePreset} | Flow: ${statementFlowFilter} | Total Transactions: ${sortedTransactions.length}`,
       columns,
       rows,
       totals: {
@@ -317,7 +358,7 @@ const CredAccountsView = ({
         </div>
       )}
 
-      {/* ── 3. TOOLBAR: BANKS / PETTY CASH TABS + ACCOUNT SELECTOR ── */}
+      {/* ── 3. TOOLBAR: ALL / BANKS / PETTY CASH TABS + ACCOUNT OR CHANNEL SELECTOR ── */}
       <div style={{
         display: 'flex',
         alignItems: 'center',
@@ -328,66 +369,77 @@ const CredAccountsView = ({
         position: 'relative',
         zIndex: 35
       }}>
-        {/* Animated Tabs: Banks vs Petty Cash */}
+        {/* Animated Tabs: All vs Banks vs Petty Cash */}
         <div style={{
           display: 'inline-flex',
           alignItems: 'center',
           overflow: 'visible',
           flexShrink: 0
         }}>
-          {isCashStaff ? (
-            <div style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.45rem',
-              padding: '0.45rem 0.95rem',
-              borderRadius: '999px',
-              background: isDarkMode ? '#1e2024' : '#f1f5f9',
-              color: isDarkMode ? '#f8fafc' : '#0f172a',
-              fontSize: '0.825rem',
-              fontWeight: '700',
-              border: isDarkMode ? '1px solid #2e323a' : '1px solid #e2e8f0'
-            }}>
-              <Wallet size={15} style={{ color: '#10b981' }} />
-              <span>Petty Cash</span>
-            </div>
-          ) : (
-            <CredAnimatedTabs
-              tabs={[
-                { id: 'banks', label: 'Banks', count: banks.length },
-                { id: 'petty_cash', label: 'Petty Cash', count: pettyCashAccounts.length }
-              ]}
-              value={accountsFilterTab}
-              onChange={handleTabChange}
-              className="case-preserve"
-              layoutId="cred-accounts-type-tabs-pill"
-            />
-          )}
+          <CredAnimatedTabs
+            tabs={
+              isCashStaff
+                ? [
+                    { id: 'all', label: 'All' },
+                    { id: 'petty_cash', label: 'Petty Cash', count: pettyCashAccounts.length }
+                  ]
+                : [
+                    { id: 'all', label: 'All' },
+                    { id: 'banks', label: 'Banks', count: banks.length },
+                    { id: 'petty_cash', label: 'Petty Cash', count: pettyCashAccounts.length }
+                  ]
+            }
+            value={accountsFilterTab}
+            onChange={handleTabChange}
+            className="case-preserve"
+            layoutId="cred-accounts-type-tabs-pill"
+          />
         </div>
 
-        {/* Right Controls: Account Selector */}
+        {/* Right Controls: Channel Filter (in All tab) or Single Account Selector */}
         <div style={{ position: 'relative', zIndex: 35, flexShrink: 0, width: isMobile ? '100%' : 'auto' }}>
-          <GooeyMenu
-            key={`cred-account-selector-dropdown-${accountsFilterTab}`}
-            id={`cred-account-selector-dropdown-${accountsFilterTab}`}
-            options={accountOptions}
-            value={selectedAccountId}
-            onSelect={(raw) => {
-              if (raw) {
-                onSelectAccount?.({ type: isBanksTab ? 'bank' : 'petty_cash', account: raw });
-              }
-            }}
-            onChange={(val, raw) => {
-              if (raw) {
-                onSelectAccount?.({ type: isBanksTab ? 'bank' : 'petty_cash', account: raw });
-              }
-            }}
-            width={isMobile ? 320 : 360}
-            pillHeight={40}
-            rowHeight={46}
-            className="case-preserve"
-            ariaLabel={`Select ${isBanksTab ? 'Bank Account' : 'Petty Cash Account'}`}
-          />
+          {isAllTab ? (
+            <GooeyMenu
+              key="cred-accounts-channel-dropdown"
+              id="cred-accounts-channel-dropdown"
+              options={CHANNEL_OPTIONS}
+              value={statementChannelFilter}
+              onSelect={(raw) => {
+                const nextCh = raw?.value || raw?.id || 'all';
+                onChannelFilterChange?.(nextCh);
+              }}
+              onChange={(val) => {
+                onChannelFilterChange?.(val || 'all');
+              }}
+              width={isMobile ? 320 : 340}
+              pillHeight={40}
+              rowHeight={42}
+              className="case-preserve"
+              ariaLabel="Filter Account Channel"
+            />
+          ) : (
+            <GooeyMenu
+              key={`cred-account-selector-dropdown-${accountsFilterTab}`}
+              id={`cred-account-selector-dropdown-${accountsFilterTab}`}
+              options={accountOptions}
+              value={selectedAccountId}
+              onSelect={(raw) => {
+                if (raw) {
+                  onSelectAccount?.({ type: isBanksTab ? 'bank' : 'petty_cash', account: raw });
+                }
+              }}
+              onChange={(val, raw) => {
+                if (raw) {
+                  onSelectAccount?.({ type: isBanksTab ? 'bank' : 'petty_cash', account: raw });
+                }
+              }}
+              width={isMobile ? 320 : 360}
+              pillHeight={40}
+              rowHeight={46}
+              className="case-preserve"
+              ariaLabel={`Select ${isBanksTab ? 'Bank Account' : 'Petty Cash Account'}`}
+            />
+          )}
         </div>
       </div>
 
@@ -592,31 +644,36 @@ const CredAccountsView = ({
             {pagedTransactions.map((tx, idx) => {
               const isCredit = (parseFloat(tx.credit) || 0) > 0;
               const isDebit = (parseFloat(tx.debit) || 0) > 0;
-              const amount = isCredit ? tx.credit : isDebit ? tx.debit : (tx.amount || 0);
+              const isPureTransfer = Boolean(tx.is_transfer && !isCredit && !isDebit && (parseFloat(tx.transfer_amount) || 0) > 0);
+              const amount = isPureTransfer ? tx.transfer_amount : (isCredit ? tx.credit : isDebit ? tx.debit : (tx.amount || 0));
               const dateStr = formatDateDisplay(tx.date);
               const timeStr = tx.time ? formatTimeDisplay(tx.time) : '';
 
               const cat = (tx.category || '').toLowerCase();
-              const EntityIcon = cat.includes('customer') 
-                ? Users 
-                : cat.includes('vendor') 
-                ? Building2 
-                : (cat.includes('salary') || cat.includes('labour')) 
-                ? HardHat 
-                : cat.includes('expense') 
-                ? Receipt 
-                : isBanksTab 
-                ? Landmark 
+              const EntityIcon = isPureTransfer
+                ? ArrowLeftRight
+                : cat.includes('customer')
+                ? Users
+                : cat.includes('vendor')
+                ? Building2
+                : (cat.includes('salary') || cat.includes('labour'))
+                ? HardHat
+                : cat.includes('expense')
+                ? Receipt
+                : (tx.channel_type === 'bank' || isBanksTab)
+                ? Landmark
                 : Wallet;
 
               const title = tx.party_name || tx.remark || (isCredit ? 'Deposit / Cash In' : 'Disbursement / Cash Out');
 
               const descParts = [];
+              if (isAllTab && tx.account_name) descParts.push(tx.account_name);
+              if (isAllTab && tx.created_by_name) descParts.push(`by ${tx.created_by_name}`);
               if (tx.party_name && tx.party_name !== title) descParts.push(tx.party_name);
               if (tx.remark && tx.remark !== title && !descParts.includes(tx.remark)) descParts.push(tx.remark);
               if (tx.category && tx.category !== 'General' && !descParts.includes(tx.category)) descParts.push(tx.category);
               if (tx.reference_number) descParts.push(`ref: ${tx.reference_number}`);
-              if (tx.cashbook_name) descParts.push(`via: ${tx.cashbook_name}`);
+              if (!isAllTab && tx.cashbook_name) descParts.push(`via: ${tx.cashbook_name}`);
               const descriptionText = descParts.join('  ·  ');
 
               return (
@@ -812,10 +869,10 @@ const CredAccountsView = ({
                           textAlign: 'right',
                           flexShrink: 0,
                           fontVariantNumeric: 'tabular-nums',
-                          color: isCredit ? 'var(--positive, #19B25B)' : isDebit ? 'var(--danger, #E5482E)' : 'var(--text, #0A0A0A)'
+                          color: isPureTransfer ? '#2563EB' : (isCredit ? 'var(--positive, #19B25B)' : isDebit ? 'var(--danger, #E5482E)' : 'var(--text, #0A0A0A)')
                         }}
                       >
-                        <span style={{ marginRight: '1px' }}>{isCredit ? '+' : isDebit ? '-' : ''}</span>
+                        <span style={{ marginRight: '1px' }}>{isPureTransfer ? '⇄ ' : (isCredit ? '+' : isDebit ? '-' : '')}</span>
                         <Money value={amount} />
                       </div>
                     </div>
@@ -865,7 +922,7 @@ const CredAccountsView = ({
               gap: '0.5rem'
             }}>
               <span style={{ fontSize: '0.74rem', fontWeight: '800', color: textMuted, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                {activeAccName} STATEMENT TRANSACTIONS
+                {isAllTab ? 'ALL ACCOUNTS (BANKS & PETTY CASH) COMBINED STATEMENT' : `${activeAccName} STATEMENT TRANSACTIONS`}
               </span>
 
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '12px', flexWrap: 'wrap' }}>
@@ -890,13 +947,16 @@ const CredAccountsView = ({
                     borderBottom: `1px solid ${borderColor}`,
                     background: isDarkMode ? '#141517' : '#f8fafc'
                   }}>
-                    <th style={{ padding: '10px 8px', fontSize: '11px', fontWeight: '700', color: textMuted, textTransform: 'uppercase', letterSpacing: '0.04em', whiteSpace: 'nowrap', width: '13%' }}>DATE & TIME</th>
-                    <th style={{ padding: '10px 8px', fontSize: '11px', fontWeight: '700', color: textMuted, textTransform: 'uppercase', letterSpacing: '0.04em', whiteSpace: 'nowrap', width: '12%' }}>REF # / VOUCHER</th>
-                    <th style={{ padding: '10px 8px', fontSize: '11px', fontWeight: '700', color: textMuted, textTransform: 'uppercase', letterSpacing: '0.04em', whiteSpace: 'nowrap', width: '21%' }}>DESCRIPTION</th>
-                    <th style={{ padding: '10px 8px', fontSize: '11px', fontWeight: '700', color: textMuted, textTransform: 'uppercase', letterSpacing: '0.04em', whiteSpace: 'nowrap', width: '14%' }}>PARTY / BENEFICIARY</th>
-                    <th style={{ padding: '10px 8px', fontSize: '11px', fontWeight: '700', color: textMuted, textTransform: 'uppercase', letterSpacing: '0.04em', whiteSpace: 'nowrap', width: '10%' }}>CATEGORY</th>
-                    <th style={{ padding: '10px 8px', fontSize: '11px', fontWeight: '700', color: '#dc2626', textTransform: 'uppercase', letterSpacing: '0.04em', textAlign: 'right', whiteSpace: 'nowrap', width: '9%' }}>MONEY OUT</th>
-                    <th style={{ padding: '10px 8px', fontSize: '11px', fontWeight: '700', color: '#16a34a', textTransform: 'uppercase', letterSpacing: '0.04em', textAlign: 'right', whiteSpace: 'nowrap', width: '9%' }}>MONEY IN</th>
+                    <th style={{ padding: '10px 8px', fontSize: '11px', fontWeight: '700', color: textMuted, textTransform: 'uppercase', letterSpacing: '0.04em', whiteSpace: 'nowrap', width: '12%' }}>DATE & TIME</th>
+                    <th style={{ padding: '10px 8px', fontSize: '11px', fontWeight: '700', color: textMuted, textTransform: 'uppercase', letterSpacing: '0.04em', whiteSpace: 'nowrap', width: '11%' }}>REF # / VOUCHER</th>
+                    {isAllTab && (
+                      <th style={{ padding: '10px 8px', fontSize: '11px', fontWeight: '700', color: textMuted, textTransform: 'uppercase', letterSpacing: '0.04em', whiteSpace: 'nowrap', width: '15%' }}>ACCOUNT / BY</th>
+                    )}
+                    <th style={{ padding: '10px 8px', fontSize: '11px', fontWeight: '700', color: textMuted, textTransform: 'uppercase', letterSpacing: '0.04em', whiteSpace: 'nowrap', width: isAllTab ? '16%' : '21%' }}>DESCRIPTION</th>
+                    <th style={{ padding: '10px 8px', fontSize: '11px', fontWeight: '700', color: textMuted, textTransform: 'uppercase', letterSpacing: '0.04em', whiteSpace: 'nowrap', width: isAllTab ? '12%' : '14%' }}>PARTY / BENEFICIARY</th>
+                    <th style={{ padding: '10px 8px', fontSize: '11px', fontWeight: '700', color: textMuted, textTransform: 'uppercase', letterSpacing: '0.04em', whiteSpace: 'nowrap', width: '9%' }}>CATEGORY</th>
+                    <th style={{ padding: '10px 8px', fontSize: '11px', fontWeight: '700', color: '#dc2626', textTransform: 'uppercase', letterSpacing: '0.04em', textAlign: 'right', whiteSpace: 'nowrap', width: '8%' }}>MONEY OUT</th>
+                    <th style={{ padding: '10px 8px', fontSize: '11px', fontWeight: '700', color: '#16a34a', textTransform: 'uppercase', letterSpacing: '0.04em', textAlign: 'right', whiteSpace: 'nowrap', width: '8%' }}>MONEY IN</th>
                     <th style={{ padding: '10px 8px', fontSize: '11px', fontWeight: '700', color: textPrimary, textTransform: 'uppercase', letterSpacing: '0.04em', textAlign: 'right', whiteSpace: 'nowrap', width: '9%' }}>RUNNING BALANCE</th>
                     <th style={{ padding: '10px 8px', fontSize: '11px', fontWeight: '700', color: textMuted, textTransform: 'uppercase', letterSpacing: '0.04em', textAlign: 'center', whiteSpace: 'nowrap', width: '7%' }}>ACTIONS</th>
                   </tr>
@@ -919,6 +979,18 @@ const CredAccountsView = ({
                       <td style={{ padding: '8px 8px', fontSize: '0.74rem', fontFamily: 'monospace', color: textMuted, verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
                         {tx.reference_number || `TX-${tx.id}`}
                       </td>
+                      {isAllTab && (
+                        <td style={{ padding: '8px 8px', fontSize: '0.78rem', color: textPrimary, verticalAlign: 'middle', maxWidth: '175px' }}>
+                          <div style={{ fontWeight: '600', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: tx.channel_type === 'transfer' ? '#2563EB' : textPrimary }} title={tx.account_name}>
+                            {tx.account_name || '—'}
+                          </div>
+                          {tx.created_by_name && (
+                            <div style={{ fontSize: '0.68rem', color: textMuted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              by {tx.created_by_name}
+                            </div>
+                          )}
+                        </td>
+                      )}
                       <td style={{ padding: '8px 8px', fontSize: '0.825rem', fontWeight: '600', color: textPrimary, verticalAlign: 'middle', maxWidth: '180px' }}>
                         <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={tx.remark || 'Transaction'}>
                           {tx.remark || 'Transaction'}
@@ -942,8 +1014,8 @@ const CredAccountsView = ({
                       <td style={{ padding: '8px 8px', fontSize: '0.825rem', fontWeight: '700', textAlign: 'right', color: tx.debit > 0 ? '#dc2626' : textMuted, verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
                         {tx.debit > 0 ? `-${safeFormatAmount(tx.debit)}` : '—'}
                       </td>
-                      <td style={{ padding: '8px 8px', fontSize: '0.825rem', fontWeight: '700', textAlign: 'right', color: tx.credit > 0 ? '#16a34a' : textMuted, verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
-                        {tx.credit > 0 ? `+${safeFormatAmount(tx.credit)}` : '—'}
+                      <td style={{ padding: '8px 8px', fontSize: '0.825rem', fontWeight: '700', textAlign: 'right', color: tx.credit > 0 ? '#16a34a' : (tx.is_transfer && tx.transfer_amount > 0 ? '#2563EB' : textMuted), verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+                        {tx.credit > 0 ? `+${safeFormatAmount(tx.credit)}` : (tx.is_transfer && tx.transfer_amount > 0 ? `⇄ ${safeFormatAmount(tx.transfer_amount)}` : '—')}
                       </td>
                       <td style={{ padding: '8px 8px', fontSize: '0.84rem', fontWeight: '800', textAlign: 'right', color: textPrimary, verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
                         {safeFormatAmount(tx.running_balance)} <span style={{ fontSize: '0.7rem', fontWeight: '600', color: textMuted }}>SAR</span>

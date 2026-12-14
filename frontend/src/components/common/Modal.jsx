@@ -17,7 +17,11 @@ const Modal = ({
   isDirty = undefined,
   closeOnBackdrop = false,
   className = '',
-  overlayClassName = ''
+  overlayClassName = '',
+  hideHeader = false,
+  customHeader = null,
+  bodyStyle = {},
+  footerStyle = {}
 }) => {
   const overlayRef = useRef(null)
   const containerRef = useRef(null)
@@ -264,17 +268,19 @@ const Modal = ({
           ...style
         }}
       >
-        <div className="modal-header" style={{ flexShrink: 0, touchAction: 'none' }}>
-          <h3>{title}</h3>
-          <button 
-            className="btn-icon" 
-            onClick={handleRequestClose} 
-            type="button" 
-            aria-label="Close modal"
-          >
-            <X size={20} />
-          </button>
-        </div>
+        {customHeader ? customHeader : (!hideHeader && (
+          <div className="modal-header" style={{ flexShrink: 0, touchAction: 'none' }}>
+            <h3>{title}</h3>
+            <button 
+              className="btn-icon" 
+              onClick={handleRequestClose} 
+              type="button" 
+              aria-label="Close modal"
+            >
+              <X size={20} />
+            </button>
+          </div>
+        ))}
         <div 
           className="modal-body" 
           style={{ 
@@ -287,7 +293,8 @@ const Modal = ({
             boxSizing: 'border-box',
             touchAction: 'pan-y',
             overscrollBehavior: 'contain',
-            WebkitOverflowScrolling: 'touch'
+            WebkitOverflowScrolling: 'touch',
+            ...bodyStyle
           }}
         >
           {children}
@@ -306,7 +313,8 @@ const Modal = ({
               gap: '12px',
               zIndex: 50,
               width: '100%',
-              boxSizing: 'border-box'
+              boxSizing: 'border-box',
+              ...footerStyle
             }}
           >
             {footer}

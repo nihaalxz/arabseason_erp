@@ -20,6 +20,7 @@ import {
   Coins
 } from 'lucide-react';
 import VoucherPrintBtn from '../common/VoucherPrintBtn';
+import CredChannelCell, { getEntryChannelInfo } from './CredChannelCell';
 
 /**
  * Single mobile transaction card (shared across Home & Dashboard)
@@ -90,8 +91,9 @@ export const CredMobileTxCard = ({
   }
   const descriptionText = descParts.length > 0 ? descParts.join('  ·  ') : (subtitle || item.category || '');
 
-  // Thumbnail image
+  // Thumbnail image & Payment Channel
   const imgSrc = item.attachment || item.image || item.receipt_image || item.custom_fields?.attachment || item.custom_fields?.image || null;
+  const channelInfo = getEntryChannelInfo(item);
 
   return (
     <div 
@@ -183,12 +185,16 @@ export const CredMobileTxCard = ({
           </div>
         </div>
 
-        {/* Row 3 (Bottom Row): Dedicated Description Space (wrapping naturally, no truncation) */}
-        {descriptionText && (
-          <div className="cred-mobile-card-bottom">
-            {renderTextWithRefCode(descriptionText)}
-          </div>
-        )}
+        {/* Row 3 (Bottom Row): Dedicated Description Space + Payment Method & Account */}
+        <div className="cred-mobile-card-bottom">
+          {descriptionText && <div>{renderTextWithRefCode(descriptionText)}</div>}
+          <CredChannelCell
+            channel={channelInfo.channelName}
+            account={channelInfo.accountName}
+            isBank={channelInfo.isBankChannel}
+            inline={true}
+          />
+        </div>
       </div>
     </div>
   );

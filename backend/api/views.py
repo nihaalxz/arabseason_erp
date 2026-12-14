@@ -5790,7 +5790,7 @@ class CashBookEntryViewSet(viewsets.ModelViewSet):
                 'payment_mode': e.payment_mode,
                 'transaction_type': e.transaction_type,
                 'bank_account': e.bank_account_id,
-                'bank_account_name': e.bank_account_name or (e.bank_account.bank_name if e.bank_account else 'Unspecified Bank'),
+                'bank_account_name': e.bank_account_name or (e.bank_account.bank_name if e.bank_account else ''),
                 'bank_account_number': e.bank_account.account_number if e.bank_account else '',
                 'petty_cash_account': e.petty_cash_account_id,
                 'petty_cash_account_name': e.petty_cash_account_name or (e.petty_cash_account.name if e.petty_cash_account else ''),
@@ -8974,8 +8974,11 @@ class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):
 
 class MyHistoryAPIView(views.APIView):
     """
-    Returns a unified, reverse-chronological activity history strictly scoped to request.user
-    across customer/vendor/labour creation, transactions, payments, expenses, jobs, and edits/deletions.
+    Returns a unified, reverse-chronological activity history strictly scoped to request.user.
+    - Deduplicates multi-record financial actions (e.g. CashBookEntry + VendorPayment + Expense)
+      into a single transaction row with expandable linked `sub_records`.
+    - Marks edited records (`is_edited=True`).
+    - Separates `edits` (AuditLog field diffs) and `deletions` (read-only RecycleBinItem trail).
     """
     permission_classes = [permissions.IsAuthenticated]
 
@@ -9008,9 +9011,10 @@ class MyHistoryAPIView(views.APIView):
         except (TypeError, ValueError):
             page_size = 25
 
+        user_display = (user.get_full_name() or user.username or 'System').strip()
         events = []
 
-        def _add_event(cat, action_label, title, details='', amount=None, flow='neutral', ts=None, route='', ref_id=''):
+        def _add_event(cat, action_label, title, details='', amount=None, flow='neutral', ts=None, route='', ref_id='', extra=None):
             if ts is None:
                 return
             ts_local = timezone.localtime(ts) if timezone.is_aware(ts) else ts
@@ -9019,7 +9023,7 @@ class MyHistoryAPIView(views.APIView):
                 return
             if end_d and ev_date > end_d:
                 return
-            events.append({
+            item = {
                 'id': f"{cat}-{ref_id}-{ts_local.strftime('%Y%m%d%H%M%S%f')}",
                 'category': cat,
                 'action': action_label,
@@ -9030,112 +9034,482 @@ class MyHistoryAPIView(views.APIView):
                 'timestamp': ts_local.isoformat(),
                 'date_display': ts_local.strftime('%Y-%m-%d %I:%M %p'),
                 'route': route,
-            })
+                'is_edited': False,
+                'sub_records': [],
+            }
+            if extra:
+                item.update(extra)
+            events.append(item)
+
+        # Precompute edited record IDs from AuditLog so normal rows can show the "edited" badge
+        edited_cb_ids = set()
+        for rid in AuditLog.objects.filter(model_name='CashBookEntry', action__in=['ENTRY_EDIT', 'TRANSFER_EDIT']).values_list('record_id', flat=True):
+            if rid and str(rid).isdigit():
+                edited_cb_ids.add(int(rid))
+        edited_job_ids = set()
+        for rid in AuditLog.objects.filter(model_name='JobOrder', action='JOB_ORDER_EDIT').values_list('record_id', flat=True):
+            if rid and str(rid).isdigit():
+                edited_job_ids.add(int(rid))
 
         # 1. Customers created
         for c in Customer.objects.filter(created_by=user).select_related('salesperson'):
             parts = [c.company_name, c.phone, f"Salesman: {c.salesperson.name}" if c.salesperson else '']
-            _add_event('customers', 'Customer Created', c.name, ' · '.join(p for p in parts if p), None, 'neutral', c.created_at, '/officebook?tab=customers', c.id)
+            _add_event('customers', 'Customer Created', c.name, ' · '.join(p for p in parts if p), None, 'neutral', c.created_at, '/officebook?tab=customers', c.id, {'done_by': user_display})
 
         # 2. Vendors created
         for v in Vendor.objects.filter(created_by=user):
             parts = [v.company, v.business_group, v.phone]
-            _add_event('vendors', 'Vendor Created', v.name, ' · '.join(p for p in parts if p), None, 'neutral', v.created_at, '/officebook?tab=vendors', v.id)
+            _add_event('vendors', 'Vendor Created', v.name, ' · '.join(p for p in parts if p), None, 'neutral', v.created_at, '/officebook?tab=vendors', v.id, {'done_by': user_display})
 
         # 3. Labour entries created
         for l in Labour.objects.filter(created_by=user).select_related('job_order', 'vendor'):
             parts = [l.job_order.order_id if l.job_order else '', l.vendor.name if l.vendor else '', l.status]
-            _add_event('labour', 'Labour Created', l.name, ' · '.join(p for p in parts if p), l.payment_amount, 'out', l.created_at, '/officebook?tab=labour', l.id)
+            _add_event('labour', 'Labour Created', l.name, ' · '.join(p for p in parts if p), l.payment_amount, 'out', l.created_at, '/officebook?tab=labour', l.id, {'done_by': user_display})
 
-        # 4. Transactions (Office Ledger & Books)
-        for e in CashBookEntry.objects.filter(created_by=user).select_related('cashbook', 'customer', 'vendor', 'job_order'):
-            is_transfer = (
-                (e.debit_type or '').strip().lower() == 'transfer' or
-                (e.category or '').strip().lower() == 'transfer' or
-                'internal transfer' in (e.party_name or '').lower() or
-                '➔' in (e.party_name or '')
+        # 4. Unified Transactions (deduplicates paired transfers & linked Payment/Expense side-effects)
+        cb_entries = list(
+            CashBookEntry.objects.filter(created_by=user)
+            .select_related(
+                'cashbook', 'bank_account', 'petty_cash_account',
+                'customer', 'vendor', 'labour', 'job_order',
+                'customer_payment', 'vendor_payment', 'salary_payment', 'expense'
             )
+        )
+        cb_by_id = {e.id: e for e in cb_entries}
+        linked_cp_ids = set()
+        linked_vp_ids = set()
+        linked_sp_ids = set()
+        linked_exp_ids = set()
+        consumed_in_leg_ids = set()
+
+        # Legacy duplicate-detection index: (kind, entity_id, rounded_amount, date) -> CashBookEntry
+        legacy_cb_sigs = set()
+
+        for e in cb_entries:
+            if e.customer_payment_id:
+                linked_cp_ids.add(e.customer_payment_id)
+            if e.vendor_payment_id:
+                linked_vp_ids.add(e.vendor_payment_id)
+            if e.salary_payment_id:
+                linked_sp_ids.add(e.salary_payment_id)
+            if e.expense_id:
+                linked_exp_ids.add(e.expense_id)
+
+            amt_key = f"{float(e.amount or 0):.2f}"
+            if e.vendor_id:
+                legacy_cb_sigs.add(('vp', e.vendor_id, amt_key, e.date))
+                legacy_cb_sigs.add(('exp', e.vendor_id, amt_key, e.date))
+            if e.customer_id:
+                legacy_cb_sigs.add(('cp', e.customer_id, amt_key, e.date))
+
+            cf = e.custom_fields if isinstance(e.custom_fields, dict) else {}
+            paired_id = cf.get('paired_entry_id')
+            try:
+                paired_int = int(paired_id) if paired_id is not None else None
+            except (TypeError, ValueError):
+                paired_int = None
+
+            if paired_int and paired_int in cb_by_id:
+                partner = cb_by_id[paired_int]
+                if e.entry_type == 'out' and partner.entry_type == 'in':
+                    consumed_in_leg_ids.add(partner.id)
+
+        def _entry_acc_label(entry_obj):
+            if not entry_obj:
+                return ''
+            acc = (
+                entry_obj.bank_account_name
+                or (entry_obj.bank_account.bank_name if entry_obj.bank_account else '')
+                or entry_obj.petty_cash_account_name
+                or (entry_obj.petty_cash_account.name if entry_obj.petty_cash_account else '')
+            )
+            mode = entry_obj.payment_mode or ''
+            if acc and mode and mode.lower() not in acc.lower():
+                return f"{acc}, {mode}"
+            return acc or mode or ''
+
+        for e in cb_entries:
+            if e.id in consumed_in_leg_ids:
+                continue
+
+            cf = e.custom_fields if isinstance(e.custom_fields, dict) else {}
+            paired_id = cf.get('paired_entry_id')
+            try:
+                paired_int = int(paired_id) if paired_id is not None else None
+            except (TypeError, ValueError):
+                paired_int = None
+            paired_obj = cb_by_id.get(paired_int) if paired_int else None
+
+            party_low = (e.party_name or '').strip().lower()
+            cat_low = (e.category or '').strip().lower()
+            dtype_low = (e.debit_type or '').strip().lower()
+            dtype_up = (e.debit_type or '').strip().upper()
+            is_transfer = bool(
+                cf.get('is_internal_transfer')
+                or dtype_low == 'transfer'
+                or cat_low == 'transfer'
+                or 'internal transfer' in party_low
+                or 'internal bank transfer' in party_low
+                or 'internal petty cash transfer' in party_low
+                or '➔' in (e.party_name or '')
+            )
+
+            prefix = 'TX-TR' if is_transfer else (f"TX-B{e.bank_account_id}" if e.bank_account_id else (f"TX-PC{e.petty_cash_account_id}" if e.petty_cash_account_id else 'TX'))
+            ref_no = e.reference_number or f"{prefix}-{e.id:04d}"
+            book_lbl = e.cashbook.name if e.cashbook else 'Office Ledger'
+            acct_label = _entry_acc_label(e)
+            if is_transfer and paired_obj:
+                from_acc = e.bank_account_name or e.petty_cash_account_name or 'Source'
+                to_acc = paired_obj.bank_account_name or paired_obj.petty_cash_account_name or 'Destination'
+                acct_label = f"{from_acc} → {to_acc}"
+
+            # Determine canonical category & action label cleanly without duplicating side-effect rows
+            party_disp = (
+                (e.vendor.name if e.vendor else '')
+                or (e.customer.name if e.customer else '')
+                or (e.labour.name if e.labour else '')
+                or e.party_name
+                or e.staff_name
+                or e.category
+                or 'Transaction'
+            )
+
             if is_transfer:
+                ev_cat = 'transactions'
                 action_lbl = 'Fund Transfer'
                 flow = 'transfer'
-            elif e.entry_type == 'in':
+            elif e.vendor_payment_id or dtype_up == 'VENDOR':
+                ev_cat = 'payments'
+                action_lbl = 'Vendor Payment'
+                flow = 'out'
+            elif e.customer_payment_id or dtype_up == 'CUSTOMER' or (e.entry_type == 'in' and e.customer_id):
+                ev_cat = 'payments'
+                is_ref = bool(e.customer_payment and e.customer_payment.payment_type == 'refund')
+                action_lbl = 'Customer Refund' if is_ref else 'Customer Payment'
+                flow = 'out' if is_ref else 'in'
+            elif e.salary_payment_id or dtype_up == 'SALARY':
+                ev_cat = 'payments'
+                action_lbl = 'Salary Paid'
+                flow = 'out'
+            elif dtype_up == 'LABOUR':
+                ev_cat = 'payments'
+                action_lbl = 'Labour Payment'
+                flow = 'out'
+            elif e.expense_id or dtype_up == 'COMPANY EXPENSE' or e.entry_type == 'out':
+                ev_cat = 'expenses' if (e.expense_id or dtype_up == 'COMPANY EXPENSE') else 'transactions'
+                action_lbl = 'Expense Recorded' if ev_cat == 'expenses' else f"Debit Out ({e.debit_type or 'General'})"
+                flow = 'out'
+            else:
+                ev_cat = 'transactions'
                 action_lbl = 'Credit In (Receipt)'
                 flow = 'in'
-            else:
-                action_lbl = f"Debit Out ({e.debit_type or 'Expense'})"
-                flow = 'out'
-            acct = e.bank_account_name or e.petty_cash_account_name or e.payment_mode or ''
-            book_lbl = e.cashbook.name if e.cashbook else 'Office Ledger'
-            parts = [book_lbl, e.category, acct, e.remark]
-            target_route = f'/officebook?tab=book&book={e.cashbook_id}' if e.cashbook_id else '/officebook?tab=ledger'
-            _add_event('transactions', action_lbl, e.party_name or e.category or 'Transaction', ' · '.join(p for p in parts if p), e.amount, flow, e.created_at, target_route, e.id)
 
-        # 5. Payments done (Customer, Vendor, Salary)
+            target_route = f'/officebook?tab=book&book={e.cashbook_id}' if e.cashbook_id else '/officebook?tab=ledger'
+
+            # Build expandable audit sub-records for this single transaction
+            sub_records = [
+                {
+                    'kind': 'Ledger Entry',
+                    'ref': ref_no,
+                    'summary': ' · '.join(p for p in [book_lbl, acct_label, e.remark or e.category] if p),
+                    'amount': float(e.amount or 0),
+                    'flow': flow,
+                    'route': target_route,
+                }
+            ]
+            if is_transfer and paired_obj:
+                sub_records.append({
+                    'kind': 'Transfer Credit Leg',
+                    'ref': paired_obj.reference_number or f"TX-TR-{paired_obj.id:04d}",
+                    'summary': ' · '.join(p for p in [_entry_acc_label(paired_obj), paired_obj.remark] if p),
+                    'amount': float(paired_obj.amount or 0),
+                    'flow': 'in',
+                    'route': '/officebook?tab=bank_accounts',
+                })
+            if e.vendor_payment:
+                vp = e.vendor_payment
+                sub_records.append({
+                    'kind': 'Vendor Payment',
+                    'ref': f"VP-{vp.id:04d}",
+                    'summary': ' · '.join(p for p in [vp.vendor.name if vp.vendor else party_disp, vp.job_order.order_id if vp.job_order else '', vp.notes] if p),
+                    'amount': float(vp.amount or 0),
+                    'flow': 'out',
+                    'route': '/officebook?tab=vendors',
+                })
+            if e.customer_payment:
+                cp = e.customer_payment
+                sub_records.append({
+                    'kind': 'Customer Payment',
+                    'ref': f"CP-{cp.id:04d}",
+                    'summary': ' · '.join(p for p in [cp.customer.name if cp.customer else party_disp, cp.job_order.order_id if cp.job_order else '', cp.payment_type, cp.notes] if p),
+                    'amount': float(cp.amount or 0),
+                    'flow': 'out' if cp.payment_type == 'refund' else 'in',
+                    'route': '/officebook?tab=customers',
+                })
+            if e.salary_payment:
+                sp = e.salary_payment
+                sub_records.append({
+                    'kind': 'Salary Payment',
+                    'ref': f"SAL-{sp.id:04d}",
+                    'summary': ' · '.join(p for p in [sp.staff_name or party_disp, sp.paid_month, sp.description] if p),
+                    'amount': float(sp.amount or 0),
+                    'flow': 'out',
+                    'route': '/salary',
+                })
+            if e.expense:
+                exp = e.expense
+                sub_records.append({
+                    'kind': 'Expense / Bill',
+                    'ref': f"EXP-{exp.id:04d}",
+                    'summary': ' · '.join(p for p in [exp.category, exp.type, exp.description] if p),
+                    'amount': float(exp.amount or 0),
+                    'flow': 'out',
+                    'route': '/officebook?tab=expenses',
+                })
+
+            is_row_edited = (e.id in edited_cb_ids) or (paired_int is not None and paired_int in edited_cb_ids)
+            detail_parts = [ref_no, acct_label, e.category if e.category and e.category != party_disp else '', e.remark if e.remark and e.remark != party_disp else '', f"by {user_display}"]
+            _add_event(
+                ev_cat,
+                action_lbl,
+                party_disp,
+                ' · '.join(p for p in detail_parts if p),
+                e.amount,
+                flow,
+                e.created_at,
+                target_route,
+                f"tx-{e.id}",
+                extra={
+                    'ref_no': ref_no,
+                    'account_label': acct_label,
+                    'party_name': party_disp,
+                    'expense_category': e.category or '',
+                    'done_by': user_display,
+                    'is_edited': is_row_edited,
+                    'sub_records': sub_records,
+                }
+            )
+
+        # 5. Standalone Payments (skip anything already linked to a CashBookEntry above)
         for cp in CustomerPayment.objects.filter(created_by=user).select_related('customer', 'job_order'):
+            if cp.id in linked_cp_ids:
+                continue
+            if cp.customer_id and ('cp', cp.customer_id, f"{float(cp.amount or 0):.2f}", cp.payment_date) in legacy_cb_sigs:
+                continue
             is_ref = cp.payment_type == 'refund'
-            parts = [cp.job_order.order_id if cp.job_order else '', cp.payment_type, cp.notes]
-            _add_event('payments', 'Customer Refund' if is_ref else 'Customer Payment', cp.customer.name if cp.customer else 'Customer', ' · '.join(p for p in parts if p), cp.amount, 'out' if is_ref else 'in', cp.created_at, '/officebook?tab=customers', f'cp{cp.id}')
+            c_name = cp.customer.name if cp.customer else 'Customer'
+            parts = [f"CP-{cp.id:04d}", cp.job_order.order_id if cp.job_order else '', cp.payment_type, cp.notes, f"by {user_display}"]
+            _add_event('payments', 'Customer Refund' if is_ref else 'Customer Payment', c_name, ' · '.join(p for p in parts if p), cp.amount, 'out' if is_ref else 'in', cp.created_at, '/officebook?tab=customers', f'cp{cp.id}', {'ref_no': f"CP-{cp.id:04d}", 'party_name': c_name, 'done_by': user_display})
 
         for vp in VendorPayment.objects.filter(created_by=user).select_related('vendor', 'job_order'):
-            parts = [vp.job_order.order_id if vp.job_order else '', vp.notes]
-            _add_event('payments', 'Vendor Payment', vp.vendor.name if vp.vendor else 'Vendor', ' · '.join(p for p in parts if p), vp.amount, 'out', vp.created_at, '/officebook?tab=vendors', f'vp{vp.id}')
+            if vp.id in linked_vp_ids:
+                continue
+            if vp.vendor_id and ('vp', vp.vendor_id, f"{float(vp.amount or 0):.2f}", vp.payment_date) in legacy_cb_sigs:
+                continue
+            v_name = vp.vendor.name if vp.vendor else 'Vendor'
+            parts = [f"VP-{vp.id:04d}", vp.job_order.order_id if vp.job_order else '', vp.notes, f"by {user_display}"]
+            _add_event('payments', 'Vendor Payment', v_name, ' · '.join(p for p in parts if p), vp.amount, 'out', vp.created_at, '/officebook?tab=vendors', f'vp{vp.id}', {'ref_no': f"VP-{vp.id:04d}", 'party_name': v_name, 'done_by': user_display})
 
         for sp in SalaryPayment.objects.filter(created_by=user).select_related('staff'):
+            if sp.id in linked_sp_ids:
+                continue
             s_name = sp.staff_name or (sp.staff.get_full_name() or sp.staff.username if sp.staff else 'Staff')
-            parts = [sp.paid_month, sp.created_via, sp.description]
-            _add_event('payments', 'Salary Paid', s_name, ' · '.join(p for p in parts if p), sp.amount, 'out', sp.created_at, '/salary', f'sp{sp.id}')
+            parts = [f"SAL-{sp.id:04d}", sp.paid_month, sp.created_via, sp.description, f"by {user_display}"]
+            _add_event('payments', 'Salary Paid', s_name, ' · '.join(p for p in parts if p), sp.amount, 'out', sp.created_at, '/salary', f'sp{sp.id}', {'ref_no': f"SAL-{sp.id:04d}", 'party_name': s_name, 'done_by': user_display})
 
-        # 6. Expenses recorded
+        # 6. Standalone Expenses (skip Expenses linked to a CashBookEntry above)
         for exp in Expense.objects.filter(created_by=user).select_related('vendor', 'job_order'):
-            parts = [exp.category, exp.type, exp.vendor.name if exp.vendor else '', exp.job_order.order_id if exp.job_order else '']
-            _add_event('expenses', 'Expense Recorded', exp.description or exp.category or 'Expense', ' · '.join(p for p in parts if p), exp.amount, 'out', exp.created_at, '/officebook?tab=expenses', exp.id)
+            if exp.id in linked_exp_ids:
+                continue
+            if exp.vendor_id and ('exp', exp.vendor_id, f"{float(exp.amount or 0):.2f}", exp.date) in legacy_cb_sigs:
+                continue
+            parts = [f"EXP-{exp.id:04d}", exp.category, exp.type, exp.vendor.name if exp.vendor else '', exp.job_order.order_id if exp.job_order else '', f"by {user_display}"]
+            _add_event('expenses', 'Expense Recorded', exp.description or exp.category or 'Expense', ' · '.join(p for p in parts if p), exp.amount, 'out', exp.created_at, '/officebook?tab=expenses', exp.id, {'ref_no': f"EXP-{exp.id:04d}", 'expense_category': exp.category or '', 'done_by': user_display})
 
         # 7. Jobs, Enquiries, Planning, Books & Accounts
         for j in JobOrder.objects.filter(created_by=user).select_related('customer'):
-            parts = [j.customer.name if j.customer else '', j.status]
-            _add_event('jobs', 'Job Order Created', f"{j.order_id or f'JOB#{j.id}'} · {j.title}", ' · '.join(p for p in parts if p), j.total_amount, 'neutral', j.created_at, f'/jobs/{j.id}?from=officebook', f'j{j.id}')
+            parts = [j.customer.name if j.customer else '', j.status, f"by {user_display}"]
+            _add_event('jobs', 'Job Order Created', f"{j.order_id or f'JOB#{j.id}'} · {j.title}", ' · '.join(p for p in parts if p), j.total_amount, 'neutral', j.created_at, f'/jobs/{j.id}?from=officebook', f'j{j.id}', {'is_edited': j.id in edited_job_ids, 'done_by': user_display})
 
         for enq in Enquiry.objects.filter(created_by=user).select_related('customer'):
             c_name = enq.customer.name if enq.customer else (enq.customer_name or '')
-            parts = [c_name, enq.status]
-            _add_event('jobs', 'Enquiry Created', enq.title or c_name or f'ENQ#{enq.id}', ' · '.join(p for p in parts if p), enq.estimated_value, 'neutral', enq.created_at, '/officebook?tab=enquiries', f'enq{enq.id}')
+            parts = [c_name, enq.status, f"by {user_display}"]
+            _add_event('jobs', 'Enquiry Created', enq.title or c_name or f'ENQ#{enq.id}', ' · '.join(p for p in parts if p), enq.estimated_value, 'neutral', enq.created_at, '/officebook?tab=enquiries', f'enq{enq.id}', {'done_by': user_display})
 
         for p in ProjectPlan.objects.filter(created_by=user).select_related('job_order'):
             parts = [p.job_order.order_id if p.job_order else '', p.status]
-            _add_event('jobs', 'Project Plan Created', p.title, ' · '.join(p for p in parts if p), None, 'neutral', p.created_at, '/officebook?tab=planning', f'pp{p.id}')
+            _add_event('jobs', 'Project Plan Created', p.title, ' · '.join(pt for pt in parts if pt), None, 'neutral', p.created_at, '/officebook?tab=planning', f'pp{p.id}', {'done_by': user_display})
 
         for cb in CashBook.objects.filter(created_by=user):
-            _add_event('jobs', 'Office Book Created', cb.name, cb.description or '', cb.opening_balance, 'neutral', cb.created_at, f'/officebook?tab=book&book={cb.id}', f'cb{cb.id}')
+            _add_event('jobs', 'Office Book Created', cb.name, cb.description or '', cb.opening_balance, 'neutral', cb.created_at, f'/officebook?tab=book&book={cb.id}', f'cb{cb.id}', {'done_by': user_display})
 
         for b in BankAccount.objects.filter(created_by=user):
-            _add_event('jobs', 'Bank Account Added', b.bank_name, b.account_number or '', b.balance, 'neutral', b.created_at, '/officebook?tab=bank_accounts', f'bk{b.id}')
+            _add_event('jobs', 'Bank Account Added', b.bank_name, b.account_number or '', b.balance, 'neutral', b.created_at, '/officebook?tab=bank_accounts', f'bk{b.id}', {'done_by': user_display})
 
         for pca in PettyCashAccount.objects.filter(created_by=user):
-            _add_event('jobs', 'Petty Cash Account Added', pca.name, pca.holder_name or '', pca.balance, 'neutral', pca.created_at, '/officebook?tab=bank_accounts', f'pc{pca.id}')
+            _add_event('jobs', 'Petty Cash Account Added', pca.name, pca.holder_name or '', pca.balance, 'neutral', pca.created_at, '/officebook?tab=bank_accounts', f'pc{pca.id}', {'done_by': user_display})
 
-        # 8. Edits & Recycle Bin Deletions
-        for log in AuditLog.objects.filter(user=user):
-            amt = log.new_value.get('amount') if isinstance(log.new_value, dict) else None
+        # 8. Separate Edits Tab (AuditLog)
+        edit_field_labels = [
+            ('amount', 'Amount'),
+            ('total_amount', 'Total Amount'),
+            ('advance_amount', 'Advance Amount'),
+            ('date', 'Date'),
+            ('category', 'Category'),
+            ('party_name', 'Party'),
+            ('customer', 'Customer'),
+            ('vendor', 'Vendor'),
+            ('account_name', 'Account'),
+            ('from_account', 'From Account'),
+            ('to_account', 'To Account'),
+            ('payment_mode', 'Payment Mode'),
+            ('remark', 'Remark'),
+            ('reference_number', 'Ref #'),
+            ('title', 'Title'),
+            ('status', 'Status'),
+            ('assigned_to', 'Assigned To'),
+            ('salesperson', 'Salesperson'),
+            ('hourly_rate', 'Hourly Rate'),
+        ]
+        for log in AuditLog.objects.filter(user=user).select_related('user'):
+            old_v = log.old_value if isinstance(log.old_value, dict) else {}
+            new_v = log.new_value if isinstance(log.new_value, dict) else {}
+            amt = new_v.get('amount') if new_v.get('amount') is not None else (new_v.get('total_amount') if new_v.get('total_amount') is not None else (old_v.get('amount') if old_v.get('amount') is not None else None))
+            changes = []
+            seen_keys = set()
+            for k, lbl in edit_field_labels:
+                if k in old_v or k in new_v:
+                    seen_keys.add(k)
+                    ov = old_v.get(k)
+                    nv = new_v.get(k)
+                    if ov != nv and (ov is not None or nv is not None):
+                        o_str = f"SAR {float(ov):,.2f}" if k in ('amount', 'total_amount', 'advance_amount', 'hourly_rate') and ov is not None else str(ov if ov not in (None, '') else '—')
+                        n_str = f"SAR {float(nv):,.2f}" if k in ('amount', 'total_amount', 'advance_amount', 'hourly_rate') and nv is not None else str(nv if nv not in (None, '') else '—')
+                        changes.append({'field': lbl, 'old': o_str, 'new': n_str})
+            for k in sorted(set(old_v.keys()) | set(new_v.keys())):
+                if k in seen_keys or k in ('is_transfer', 'time', 'debit_type', 'entry_type'):
+                    continue
+                ov = old_v.get(k)
+                nv = new_v.get(k)
+                if ov != nv and (ov is not None or nv is not None):
+                    changes.append({
+                        'field': k.replace('_', ' ').title(),
+                        'old': str(ov if ov not in (None, '') else '—'),
+                        'new': str(nv if nv not in (None, '') else '—'),
+                    })
+
+            who_edited = (log.user.get_full_name() or log.user.username) if log.user else user_display
+            rec_entity = (
+                new_v.get('party_name')
+                or old_v.get('party_name')
+                or new_v.get('title')
+                or old_v.get('title')
+                or new_v.get('order_id')
+                or ''
+            )
+            record_label = f"{log.model_name} #{log.record_id}" if log.record_id else log.model_name
+            if rec_entity:
+                record_label = f"{record_label} · {rec_entity}"
+            diff_summary = '; '.join(f"{c['field']}: {c['old']} → {c['new']}" for c in changes) or log.note or log.action
             log_route = f'/jobs/{log.record_id}?from=officebook' if log.model_name == 'JobOrder' and log.record_id else ''
-            _add_event('edits_deletions', f"Edited {log.model_name}", log.note or log.action, f"{log.action} · Record #{log.record_id}", amt, 'neutral', log.created_at, log_route, f'al{log.id}')
+            _add_event(
+                'edits',
+                f"Edited {log.model_name}",
+                record_label,
+                diff_summary,
+                amt,
+                'neutral',
+                log.created_at,
+                log_route,
+                f'al{log.id}',
+                extra={
+                    'edited_by': who_edited,
+                    'record_label': record_label,
+                    'changes': changes,
+                    'done_by': who_edited,
+                }
+            )
 
-        for rbi in RecycleBinItem.objects.filter(deleted_by=user):
-            details = ' · '.join(p for p in [rbi.entity_type, rbi.item_summary] if p)
-            _add_event('edits_deletions', f"Deleted {rbi.model_name}", rbi.item_name, details, None, 'neutral', rbi.deleted_at, '/officebook?tab=recycle_bin', f'rb{rbi.id}')
+        # 9. Separate Deletions Tab (RecycleBinItem - read-only permanent audit trail)
+        for rbi in RecycleBinItem.objects.filter(deleted_by=user).select_related('deleted_by'):
+            idata = rbi.item_data if isinstance(rbi.item_data, dict) else {}
+            cf_data = idata.get('custom_fields') if isinstance(idata.get('custom_fields'), dict) else {}
 
-        # Search filter across title / action / details
+            orig_amt_raw = idata.get('amount') if idata.get('amount') is not None else (idata.get('total_amount') if idata.get('total_amount') is not None else idata.get('payment_amount'))
+            orig_amt = None
+            if orig_amt_raw is not None and str(orig_amt_raw).strip() != '':
+                try:
+                    orig_amt = float(orig_amt_raw)
+                except (TypeError, ValueError):
+                    orig_amt = None
+
+            party_val = (
+                idata.get('party_name')
+                or idata.get('vendor_name')
+                or idata.get('customer_name')
+                or idata.get('staff_name')
+                or ''
+            )
+            if not party_val and rbi.item_summary:
+                for seg in rbi.item_summary.split('|'):
+                    s = seg.strip()
+                    for prefix_lbl in ('Party:', 'Vendor:', 'Customer:'):
+                        if s.startswith(prefix_lbl):
+                            party_val = s[len(prefix_lbl):].strip()
+                            break
+                    if party_val:
+                        break
+            if not party_val and rbi.model_name in ('Customer', 'Vendor', 'Labour'):
+                party_val = rbi.item_name
+
+            reason_val = (
+                idata.get('cancellation_request_reason')
+                or idata.get('delete_reason')
+                or idata.get('reason')
+                or cf_data.get('delete_reason')
+                or ''
+            )
+            who_deleted = rbi.deleted_by_name or ((rbi.deleted_by.get_full_name() or rbi.deleted_by.username) if rbi.deleted_by else user_display)
+            rec_label = f"{rbi.model_name} #{rbi.original_id}" if rbi.original_id else rbi.model_name
+            details = ' · '.join(p for p in [party_val, reason_val or rbi.item_summary] if p)
+            _add_event(
+                'deletions',
+                f"Deleted {rbi.model_name}",
+                rbi.item_name or rec_label,
+                details,
+                orig_amt,
+                'out' if orig_amt else 'neutral',
+                rbi.deleted_at,
+                '',  # Read-only trail: stay on deletions tab
+                f'rb{rbi.id}',
+                extra={
+                    'deleted_by': who_deleted,
+                    'record_label': rec_label,
+                    'party_name': party_val or '—',
+                    'reason': reason_val or '—',
+                    'is_restored': bool(rbi.is_restored),
+                    'done_by': who_deleted,
+                }
+            )
+
+        # Search filter across title / action / details / party / ref / account / changes / reason
         if search_q:
             events = [
                 ev for ev in events
                 if search_q in ev['title'].lower()
                 or search_q in ev['action'].lower()
                 or search_q in ev['details'].lower()
+                or search_q in str(ev.get('ref_no') or '').lower()
+                or search_q in str(ev.get('account_label') or '').lower()
+                or search_q in str(ev.get('party_name') or '').lower()
+                or search_q in str(ev.get('reason') or '').lower()
+                or search_q in str(ev.get('record_label') or '').lower()
             ]
 
         events.sort(key=lambda x: x['timestamp'], reverse=True)
 
-        # Compute counts by category before category filter
-        cat_keys = ['customers', 'vendors', 'labour', 'transactions', 'payments', 'expenses', 'jobs', 'edits_deletions']
+        # Compute counts by category from unique events
+        cat_keys = ['customers', 'vendors', 'labour', 'transactions', 'payments', 'expenses', 'jobs', 'edits', 'deletions']
         counts = {'all': len(events)}
         for k in cat_keys:
             counts[k] = sum(1 for ev in events if ev['category'] == k)
@@ -9155,4 +9529,286 @@ class MyHistoryAPIView(views.APIView):
             'page': page,
             'page_size': page_size,
             'results': filtered[start_idx:end_idx],
+        })
+
+
+class AllAccountsStatementAPIView(views.APIView):
+    """
+    Consolidated statement combining every Bank and Petty Cash account transaction
+    (including bank transfers, petty cash receipts/payments, and internal transfers)
+    done by any team member, in one chronological ledger.
+    """
+    permission_classes = [IsAuthenticated]
+
+    @staticmethod
+    def _parse_date(val):
+        if not val:
+            return None
+        try:
+            return datetime.date.fromisoformat(str(val)[:10])
+        except ValueError:
+            return None
+
+    @staticmethod
+    def _account_label(entry):
+        if entry.bank_account_id:
+            b = entry.bank_account
+            num = f" · {b.account_number}" if b and b.account_number else ""
+            return (b.bank_name if b else entry.bank_account_name or 'Bank') + num
+        if entry.petty_cash_account_id:
+            p = entry.petty_cash_account
+            return p.name if p else (entry.petty_cash_account_name or 'Petty Cash')
+        return entry.bank_account_name or entry.petty_cash_account_name or entry.payment_mode or 'Account'
+
+    @staticmethod
+    def _account_key(entry):
+        if not entry:
+            return ''
+        if entry.bank_account_id:
+            return f"bank_{entry.bank_account_id}"
+        if entry.petty_cash_account_id:
+            return f"pca_{entry.petty_cash_account_id}"
+        return ''
+
+    @staticmethod
+    def _balance_delta(entry):
+        amt = Decimal(str(entry.amount or 0))
+        if entry.entry_type == 'out':
+            return -amt
+        if entry.entry_type == 'in':
+            if entry.bank_account_id or entry.approval_status == 'approved':
+                return amt
+        return Decimal('0.00')
+
+    def get(self, request):
+        start_date_str = request.query_params.get('start_date')
+        end_date_str = request.query_params.get('end_date')
+        start_date = self._parse_date(start_date_str)
+        end_date = self._parse_date(end_date_str)
+        flow_type = (request.query_params.get('flow_type') or 'all').lower()
+        channel_filter = (request.query_params.get('channel') or 'all').lower()
+        search = (request.query_params.get('search') or '').strip()
+
+        all_entries = list(
+            CashBookEntry.objects.filter(
+                Q(bank_account__isnull=False) | Q(petty_cash_account__isnull=False)
+            )
+            .exclude(approval_status='rejected')
+            .select_related('cashbook', 'bank_account', 'petty_cash_account', 'created_by', 'customer', 'vendor', 'labour')
+            .order_by('date', 'time', 'created_at', 'id')
+        )
+
+        entry_by_id = {e.id: e for e in all_entries}
+        total_bank_bal = BankAccount.objects.aggregate(tot=Coalesce(Sum('balance'), Decimal('0'), output_field=DecimalField()))['tot']
+        total_pca_bal = PettyCashAccount.objects.aggregate(tot=Coalesce(Sum('balance'), Decimal('0'), output_field=DecimalField()))['tot']
+        combined_current_balance = Decimal(str(total_bank_bal or 0)) + Decimal(str(total_pca_bal or 0))
+
+        # Deduplicate paired internal transfers into canonical items before running balance walk
+        consumed_in_ids = set()
+        canonical_items = []
+        total_hist_net = Decimal('0.00')
+
+        for e in all_entries:
+            total_hist_net += self._balance_delta(e)
+            if e.id in consumed_in_ids:
+                continue
+
+            cf = e.custom_fields if isinstance(e.custom_fields, dict) else {}
+            party_lower = (e.party_name or '').strip().lower()
+            cat_lower = (e.category or '').strip().lower()
+            dtype_lower = (e.debit_type or '').strip().lower()
+            is_transfer = bool(
+                cf.get('is_internal_transfer')
+                or cat_lower == 'transfer'
+                or dtype_lower == 'transfer'
+                or 'internal transfer' in party_lower
+                or 'internal bank transfer' in party_lower
+                or 'internal petty cash transfer' in party_lower
+                or (e.bank_account_id and e.petty_cash_account_id)
+            )
+
+            paired_id = cf.get('paired_entry_id')
+            try:
+                paired_int = int(paired_id) if paired_id is not None else None
+            except (TypeError, ValueError):
+                paired_int = None
+
+            paired_obj = entry_by_id.get(paired_int) if paired_int else None
+            # For paired transfers, always keep the 'out' leg as canonical row (unless only 'in' leg exists)
+            if is_transfer and paired_obj and e.entry_type == 'in' and paired_obj.entry_type == 'out':
+                continue
+            if is_transfer and paired_obj and e.entry_type == 'out' and paired_obj.entry_type == 'in':
+                consumed_in_ids.add(paired_obj.id)
+                net_delta = self._balance_delta(e) + self._balance_delta(paired_obj)
+            else:
+                net_delta = self._balance_delta(e)
+
+            canonical_items.append((e, is_transfer, paired_obj, net_delta))
+
+        initial_balance = combined_current_balance - total_hist_net
+
+        prior_net = Decimal('0.00')
+        period_entries = []
+        for item in canonical_items:
+            e = item[0]
+            if start_date and e.date < start_date:
+                prior_net += item[3]
+                continue
+            if end_date and e.date > end_date:
+                continue
+            period_entries.append(item)
+
+        period_opening_balance = initial_balance + prior_net
+        running_bal = period_opening_balance
+        period_inflows = Decimal('0.00')
+        period_outflows = Decimal('0.00')
+        statement_transactions = []
+
+        for e, is_transfer, paired_obj, net_delta in period_entries:
+            amt = Decimal(str(e.amount or 0))
+            cf = e.custom_fields if isinstance(e.custom_fields, dict) else {}
+            running_bal += net_delta
+
+            is_paired_transfer = bool(is_transfer and paired_obj)
+            if is_paired_transfer:
+                from_label = self._account_label(e)
+                to_label = self._account_label(paired_obj)
+                account_name = f"{from_label} → {to_label}"
+                channel_type = 'transfer'
+                credit_val = Decimal('0.00')
+                debit_val = Decimal('0.00')
+                transfer_val = amt
+            else:
+                from_label = self._account_label(e) if e.entry_type == 'out' else ''
+                to_label = self._account_label(e) if e.entry_type == 'in' else ''
+                account_name = self._account_label(e)
+                if is_transfer:
+                    channel_type = 'transfer'
+                elif e.bank_account_id:
+                    channel_type = 'bank'
+                else:
+                    channel_type = 'petty_cash'
+
+                if e.entry_type == 'in':
+                    credit_val = amt
+                    debit_val = Decimal('0.00')
+                    if not is_transfer and (e.bank_account_id or e.approval_status == 'approved'):
+                        period_inflows += amt
+                else:
+                    credit_val = Decimal('0.00')
+                    debit_val = amt
+                    if not is_transfer:
+                        period_outflows += amt
+                transfer_val = amt if is_transfer else Decimal('0.00')
+
+            creator = e.created_by
+            created_by_name = (
+                (creator.get_full_name().strip() or creator.username)
+                if creator else (e.staff_name or 'System')
+            )
+            party_disp = (
+                e.party_name
+                or (e.customer.name if e.customer else '')
+                or (e.vendor.name if e.vendor else '')
+                or (e.labour.name if e.labour else '')
+                or 'Direct Transaction'
+            )
+
+            self_key = self._account_key(e)
+            other_key = self._account_key(paired_obj)
+            from_key = cf.get('from_account') or (self_key if e.entry_type == 'out' else other_key)
+            to_key = cf.get('to_account') or (self_key if e.entry_type == 'in' else other_key)
+            ref_prefix = 'TX-TR' if channel_type == 'transfer' else ('TX-B' if e.bank_account_id else 'TX-PC')
+
+            statement_transactions.append({
+                'id': e.id,
+                'date': str(e.date),
+                'time': str(e.time) if e.time else None,
+                'reference_number': e.reference_number or f"{ref_prefix}-{e.id:04d}",
+                'remark': e.remark or ('Fund Transfer' if is_transfer else ('Bank Transaction' if e.bank_account_id else 'Petty Cash Transaction')),
+                'party_name': party_disp,
+                'category': e.category or 'General',
+                'debit_type': e.debit_type or '',
+                'payment_mode': e.payment_mode or ('Bank Transfer' if e.bank_account_id else 'Petty Cash'),
+                'transaction_type': e.transaction_type,
+                'entry_type': 'transfer' if is_paired_transfer else e.entry_type,
+                'approval_status': e.approval_status or 'approved',
+                'is_transfer': is_transfer,
+                'paired_entry_id': paired_obj.id if paired_obj else cf.get('paired_entry_id'),
+                'from_account': from_key,
+                'to_account': to_key,
+                'channel_type': channel_type,
+                'account_name': account_name,
+                'from_account_name': from_label,
+                'to_account_name': to_label,
+                'credit': float(credit_val),
+                'debit': float(debit_val),
+                'transfer_amount': float(transfer_val),
+                'amount': float(amt),
+                'running_balance': float(running_bal),
+                'cashbook_id': e.cashbook_id,
+                'cashbook_name': e.cashbook.name if e.cashbook else ('Bank Ledger' if e.bank_account_id else 'Petty Cash'),
+                'created_by_name': created_by_name,
+            })
+
+        filtered_list = []
+        for tx in statement_transactions:
+            if channel_filter in ['bank', 'banks'] and tx['channel_type'] != 'bank':
+                continue
+            if channel_filter in ['petty_cash', 'petty'] and tx['channel_type'] != 'petty_cash':
+                continue
+            if channel_filter in ['transfer', 'transfers'] and tx['channel_type'] != 'transfer':
+                continue
+
+            if flow_type in ['in', 'credit', 'deposit'] and tx['credit'] <= 0:
+                continue
+            if flow_type in ['out', 'debit', 'withdrawal'] and tx['debit'] <= 0:
+                continue
+            if flow_type == 'transfer' and not tx['is_transfer']:
+                continue
+
+            if search:
+                s_low = search.lower()
+                matches = (
+                    s_low in (tx['remark'] or '').lower()
+                    or s_low in (tx['party_name'] or '').lower()
+                    or s_low in (tx['category'] or '').lower()
+                    or s_low in (tx['reference_number'] or '').lower()
+                    or s_low in (tx['cashbook_name'] or '').lower()
+                    or s_low in (tx['account_name'] or '').lower()
+                    or s_low in (tx['created_by_name'] or '').lower()
+                    or s_low in (tx['payment_mode'] or '').lower()
+                )
+                if not matches:
+                    continue
+            filtered_list.append(tx)
+
+        period_net = period_inflows - period_outflows
+        period_closing_balance = running_bal
+
+        return Response({
+            'account': {
+                'id': 'all',
+                'name': 'All Accounts (Banks & Petty Cash)',
+                'balance': float(combined_current_balance),
+                'currency': 'SAR',
+            },
+            'filters': {
+                'start_date': start_date_str,
+                'end_date': end_date_str,
+                'flow_type': flow_type,
+                'channel': channel_filter,
+                'search': search,
+            },
+            'summary': {
+                'initial_balance': float(initial_balance),
+                'opening_balance': float(period_opening_balance),
+                'total_credits': float(period_inflows),
+                'total_debits': float(period_outflows),
+                'net_change': float(period_net),
+                'closing_balance': float(period_closing_balance),
+                'transactions_count': len(statement_transactions),
+                'filtered_count': len(filtered_list),
+            },
+            'transactions': filtered_list,
         })

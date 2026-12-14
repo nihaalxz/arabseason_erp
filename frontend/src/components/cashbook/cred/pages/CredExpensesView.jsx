@@ -21,7 +21,7 @@ import CredCardCarousel from '../CredCardCarousel';
 import GooeyMenu from '../GooeyMenu';
 import CredSearchInput from '../CredSearchInput';
 import Money from '../Money';
-import CredChannelCell from '../CredChannelCell';
+import CredChannelCell, { getEntryChannelInfo } from '../CredChannelCell';
 import CredRowIconButton from '../CredRowIconButton';
 import { fadeFast } from '../motionTokens';
 import CredPagination from '../CredPagination';
@@ -791,7 +791,7 @@ const CredExpensesView = ({
                     {group.items.map((item) => {
                       const CategoryIcon = getCategoryIcon(item.category || item.type);
                       const expenseTime = getExpenseTime(item);
-                      const payMethod = item.payment_method || item.payment_mode || item.custom_fields?.payment_method || 'Cash';
+                      const channelInfo = getEntryChannelInfo(item);
                       const displayCategory = item.category || 'General';
                       const remarkText = (item.description && item.description.trim() !== '0')
                         ? item.description.trim()
@@ -846,7 +846,7 @@ const CredExpensesView = ({
                                 lineHeight: 1.3
                               }}>
                                 {formatDateDisplay(item.date)}{expenseTime ? `, ${expenseTime}` : ''}
-                                {payMethod ? ` · ${payMethod}` : ''}
+                                {item.vendor_name || item.custom_fields?.payee ? ` · ${item.vendor_name || item.custom_fields?.payee}` : ''}
                               </div>
                               {remarkText ? (
                                 <div style={{
@@ -861,6 +861,12 @@ const CredExpensesView = ({
                                   {remarkText}
                                 </div>
                               ) : null}
+                              <CredChannelCell
+                                channel={channelInfo.channelName}
+                                account={channelInfo.accountName}
+                                isBank={channelInfo.isBankChannel}
+                                inline={true}
+                              />
                             </div>
 
                             {/* Right: Actual Paid Amount in red + billed/due sublabel if partial + Quiet delete icon */}
@@ -965,8 +971,7 @@ const CredExpensesView = ({
                       const job = jobOrders.find(j => j.id === item.job_order);
                       const jobTitle = job?.title || item.job_order_title || (typeof item.job_order === 'object' ? item.job_order?.title : '');
                       const jobId = job?.order_id || item.job_order_number || item.job_order_id || '';
-                      const payMethod = item.payment_method || item.payment_mode || item.custom_fields?.payment_method || 'Cash';
-                      const channelAccount = item.custom_fields?.bank_account_name || item.bank_account_name || item.custom_fields?.petty_cash_account_name || item.petty_cash_account_name || '';
+                      const channelInfo = getEntryChannelInfo(item);
                       const payeeName = item.custom_fields?.payee || item.vendor_name || item.vendor?.name || item.payee || '';
                       const invoiceNum = item.custom_fields?.invoice_number || item.reference_number || '';
                       const isRecurring = item.custom_fields?.recurring && item.custom_fields.recurring !== 'No';
@@ -1102,7 +1107,11 @@ const CredExpensesView = ({
 
                           {/* Payment Channel (Reuse channel cell primitive) */}
                           <td style={{ padding: '0.75rem 0.85rem', whiteSpace: 'nowrap' }}>
-                            <CredChannelCell channel={payMethod} account={channelAccount} />
+                            <CredChannelCell
+                              channel={channelInfo.channelName}
+                              account={channelInfo.accountName}
+                              isBank={channelInfo.isBankChannel}
+                            />
                           </td>
 
                           {/* Amount (shows actual paid amount + billed/due breakdown when partial/unpaid) */}

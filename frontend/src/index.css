@@ -5433,76 +5433,400 @@ html[data-theme="dark"] .login-modal-card button[type="submit"] {
 }
 
 /* ==========================================================================
-   CASHBOOK ENTRY MODAL — Stronger Borders & Higher Text Contrast
-   Uses #cashbook-entry-form ID specificity to match dropdown 2px borders
-   over theme !important input rules in soft-fintech.css / cashbook-pill.css.
+   CASHBOOK ENTRY MODAL — Arab Season ERP Receipt Design System
+   Uses #cashbook-entry-form / .cashbook-entry-modal specificity to apply
+   1px #D4D4D8 borders, 10px radius, 44px control heights, and Inter typography.
    ========================================================================== */
+.cashbook-entry-modal.modal-container {
+  --border: #D4D4D8;
+  font-family: Inter, system-ui, sans-serif;
+  border-radius: 18px !important;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.18) !important;
+  border: 1px solid #E4E4E7 !important;
+  background: #FFFFFF !important;
+  max-height: min(94dvh, 960px) !important;
+}
+.cashbook-entry-modal .modal-body {
+  padding: 0 !important;
+  background: #FFFFFF;
+}
+.rc-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 24px;
+  background: #F0FDF4;
+  border-bottom: 1px solid #BBF7D0;
+  border-top: 4px solid #15803D;
+  flex-shrink: 0;
+}
+.rc-header.is-out {
+  background: #FEF2F2;
+  border-bottom: 1px solid #FECACA;
+  border-top: 4px solid #B91C1C;
+}
+.rc-header-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+.rc-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: #15803D;
+  color: #FFFFFF;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+.rc-header.is-out .rc-icon {
+  background: #B91C1C;
+}
+.rc-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  color: #0A0A0B;
+  line-height: 1.2;
+}
+.rc-subtitle {
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 400;
+  color: #52525B;
+}
+.rc-header-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.rc-tabs {
+  display: inline-flex;
+  gap: 4px;
+  background: #FFFFFF;
+  border: 1.5px solid #E4E4E7;
+  padding: 4px;
+  border-radius: 10px;
+}
+.rc-tab {
+  padding: 8px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #52525B;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: background 0.15s ease, color 0.15s ease;
+  white-space: nowrap;
+}
+.rc-tab:hover:not(.on) {
+  background: #F4F4F5;
+  color: #0A0A0B;
+}
+.rc-tab.on {
+  background: #15803D;
+  color: #FFFFFF;
+  font-weight: 600;
+}
+.rc-tab.on.is-out {
+  background: #B91C1C;
+  color: #FFFFFF;
+}
+.rc-close-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  border: 1px solid #D4D4D8;
+  background: #FFFFFF;
+  color: #52525B;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.rc-close-btn:hover {
+  background: #F4F4F5;
+  color: #0A0A0B;
+}
+.rc-section {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #71717A;
+}
+.rc-section::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: #E4E4E7;
+}
+.rc-chip {
+  font-family: Inter, system-ui, sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 12px;
+  border: 1px solid #D4D4D8;
+  border-radius: 999px;
+  color: #3F3F46;
+  background: #FFFFFF;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+.rc-chip:hover {
+  background: #F4F4F5;
+}
+.rc-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+.rc-pill.settled { background: #DCFCE7; color: #166534; }
+.rc-pill.partly  { background: #FFEDD5; color: #9A3412; }
+.rc-pill.advance { background: #DBEAFE; color: #1E40AF; }
+.rc-pill.credit  { background: #FEF3C7; color: #92400E; }
+
 [data-theme-scope] #cashbook-entry-form input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="file"]),
 #cashbook-entry-form input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="file"]),
 [data-theme-scope] #cashbook-entry-form textarea,
 #cashbook-entry-form textarea {
-  border: 2px solid #94a3b8 !important;
+  border: 1px solid #D4D4D8 !important;
   border-radius: 10px !important;
-  background: #ffffff !important;
-  background-color: #ffffff !important;
-  color: #090d16 !important;
-  -webkit-text-fill-color: #090d16 !important;
-  font-weight: 600 !important;
+  background: #FFFFFF !important;
+  background-color: #FFFFFF !important;
+  color: #0A0A0B !important;
+  -webkit-text-fill-color: #0A0A0B !important;
+  font-family: Inter, system-ui, sans-serif !important;
+  font-weight: 500 !important;
+  font-size: 14px !important;
+  box-shadow: none !important;
+}
+[data-theme-scope] #cashbook-entry-form input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="file"]),
+#cashbook-entry-form input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="file"]) {
+  height: 44px !important;
+  padding: 0 12px !important;
+}
+[data-theme-scope] #cashbook-entry-form textarea,
+#cashbook-entry-form textarea {
+  min-height: 64px !important;
+  height: auto !important;
+  padding: 10px 12px !important;
+}
+[data-theme-scope] #cashbook-entry-form input[readonly],
+#cashbook-entry-form input[readonly] {
+  background: #F4F4F5 !important;
+  background-color: #F4F4F5 !important;
+  color: #52525B !important;
+  -webkit-text-fill-color: #52525B !important;
+}
+[data-theme-scope] #cashbook-entry-form input.rc-amount-field,
+#cashbook-entry-form input.rc-amount-field {
+  font-size: 18px !important;
+  font-weight: 700 !important;
+}
+[data-theme-scope] #cashbook-entry-form input.rc-amount-field.is-in,
+#cashbook-entry-form input.rc-amount-field.is-in {
+  color: #15803D !important;
+  -webkit-text-fill-color: #15803D !important;
+}
+[data-theme-scope] #cashbook-entry-form input.rc-amount-field.is-out,
+#cashbook-entry-form input.rc-amount-field.is-out {
+  color: #B91C1C !important;
+  -webkit-text-fill-color: #B91C1C !important;
 }
 [data-theme-scope] #cashbook-entry-form input::placeholder,
 #cashbook-entry-form input::placeholder,
 [data-theme-scope] #cashbook-entry-form textarea::placeholder,
 #cashbook-entry-form textarea::placeholder {
-  color: #64748b !important;
-  -webkit-text-fill-color: #64748b !important;
+  color: #71717A !important;
+  -webkit-text-fill-color: #71717A !important;
   opacity: 1 !important;
-  font-weight: 500 !important;
+  font-weight: 400 !important;
   font-size: 13px !important;
 }
 [data-theme-scope] #cashbook-entry-form input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="file"]):hover:not(:disabled),
-#cashbook-entry-form input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="file"]):hover:not(:disabled) {
-  border-color: #64748b !important;
+#cashbook-entry-form input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="file"]):hover:not(:disabled),
+#cashbook-entry-form textarea:hover:not(:disabled) {
+  border-color: #A1A1AA !important;
 }
 [data-theme-scope] #cashbook-entry-form input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="file"]):focus,
 #cashbook-entry-form input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="file"]):focus,
 [data-theme-scope] #cashbook-entry-form textarea:focus,
 #cashbook-entry-form textarea:focus {
-  border: 2px solid #0f172a !important;
-  box-shadow: 0 0 0 2px rgba(15, 23, 42, 0.12) !important;
-  background: #ffffff !important;
-  background-color: #ffffff !important;
+  border: 1px solid #15803D !important;
+  box-shadow: 0 0 0 3px rgba(21, 128, 61, 0.12) !important;
+  background: #FFFFFF !important;
+  background-color: #FFFFFF !important;
 }
 #cashbook-entry-form input.cb-input-error,
 [data-theme-scope] #cashbook-entry-form input.cb-input-error {
-  border-color: #ef4444 !important;
+  border-color: #B91C1C !important;
 }
 .cashbook-entry-modal .cb-custom-select-trigger {
-  border-width: 2px !important;
+  border: 1px solid #D4D4D8 !important;
+  border-radius: 10px !important;
+  height: 44px !important;
+  min-height: 44px !important;
+  padding: 0 12px !important;
+  font-family: Inter, system-ui, sans-serif !important;
+  font-size: 14px !important;
+  font-weight: 500 !important;
+}
+.cashbook-entry-modal .rc-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 24px;
+  border-top: 1.5px solid #E4E4E7;
+  background: #FFFFFF;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+/* Dark mode support for redesigned Cashbook Entry Modal */
+[data-theme='dark'] .cashbook-entry-modal.modal-container,
+body.cb-dark-bw .cashbook-entry-modal.modal-container {
+  --border: #3f4451;
+  background: #141517 !important;
+  border: 1px solid #27272a !important;
+}
+[data-theme='dark'] .cashbook-entry-modal .modal-body,
+body.cb-dark-bw .cashbook-entry-modal .modal-body {
+  background: #141517;
+}
+[data-theme='dark'] .rc-header,
+body.cb-dark-bw .rc-header {
+  background: rgba(21, 128, 61, 0.14);
+  border-bottom-color: rgba(21, 128, 61, 0.35);
+}
+[data-theme='dark'] .rc-header.is-out,
+body.cb-dark-bw .rc-header.is-out {
+  background: rgba(185, 28, 28, 0.14);
+  border-bottom-color: rgba(185, 28, 28, 0.35);
+}
+[data-theme='dark'] .rc-title,
+body.cb-dark-bw .rc-title { color: #FFFFFF; }
+[data-theme='dark'] .rc-subtitle,
+body.cb-dark-bw .rc-subtitle { color: #A1A1AA; }
+[data-theme='dark'] .rc-tabs,
+body.cb-dark-bw .rc-tabs {
+  background: #181a1f;
+  border-color: #2e323a;
+}
+[data-theme='dark'] .rc-tab,
+body.cb-dark-bw .rc-tab { color: #A1A1AA; }
+[data-theme='dark'] .rc-tab:hover:not(.on),
+body.cb-dark-bw .rc-tab:hover:not(.on) {
+  background: #27272a;
+  color: #FFFFFF;
+}
+[data-theme='dark'] .rc-close-btn,
+body.cb-dark-bw .rc-close-btn {
+  background: #181a1f;
+  border-color: #3f4451;
+  color: #A1A1AA;
+}
+[data-theme='dark'] .rc-section::after,
+body.cb-dark-bw .rc-section::after { background: #27272a; }
+[data-theme='dark'] .rc-chip,
+body.cb-dark-bw .rc-chip {
+  background: #181a1f;
+  border-color: #3f4451;
+  color: #E4E4E7;
+}
+[data-theme='dark'] .cashbook-entry-modal .rc-footer,
+body.cb-dark-bw .cashbook-entry-modal .rc-footer {
+  background: #141517;
+  border-top-color: #27272a;
+}
+[data-theme='dark'] .cashbook-entry-modal .cb-custom-select-trigger,
+body.cb-dark-bw .cashbook-entry-modal .cb-custom-select-trigger {
+  border-color: #3f4451 !important;
 }
 [data-theme='dark'] #cashbook-entry-form input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="file"]),
 body.cb-dark-bw #cashbook-entry-form input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="file"]),
 [data-theme='dark'] [data-theme-scope] #cashbook-entry-form input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="file"]),
-body.cb-dark-bw [data-theme-scope] #cashbook-entry-form input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="file"]) {
+body.cb-dark-bw [data-theme-scope] #cashbook-entry-form input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="file"]),
+[data-theme='dark'] #cashbook-entry-form textarea,
+body.cb-dark-bw #cashbook-entry-form textarea {
   background: #181a1f !important;
   background-color: #181a1f !important;
-  border: 2px solid #475569 !important;
-  color: #ffffff !important;
-  -webkit-text-fill-color: #ffffff !important;
+  border: 1px solid #3f4451 !important;
+  color: #FFFFFF !important;
+  -webkit-text-fill-color: #FFFFFF !important;
+}
+[data-theme='dark'] #cashbook-entry-form input[readonly],
+body.cb-dark-bw #cashbook-entry-form input[readonly] {
+  background: #20232a !important;
+  background-color: #20232a !important;
+  color: #A1A1AA !important;
+  -webkit-text-fill-color: #A1A1AA !important;
 }
 [data-theme='dark'] #cashbook-entry-form input::placeholder,
 body.cb-dark-bw #cashbook-entry-form input::placeholder,
 [data-theme='dark'] [data-theme-scope] #cashbook-entry-form input::placeholder,
-body.cb-dark-bw [data-theme-scope] #cashbook-entry-form input::placeholder {
-  color: #94a3b8 !important;
-  -webkit-text-fill-color: #94a3b8 !important;
+body.cb-dark-bw [data-theme-scope] #cashbook-entry-form input::placeholder,
+[data-theme='dark'] #cashbook-entry-form textarea::placeholder,
+body.cb-dark-bw #cashbook-entry-form textarea::placeholder {
+  color: #71717A !important;
+  -webkit-text-fill-color: #71717A !important;
   opacity: 1 !important;
 }
 [data-theme='dark'] #cashbook-entry-form input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="file"]):focus,
 body.cb-dark-bw #cashbook-entry-form input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="file"]):focus,
 [data-theme='dark'] [data-theme-scope] #cashbook-entry-form input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="file"]):focus,
-body.cb-dark-bw [data-theme-scope] #cashbook-entry-form input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="file"]):focus {
+body.cb-dark-bw [data-theme-scope] #cashbook-entry-form input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="hidden"]):not([type="file"]):focus,
+[data-theme='dark'] #cashbook-entry-form textarea:focus,
+body.cb-dark-bw #cashbook-entry-form textarea:focus {
   background: #181a1f !important;
   background-color: #181a1f !important;
-  border: 2px solid #e2e8f0 !important;
-  box-shadow: 0 0 0 2px rgba(226, 232, 240, 0.16) !important;
+  border: 1px solid #4ADE80 !important;
+  box-shadow: 0 0 0 2px rgba(74, 222, 128, 0.16) !important;
+}
+@media (max-width: 768px) {
+  .rc-header {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 14px 16px;
+    gap: 12px;
+  }
+  .rc-header-right {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .rc-tabs {
+    flex: 1;
+    justify-content: space-between;
+  }
+  .rc-tab {
+    flex: 1;
+    justify-content: center;
+    padding: 7px 8px;
+    font-size: 12px;
+  }
+  .cashbook-entry-modal .rc-footer {
+    padding: 12px 16px;
+  }
 }

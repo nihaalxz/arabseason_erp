@@ -22,6 +22,10 @@ import CredSearchInput from '../CredSearchInput';
 
 import GooeyMenu from '../GooeyMenu';
 
+import CredAnimatedTabs from '../CredAnimatedTabs';
+
+import { isEntryBankSource } from '../CredChannelCell';
+
 import { usePagination, PAGE_SIZE_DESKTOP, PAGE_SIZE_MOBILE, sortNewestFirst } from '../usePagination';
 
 /**
@@ -90,6 +94,7 @@ const CredOverviewView = ({
 
   const [reportSearch, setReportSearch] = useState('');
   const [reportModeFilter, setReportModeFilter] = useState('All');
+  const [txSourceFilter, setTxSourceFilter] = useState('all'); // 'all' | 'bank' | 'petty_cash'
 
   // Active card filter: 'net_balance' | 'inflows' | 'credit_due' | 'expenses' | 'all_reports' | 'vendors' | 'salesmen' | 'labour'
 
@@ -188,6 +193,16 @@ const CredOverviewView = ({
     return cleanLatestTransactions.filter(t => t.entry_type === 'out' || t.type === 'out');
 
   }, [cleanLatestTransactions]);
+
+  const applyTxSource = (list) => {
+    if (txSourceFilter === 'bank') return list.filter(t => isEntryBankSource(t));
+    if (txSourceFilter === 'petty_cash') return list.filter(t => !isEntryBankSource(t));
+    return list;
+  };
+
+  const sourceFilteredLatest = useMemo(() => applyTxSource(cleanLatestTransactions), [cleanLatestTransactions, txSourceFilter]);
+  const sourceFilteredIn = useMemo(() => applyTxSource(cashInTransactions), [cashInTransactions, txSourceFilter]);
+  const sourceFilteredOut = useMemo(() => applyTxSource(cashOutTransactions), [cashOutTransactions, txSourceFilter]);
 
   const safeFormatAmount = (val) => {
 
@@ -288,7 +303,7 @@ const CredOverviewView = ({
 
           title: 'CASH IN TRANSACTIONS',
 
-          count: cashInTransactions.length,
+          count: sourceFilteredIn.length,
 
           viewAllText: 'view all cash in >',
 
@@ -310,7 +325,7 @@ const CredOverviewView = ({
 
           title: 'EXPENSES & CASHOUT',
 
-          count: cashOutTransactions.length,
+          count: sourceFilteredOut.length,
 
           viewAllText: 'view all cash out >',
 
@@ -464,7 +479,7 @@ const CredOverviewView = ({
 
           title: 'LATEST TRANSACTIONS',
 
-          count: cleanLatestTransactions.length,
+          count: sourceFilteredLatest.length,
 
           viewAllText: 'view all transactions >',
 
@@ -484,7 +499,7 @@ const CredOverviewView = ({
 
     }
 
-  }, [activeCard, cashInTransactions, cashOutTransactions, customersWithCreditDue, customers, vendors, salesmen, labourers, latestTransactions, filteredReportAllRows.length, onNavigate, onNavigateSection, onViewAllTransactions, onOpenReportsAll]);
+  }, [activeCard, sourceFilteredIn, sourceFilteredOut, sourceFilteredLatest, customersWithCreditDue, customers, vendors, salesmen, labourers, filteredReportAllRows.length, onNavigate, onNavigateSection, onViewAllTransactions, onOpenReportsAll]);
 
   // Formatted date headline (e.g. "OCTOBER 24, 2026")
 
@@ -514,9 +529,9 @@ const CredOverviewView = ({
 
   const activeEntriesList = useMemo(() => {
 
-    if (activeCard === 'inflows') return sortNewestFirst(cashInTransactions);
+    if (activeCard === 'inflows') return sortNewestFirst(sourceFilteredIn);
 
-    if (activeCard === 'expenses') return sortNewestFirst(cashOutTransactions);
+    if (activeCard === 'expenses') return sortNewestFirst(sourceFilteredOut);
 
     if (activeCard === 'credit_due') return customersWithCreditDue;
 
@@ -530,11 +545,11 @@ const CredOverviewView = ({
 
     if (activeCard === 'labour') return labourers;
 
-    return sortNewestFirst(cleanLatestTransactions);
+    return sortNewestFirst(sourceFilteredLatest);
 
-  }, [activeCard, cashInTransactions, cashOutTransactions, customersWithCreditDue, filteredReportAllRows, customers, vendors, salesmen, labourers, cleanLatestTransactions]);
+  }, [activeCard, sourceFilteredIn, sourceFilteredOut, customersWithCreditDue, filteredReportAllRows, customers, vendors, salesmen, labourers, sourceFilteredLatest]);
 
-  const resetKey = `${activeCard}-${reportSearch}-${reportModeFilter}`;
+  const resetKey = `${activeCard}-${reportSearch}-${reportModeFilter}-${txSourceFilter}`;
 
   const {
 
@@ -766,6 +781,10 @@ const CredOverviewView = ({
 
                 justifyContent: 'space-between', 
 
+                flexWrap: 'wrap',
+
+                gap: '10px',
+
                 marginBottom: '12px',
 
                 userSelect: 'none',
@@ -778,9 +797,22 @@ const CredOverviewView = ({
 
               <div style={{ fontSize: '11px', fontWeight: 700, letterSpacing: '0.14em', textTransform: 'uppercase', color: 'var(--text-muted, #8C8C8C)' }}>
 
-                LATEST TRANSACTIONS <span style={{ opacity: 0.7 }}>({cleanLatestTransactions.length})</span>
+                LATEST TRANSACTIONS <span style={{ opacity: 0.7 }}>({sourceFilteredLatest.length})</span>
 
               </div>
+
+              <CredAnimatedTabs
+                tabs={[
+                  { id: 'all', label: 'All' },
+                  { id: 'bank', label: 'Bank' },
+                  { id: 'petty_cash', label: 'Petty Cash' }
+                ]}
+                value={txSourceFilter}
+                onChange={setTxSourceFilter}
+                className="case-preserve"
+                layoutId="cred-overview-source-tabs-main"
+                ariaLabel="Filter overview transactions by payment source"
+              />
 
             </div>
 
@@ -824,7 +856,7 @@ const CredOverviewView = ({
 
                 <CredMobileTxList
 
-                  entries={cleanLatestTransactions.slice(0, 10)}
+                  entries={sourceFilteredLatest.slice(0, 10)}
 
                   isClickable={false}
 
@@ -842,9 +874,9 @@ const CredOverviewView = ({
 
                 <CredLedgerTable
 
-                  entries={cleanLatestTransactions.slice(0, 10)}
+                  entries={sourceFilteredLatest.slice(0, 10)}
 
-                  columns={['date', 'particulars', 'relation', 'flow', 'amount']}
+                  columns={['date', 'particulars', 'relation', 'channel', 'flow', 'amount']}
 
                   isClickable={false}
 
@@ -1129,6 +1161,10 @@ const CredOverviewView = ({
 
               justifyContent: 'space-between', 
 
+              flexWrap: 'wrap',
+
+              gap: '10px',
+
               marginBottom: '12px',
 
               userSelect: 'none',
@@ -1144,6 +1180,22 @@ const CredOverviewView = ({
               {sectionConfig.title} <span style={{ opacity: 0.7 }}>({sectionConfig.count})</span>
 
             </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              {(activeCard === 'inflows' || activeCard === 'expenses') && (
+                <CredAnimatedTabs
+                  tabs={[
+                    { id: 'all', label: 'All' },
+                    { id: 'bank', label: 'Bank' },
+                    { id: 'petty_cash', label: 'Petty Cash' }
+                  ]}
+                  value={txSourceFilter}
+                  onChange={setTxSourceFilter}
+                  className="case-preserve"
+                  layoutId="cred-overview-source-tabs-filtered"
+                  ariaLabel="Filter transactions by payment source"
+                />
+              )}
 
             {sectionConfig.viewAllText && (
 
@@ -1180,6 +1232,7 @@ const CredOverviewView = ({
               </button>
 
             )}
+            </div>
 
           </div>
 
@@ -2341,7 +2394,7 @@ const CredOverviewView = ({
 
                     entries={pageItems}
 
-                    columns={['date', 'particulars', 'relation', 'flow', 'amount']}
+                    columns={['date', 'particulars', 'relation', 'channel', 'flow', 'amount']}
 
                     isClickable={false}
 

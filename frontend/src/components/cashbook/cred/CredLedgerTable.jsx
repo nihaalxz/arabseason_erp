@@ -16,6 +16,7 @@ import {
   Coins
 } from 'lucide-react';
 import VoucherPrintBtn from '../common/VoucherPrintBtn';
+import CredChannelCell, { getEntryChannelInfo } from './CredChannelCell';
 
 /**
  * Wraps any #ID or reference in Geist Mono with preserved case
@@ -159,13 +160,17 @@ const CredLedgerTable = ({
         ? (onPrintVoucher
             ? '130px minmax(200px, 2.5fr) minmax(160px, 1.8fr) 100px 140px 44px'
             : '130px minmax(200px, 2.5fr) minmax(160px, 1.8fr) 100px 140px')
-        : (showBalance
+        : (columns.length === 6 && !showBalance
             ? (onPrintVoucher
-                ? '130px minmax(170px, 2fr) minmax(140px, 1.4fr) minmax(150px, 1.4fr) minmax(110px, 1.1fr) 90px 130px 140px 44px'
-                : '130px minmax(170px, 2fr) minmax(140px, 1.4fr) minmax(150px, 1.4fr) minmax(110px, 1.1fr) 90px 130px 140px')
-            : (onPrintVoucher
-                ? '130px minmax(190px, 2fr) minmax(150px, 1.4fr) minmax(160px, 1.4fr) minmax(120px, 1.1fr) 90px 140px 44px'
-                : '130px minmax(190px, 2fr) minmax(150px, 1.4fr) minmax(160px, 1.4fr) minmax(120px, 1.1fr) 90px 140px')));
+                ? '130px minmax(180px, 2fr) minmax(140px, 1.4fr) minmax(150px, 1.4fr) 90px 140px 44px'
+                : '130px minmax(180px, 2fr) minmax(140px, 1.4fr) minmax(150px, 1.4fr) 90px 140px')
+            : (showBalance
+                ? (onPrintVoucher
+                    ? '130px minmax(170px, 2fr) minmax(140px, 1.4fr) minmax(150px, 1.4fr) minmax(110px, 1.1fr) 90px 130px 140px 44px'
+                    : '130px minmax(170px, 2fr) minmax(140px, 1.4fr) minmax(150px, 1.4fr) minmax(110px, 1.1fr) 90px 130px 140px')
+                : (onPrintVoucher
+                    ? '130px minmax(190px, 2fr) minmax(150px, 1.4fr) minmax(160px, 1.4fr) minmax(120px, 1.1fr) 90px 140px 44px'
+                    : '130px minmax(190px, 2fr) minmax(150px, 1.4fr) minmax(160px, 1.4fr) minmax(120px, 1.1fr) 90px 140px'))));
 
   return (
     <div className="cred-ledger-table-wrap" style={style}>
@@ -265,10 +270,7 @@ const CredLedgerTable = ({
           else if (item.party_name) relationText = `payee: ${item.party_name}`;
 
           // Payment channel & account name
-          const channelName = item.payment_mode || (item.bank_account_name ? 'Bank Transfer' : 'Petty Cash');
-          const isBankChannel = Boolean(item.bank_account_name || /bank/i.test(item.payment_mode || ''));
-          const ChannelIcon = isBankChannel ? Landmark : Wallet;
-          const accountLine = item.bank_account_name || item.petty_cash_account_name || '';
+          const channelInfo = getEntryChannelInfo(item);
 
           // Image
           const imgSrc = item.attachment || item.image || item.receipt_image || item.custom_fields?.attachment || item.custom_fields?.image || null;
@@ -620,12 +622,11 @@ const CredLedgerTable = ({
 
               {/* 4. PAYMENT CHANNEL (optional) */}
               {showChannel && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
-                  <ChannelIcon size={14} style={{ color: 'var(--text-muted, #8C8C8C)', flexShrink: 0 }} />
-                  <span style={{ fontSize: '12px', color: 'var(--text, #0A0A0A)', fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {channelName}
-                  </span>
-                </div>
+                <CredChannelCell
+                  channel={channelInfo.channelName}
+                  account={channelInfo.accountName}
+                  isBank={channelInfo.isBankChannel}
+                />
               )}
 
               {/* 5. CATEGORY (optional) */}
@@ -767,10 +768,16 @@ const CredLedgerTable = ({
                 </div>
               </div>
 
-              {/* Row 3 (Bottom Row): Dedicated Description Space (wrapping naturally, no truncation) */}
-              {descriptionText && (
+              {/* Row 3 (Bottom Row): Dedicated Description Space + Payment Channel */}
+              {(descriptionText || channelInfo) && (
                 <div className="cred-mobile-card-bottom">
-                  {renderTextWithRefCode(descriptionText)}
+                  {descriptionText && <div>{renderTextWithRefCode(descriptionText)}</div>}
+                  <CredChannelCell
+                    channel={channelInfo.channelName}
+                    account={channelInfo.accountName}
+                    isBank={channelInfo.isBankChannel}
+                    inline={true}
+                  />
                 </div>
               )}
             </div>
