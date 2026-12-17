@@ -1,7 +1,7 @@
 import React from 'react'
 import { Link } from 'react-router-dom'
 import { Plus, Minus, AlertCircle, AlertTriangle, Trash2, X } from '../icons'
-import { Wallet as LucideWallet, Paperclip, ArrowLeftRight } from 'lucide-react'
+import { Wallet as LucideWallet, Paperclip } from 'lucide-react'
 import Modal from '../common/Modal'
 import DynamicCustomFields from '../common/DynamicCustomFields'
 import CashbookSelect from '../common/CashbookSelect'
@@ -11,7 +11,6 @@ import VendorCombobox from '../common/VendorCombobox'
 const CashbookEntryModal = ({
   isOpen,
   onClose,
-  onSwitchToTransfer,
   isCashStaff,
   isAdmin,
   isMobileScreen,
@@ -971,14 +970,31 @@ const CashbookEntryModal = ({
         <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
           <div>
             <div style={{
-              fontSize: '12px',
-              fontWeight: 600,
-              letterSpacing: '0.04em',
-              textTransform: 'uppercase',
-              color: mutedText,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '8px',
               marginBottom: '6px'
             }}>
-              {entryType === 'in' ? 'Receipt summary' : 'Payment summary'}
+              <span style={{
+                fontSize: '12px',
+                fontWeight: 600,
+                letterSpacing: '0.04em',
+                textTransform: 'uppercase',
+                color: mutedText
+              }}>
+                {entryType === 'in' ? 'Receipt summary' : 'Payment summary'}
+              </span>
+              {!isMobileScreen && (
+                <button
+                  type="button"
+                  className="rc-close-btn"
+                  onClick={onClose}
+                  aria-label="Close modal"
+                >
+                  <X size={18} />
+                </button>
+              )}
             </div>
             <div style={{
               fontSize: '32px',
@@ -1107,106 +1123,16 @@ const CashbookEntryModal = ({
     )
   }
 
-  const handleSwitchTab = (targetType) => {
-    if (editingEntry || isCashStaff || entryType === targetType) return
-    setEntryError('')
-    setEntryType(targetType)
-    if (targetType === 'in') {
-      if (entryFormData.vendor || entryFormData.labour || entryFormData.staff_user) {
-        setEntryFormData(prev => ({
-          ...prev,
-          party_name: '',
-          vendor: '',
-          labour: '',
-          staff_user: '',
-          staff_name: '',
-          job_order: '',
-          job_order_title: '',
-          billed_amount: ''
-        }))
-      }
-    } else {
-      if (entryFormData.customer) {
-        setEntryFormData(prev => ({
-          ...prev,
-          party_name: '',
-          customer: '',
-          job_order: '',
-          job_order_title: ''
-        }))
-      }
-    }
-  }
-
-  const customHeaderEl = (
-    <div className={`rc-header ${isOutMode ? 'is-out' : ''}`}>
-      <div className="rc-header-left">
-        <div className="rc-icon">
-          {isOutMode ? <Minus size={20} strokeWidth={2.75} /> : <Plus size={20} strokeWidth={2.75} />}
-        </div>
-        <div>
-          <h3 className="rc-title">
-            {editingEntry ? (isCashStaff ? 'Edit expense' : 'Edit transaction') : 'Add transaction'}
-          </h3>
-          <div className="rc-subtitle">
-            Record money coming in or going out
-          </div>
-        </div>
-      </div>
-
-      <div className="rc-header-right">
-        {!isCashStaff && !editingEntry && (
-          <div className="rc-tabs" role="tablist" aria-label="Transaction mode">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={entryType === 'in'}
-              className={`rc-tab ${entryType === 'in' ? 'on' : ''}`}
-              onClick={() => handleSwitchTab('in')}
-            >
-              <Plus size={13} strokeWidth={2.5} /> Receipt
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={entryType === 'out'}
-              className={`rc-tab ${entryType === 'out' ? 'on is-out' : ''}`}
-              onClick={() => handleSwitchTab('out')}
-            >
-              <Minus size={13} strokeWidth={2.5} /> Payment
-            </button>
-            {onSwitchToTransfer && (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={false}
-                className="rc-tab"
-                onClick={onSwitchToTransfer}
-              >
-                <ArrowLeftRight size={13} strokeWidth={2.2} /> Transfer
-              </button>
-            )}
-          </div>
-        )}
-        <button
-          type="button"
-          className="rc-close-btn"
-          onClick={onClose}
-          aria-label="Close modal"
-        >
-          <X size={18} />
-        </button>
-      </div>
-    </div>
-  )
-
   return (
     <Modal
       className="cred-modal-shell cashbook-entry-modal"
       isOpen={isOpen}
       onClose={onClose}
-      customHeader={customHeaderEl}
+      hideHeader={true}
       maxWidth={isMobileScreen ? '680px' : '1120px'}
+      style={{
+        borderTop: `4px solid ${accentColor}`
+      }}
       bodyStyle={{ padding: 0 }}
       footerStyle={{ padding: 0, borderTop: 'none', background: 'transparent' }}
       footer={(
@@ -1252,6 +1178,18 @@ const CashbookEntryModal = ({
             padding: isMobileScreen ? '16px' : '20px 24px 24px',
             minWidth: 0
           }}>
+            {isMobileScreen && (
+              <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '-8px' }}>
+                <button
+                  type="button"
+                  className="rc-close-btn"
+                  onClick={onClose}
+                  aria-label="Close modal"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+            )}
             {/* Row 1: DATE | REFERENCE NO. */}
             <div style={twoColGridStyle}>
               <div className="form-group" style={{ margin: 0 }}>

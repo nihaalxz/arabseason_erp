@@ -7,7 +7,7 @@ import {
 } from '../icons'
 import { 
   Pencil, CheckCircle2, Folder, ArrowDownRight, Clock, UserPlus, ArrowLeft,
-  UploadCloud, Paperclip, FileText, Eye, XCircle, RotateCcw, History
+  UploadCloud, Paperclip, FileText, Eye, RotateCcw, History
 } from 'lucide-react'
 import api from '../../api'
 import Modal from '../common/Modal'
@@ -1770,31 +1770,7 @@ export default function CashbookJobOrders({
                   >
                     <Pencil size={13} />
                   </button>
-                  {(job.status || '').toLowerCase() !== 'cancelled' ? (
-                    <button
-                      type="button"
-                      disabled={isCancellationPending(job)}
-                      title={isCancellationPending(job)
-                        ? `Cancellation awaiting approval from ${job.assigned_by_name || 'assigner'}`
-                        : (requiresCancellationApproval(job, currentUser) ? 'Request Cancellation' : 'Cancel Job Order')}
-                      aria-label="Cancel Job Order"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleCancelJob(job);
-                      }}
-                      style={{
-                        background: 'none',
-                        border: 'none',
-                        padding: 0,
-                        color: isCancellationPending(job) ? '#f59e0b' : '#ef4444',
-                        cursor: isCancellationPending(job) ? 'not-allowed' : 'pointer',
-                        display: 'inline-flex',
-                        alignItems: 'center'
-                      }}
-                    >
-                      <XCircle size={13} />
-                    </button>
-                  ) : (
+                  {(job.status || '').toLowerCase() === 'cancelled' && (
                     <button
                       type="button"
                       title="Restore Job Order"
@@ -2066,20 +2042,7 @@ export default function CashbookJobOrders({
                             <Pencil size={13} />
                           </CredRowIconButton>
 
-                          {(job.status || '').toLowerCase() !== 'cancelled' ? (
-                            <CredRowIconButton
-                              title={isCancellationPending(job)
-                                ? `Cancellation awaiting approval from ${job.assigned_by_name || 'assigner'}`
-                                : (requiresCancellationApproval(job, currentUser) ? 'Request Cancellation' : 'Cancel Job Order')}
-                              ariaLabel="Cancel Job Order"
-                              tone="danger"
-                              disabled={isCancellationPending(job)}
-                              onClick={() => handleCancelJob(job)}
-                              style={isCancellationPending(job) ? { color: '#f59e0b', cursor: 'not-allowed' } : undefined}
-                            >
-                              <XCircle size={13} />
-                            </CredRowIconButton>
-                          ) : (
+                          {(job.status || '').toLowerCase() === 'cancelled' && (
                             <CredRowIconButton
                               title="Restore Job Order"
                               ariaLabel="Restore Job Order"

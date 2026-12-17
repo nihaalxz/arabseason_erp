@@ -56,10 +56,11 @@ const CredChannelCell = ({
       <div
         className={`cred-channel-cell is-inline ${className}`}
         style={{
-          display: 'inline-flex',
-          alignItems: 'center',
+          display: 'flex',
+          alignItems: 'flex-start',
           gap: '5px',
           minWidth: 0,
+          maxWidth: '100%',
           marginTop: '4px',
           fontSize: '11.5px',
           fontWeight: 500,
@@ -70,9 +71,9 @@ const CredChannelCell = ({
         <ChannelIcon
           size={12}
           strokeWidth={1.9}
-          style={{ color: isBankChannel ? '#2563EB' : '#059669', flexShrink: 0 }}
+          style={{ color: isBankChannel ? '#2563EB' : '#059669', flexShrink: 0, marginTop: '2px' }}
         />
-        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        <span style={{ minWidth: 0, flex: '1 1 auto', whiteSpace: 'normal', overflowWrap: 'anywhere', wordBreak: 'break-word', lineHeight: 1.35 }}>
           {channelName}{account ? ` | ${account}` : ''}
         </span>
       </div>

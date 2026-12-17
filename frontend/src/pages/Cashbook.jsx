@@ -761,9 +761,13 @@ const Cashbook = ({ currentUser = null }) => {
     const username = (user.username || '').toLowerCase().trim()
     const firstName = (user.first_name || '').toLowerCase().trim()
 
-    // 1. By ID (owner / linked_user)
+    // 1. By ID (owner / primary_user / is_own_account)
     if (userId) {
-      const byId = pettyCashAccounts.filter(a => String(a.owner || a.linked_user || '') === userId)
+      const byId = pettyCashAccounts.filter(a =>
+        Boolean(a.is_own_account) ||
+        String(a.owner || a.linked_user || '') === userId ||
+        String(a.primary_user || '') === userId
+      )
       if (byId.length > 0) return byId
     }
 
@@ -13316,9 +13320,9 @@ const Cashbook = ({ currentUser = null }) => {
             isMobile={isMobileScreen}
             kpi={credHomeKpi}
             transactions={credHomeKpi.filteredTransactions}
-            banks={banks}
-            accounts={[...banks, ...pettyCashAccounts]}
-            pettyCashAccounts={pettyCashAccounts}
+            banks={[]}
+            accounts={userPettyCashAccounts}
+            pettyCashAccounts={userPettyCashAccounts}
             duration={duration}
             onDurationChange={(d) => setDuration(d)}
             searchQuery={searchQuery}
@@ -13713,9 +13717,9 @@ const Cashbook = ({ currentUser = null }) => {
             isMobile={isMobileScreen}
             kpi={credHomeKpi}
             transactions={credHomeKpi.filteredTransactions}
-            banks={banks}
-            accounts={[...banks, ...pettyCashAccounts]}
-            pettyCashAccounts={pettyCashAccounts}
+            banks={[]}
+            accounts={userPettyCashAccounts}
+            pettyCashAccounts={userPettyCashAccounts}
             duration={duration}
             onDurationChange={(d) => setDuration(d)}
             searchQuery={searchQuery}
@@ -18678,7 +18682,6 @@ const Cashbook = ({ currentUser = null }) => {
       <CashbookEntryModal
         isOpen={isEntryModalOpen}
         onClose={() => { setIsEntryModalOpen(false); setIsAddingLabourer(false); }}
-        onSwitchToTransfer={() => { setIsEntryModalOpen(false); setIsAddingLabourer(false); handleOpenTransferModal(); }}
         isCashStaff={isCashStaff}
         isAdmin={isAdmin}
         isMobileScreen={isMobileScreen}

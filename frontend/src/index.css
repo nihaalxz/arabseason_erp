@@ -5442,7 +5442,7 @@ html[data-theme="dark"] .login-modal-card button[type="submit"] {
   font-family: Inter, system-ui, sans-serif;
   border-radius: 18px !important;
   box-shadow: 0 20px 50px rgba(15, 23, 42, 0.18) !important;
-  border: 1px solid #E4E4E7 !important;
+  border: 1px solid #E4E4E7;
   background: #FFFFFF !important;
   max-height: min(94dvh, 960px) !important;
 }

@@ -19,7 +19,10 @@ import {
   Paperclip,
   ExternalLink,
   Store,
-  History
+  History,
+  XCircle,
+  RotateCcw,
+  CheckCircle2
 } from 'lucide-react'
 import api from '../api'
 import { CredAnimatedTabs } from '../components/cashbook/cred/CredAnimatedTabs'
@@ -31,7 +34,13 @@ import SkeletonLoader from '../components/common/SkeletonLoader'
 import Modal from '../components/common/Modal'
 import AppShell from '../components/cashbook/cred/AppShell'
 import { useTheme } from '../contexts/ThemeContext'
-import { showError } from '../utils/swal'
+import { showError, showSuccess, showWarning, showConfirm } from '../utils/swal'
+import {
+  requiresCancellationApproval,
+  isCancellationPending,
+  canRespondToCancellation,
+  getCancelConfirmConfig
+} from '../utils/jobCancellation'
 
 const JobOrderModal = lazy(() => import('../components/jobs/JobOrderModal'))
 const JobOrderDetailModal = lazy(() => import('../components/jobs/JobOrderDetailModal'))
@@ -108,6 +117,7 @@ export default function JobOrderDetail({ currentUser = null }) {
   const [loading, setLoading] = useState(true)
   const [details, setDetails] = useState(null)
   const [pdfBusy, setPdfBusy] = useState(false)
+  const [cancelBusy, setCancelBusy] = useState(false)
   const [editModalOpen, setEditModalOpen] = useState(false)
   const [pdfPreviewOpen, setPdfPreviewOpen] = useState(false)
   const [fullJobForEdit, setFullJobForEdit] = useState(null)
@@ -212,6 +222,107 @@ export default function JobOrderDetail({ currentUser = null }) {
         const res = await api.get(`job-orders/${id}/`)
         if (res.data) setFullJobForEdit(res.data)
       } catch (e) {}
+    }
+  }
+
+  const handleCancelJob = async (targetJob = null) => {
+    const activeJob = targetJob || fullJobForEdit || job
+    if (!activeJob || !activeJob.id) return
+    if (isCancellationPending(activeJob)) {
+      showWarning(`Cancellation request is already awaiting approval from ${activeJob.assigned_by_name || 'the assigner'}.`)
+      return
+    }
+    const cfg = getCancelConfirmConfig(activeJob, resolvedUser)
+    const confirmed = await showConfirm({
+      title: cfg.title,
+      text: cfg.text,
+      confirmButtonText: cfg.confirmButtonText,
+      isDangerous: true,
+      allowPermanent: false
+    })
+    if (!confirmed) return
+    try {
+      setCancelBusy(true)
+      const res = await api.post(`job-orders/${activeJob.id}/cancel-job/`)
+      showSuccess(res.data?.message || (cfg.isRequest
+        ? `Cancellation request sent to ${activeJob.assigned_by_name || 'the assigner'} for approval.`
+        : `Job Order ${activeJob.order_id || `#${activeJob.id}`} has been cancelled.`))
+      await fetchData()
+    } catch (err) {
+      const errorMsg = err.response?.data?.error || err.response?.data?.detail || err.response?.data?.message || 'Failed to cancel job order.'
+      showError('Cancellation Failed', errorMsg)
+    } finally {
+      setCancelBusy(false)
+    }
+  }
+
+  const handleApproveCancellation = async (targetJob = null) => {
+    const activeJob = targetJob || fullJobForEdit || job
+    if (!activeJob || !activeJob.id) return
+    const orderRef = activeJob.order_id || `#${activeJob.id}`
+    const confirmed = await showConfirm({
+      title: 'Accept Cancellation Request?',
+      text: `Accept the cancellation request for Job Order ${orderRef}? This will mark it as Cancelled.`,
+      confirmButtonText: 'Yes, Accept Cancellation',
+      isDangerous: true,
+      allowPermanent: false
+    })
+    if (!confirmed) return
+    try {
+      setCancelBusy(true)
+      const res = await api.post(`job-orders/${activeJob.id}/approve-cancellation/`)
+      showSuccess(res.data?.message || `Cancellation accepted. Job Order ${orderRef} is now Cancelled.`)
+      await fetchData()
+    } catch (err) {
+      showError('Approval Failed', err.response?.data?.error || err.response?.data?.detail || 'Failed to accept cancellation request.')
+    } finally {
+      setCancelBusy(false)
+    }
+  }
+
+  const handleRejectCancellation = async (targetJob = null) => {
+    const activeJob = targetJob || fullJobForEdit || job
+    if (!activeJob || !activeJob.id) return
+    const orderRef = activeJob.order_id || `#${activeJob.id}`
+    const confirmed = await showConfirm({
+      title: 'Reject Cancellation Request?',
+      text: `Reject the cancellation request for Job Order ${orderRef} and keep it active?`,
+      confirmButtonText: 'Yes, Reject Request'
+    })
+    if (!confirmed) return
+    try {
+      setCancelBusy(true)
+      const res = await api.post(`job-orders/${activeJob.id}/reject-cancellation/`)
+      showSuccess(res.data?.message || `Cancellation request rejected for Job Order ${orderRef}.`)
+      await fetchData()
+    } catch (err) {
+      showError('Rejection Failed', err.response?.data?.error || err.response?.data?.detail || 'Failed to reject cancellation request.')
+    } finally {
+      setCancelBusy(false)
+    }
+  }
+
+  const handleRestoreJob = async (targetJob = null) => {
+    const activeJob = targetJob || fullJobForEdit || job
+    if (!activeJob || !activeJob.id) return
+    const confirmed = await showConfirm({
+      title: 'Restore Job Order?',
+      text: `Are you sure you want to restore Job Order ${activeJob.order_id || `#${activeJob.id}`} back to active status?`,
+      confirmButtonText: 'Yes, Restore Job',
+      isDangerous: false,
+      allowPermanent: false
+    })
+    if (!confirmed) return
+    try {
+      setCancelBusy(true)
+      await api.post(`job-orders/${activeJob.id}/restore-job/`)
+      showSuccess(`Job Order ${activeJob.order_id || `#${activeJob.id}`} restored to active status.`)
+      await fetchData()
+    } catch (err) {
+      const errorMsg = err.response?.data?.error || err.response?.data?.detail || err.response?.data?.message || 'Failed to restore job order.'
+      showError('Restore Failed', errorMsg)
+    } finally {
+      setCancelBusy(false)
     }
   }
 
@@ -529,6 +640,80 @@ export default function JobOrderDetail({ currentUser = null }) {
           <PageHeaderButton icon={Edit3} label="Edit Job Order" onClick={handleOpenEdit} style={isMobile ? { width: '100%', justifyContent: 'center', minWidth: 0 } : undefined} />
           <PageHeaderButton icon={Printer} label="Print" onClick={() => setPdfPreviewOpen(true)} style={isMobile ? { width: '100%', justifyContent: 'center', minWidth: 0 } : undefined} />
           <PageHeaderButton icon={Download} label={pdfBusy ? 'Generating...' : 'Download PDF'} onClick={() => handlePdfAction('download')} disabled={pdfBusy} variant="primary" style={isMobile ? { width: '100%', justifyContent: 'center', minWidth: 0 } : undefined} />
+          {canRespondToCancellation(job, resolvedUser) && (
+            <>
+              <PageHeaderButton
+                icon={CheckCircle2}
+                label="Accept Cancel"
+                onClick={() => handleApproveCancellation(job)}
+                disabled={cancelBusy}
+                style={{
+                  background: isDarkMode ? 'rgba(220, 38, 38, 0.2)' : '#fef2f2',
+                  color: '#dc2626',
+                  border: '1px solid rgba(220, 38, 38, 0.35)',
+                  ...(isMobile ? { width: '100%', justifyContent: 'center', minWidth: 0 } : {})
+                }}
+              />
+              <PageHeaderButton
+                icon={XCircle}
+                label="Reject Cancel"
+                onClick={() => handleRejectCancellation(job)}
+                disabled={cancelBusy}
+                style={{
+                  background: isDarkMode ? 'rgba(255, 255, 255, 0.08)' : '#f8fafc',
+                  color: isDarkMode ? '#e2e8f0' : '#334155',
+                  border: `1px solid ${isDarkMode ? '#334155' : '#cbd5e1'}`,
+                  ...(isMobile ? { width: '100%', justifyContent: 'center', minWidth: 0 } : {})
+                }}
+              />
+            </>
+          )}
+          {statusLower !== 'cancelled' && !isCancellationPending(job) && (
+            <PageHeaderButton
+              icon={XCircle}
+              label={cancelBusy ? 'Cancelling...' : (requiresCancellationApproval(job, resolvedUser) ? 'Request Cancel' : 'Cancel Job Order')}
+              onClick={() => handleCancelJob(job)}
+              disabled={cancelBusy}
+              title={requiresCancellationApproval(job, resolvedUser)
+                ? `Request cancellation from ${job.assigned_by_name || 'the assigner'}`
+                : 'Cancel this job order'}
+              style={{
+                background: isDarkMode ? 'rgba(239, 68, 68, 0.14)' : '#fef2f2',
+                color: isDarkMode ? '#f87171' : '#dc2626',
+                border: isDarkMode ? '1px solid rgba(239, 68, 68, 0.35)' : '1px solid #fecaca',
+                ...(isMobile ? { width: '100%', justifyContent: 'center', minWidth: 0, gridColumn: 'span 2' } : {})
+              }}
+            />
+          )}
+          {statusLower !== 'cancelled' && isCancellationPending(job) && (
+            <PageHeaderButton
+              icon={XCircle}
+              label="Cancel Requested"
+              disabled={true}
+              title={`Cancellation awaiting approval from ${job.assigned_by_name || 'the assigner'}`}
+              style={{
+                background: isDarkMode ? 'rgba(245, 158, 11, 0.14)' : '#fffbeb',
+                color: '#d97706',
+                border: '1px solid #fcd34d',
+                cursor: 'not-allowed',
+                ...(isMobile ? { width: '100%', justifyContent: 'center', minWidth: 0, gridColumn: 'span 2' } : {})
+              }}
+            />
+          )}
+          {statusLower === 'cancelled' && (
+            <PageHeaderButton
+              icon={RotateCcw}
+              label={cancelBusy ? 'Restoring...' : 'Restore Job'}
+              onClick={() => handleRestoreJob(job)}
+              disabled={cancelBusy}
+              style={{
+                background: isDarkMode ? 'rgba(16, 185, 129, 0.16)' : '#f0fdf4',
+                color: '#10b981',
+                border: '1px solid rgba(16, 185, 129, 0.35)',
+                ...(isMobile ? { width: '100%', justifyContent: 'center', minWidth: 0, gridColumn: 'span 2' } : {})
+              }}
+            />
+          )}
         </div>
       </div>
 
@@ -695,243 +880,80 @@ export default function JobOrderDetail({ currentUser = null }) {
             </div>
           </div>
 
-          {/* 2-Column Overview Grid: Linked Vendors + Contract Details */}
-          <div style={{ display: 'grid', gridTemplateColumns: isMobile ? 'minmax(0, 1fr)' : 'repeat(2, minmax(0, 1fr))', gap: isMobile ? '14px' : '18px', alignItems: 'stretch' }}>
-            {/* Linked Vendors Preview Card */}
-            <div style={{ ...cardStyle, display: 'flex', flexDirection: 'column', height: '100%' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-                <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text, #0A0A0A)' }}>
-                  Linked Vendors ({vendors.length})
+          {/* Job Order Metadata & Notes */}
+          <div style={{ ...cardStyle, display: 'flex', flexDirection: 'column' }}>
+            <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text, #0A0A0A)', marginBottom: '14px' }}>
+              Job Order Metadata & Notes
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? 'repeat(2, minmax(0, 1fr))' : 'repeat(3, minmax(0, 1fr))', columnGap: '16px', rowGap: '14px', fontSize: '13px', alignItems: 'start' }}>
+              <div>
+                <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)' }}>Customer</div>
+                <div style={{ fontWeight: 500, marginTop: '4px', minHeight: '20px', display: 'flex', alignItems: 'center' }}>
+                  {job.customer ? (
+                    <Link to={`/accounting/customers/${job.customer}`} style={{ color: 'var(--text, #0A0A0A)', textDecoration: 'underline' }}>
+                      {job.customer_name}
+                    </Link>
+                  ) : '—'}
                 </div>
-                {vendors.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => handleTabChange('vendors')}
-                    style={{ background: 'none', border: 'none', fontSize: '12px', fontWeight: 500, color: 'var(--primary, #2563eb)', cursor: 'pointer', padding: 0 }}
-                  >
-                    View all
-                  </button>
-                )}
               </div>
-              {vendors.length === 0 ? (
-                <div style={{
-                  flex: 1,
-                  minHeight: '110px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  textAlign: 'center',
-                  fontSize: '13px',
-                  color: 'var(--text-muted, #8C8C8C)',
-                  padding: '1.25rem',
-                  borderRadius: '12px',
-                  border: '1px dashed var(--border, #E4E4E4)',
-                  background: isDarkMode ? 'rgba(255,255,255,0.015)' : '#FAFAFA',
-                }}>
-                  No vendors linked to this job order yet.
+              <div>
+                <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)' }}>Status</div>
+                <div style={{ marginTop: '4px', minHeight: '20px', display: 'flex', alignItems: 'center' }}>
+                  <CredStatus tone={STATUS_TONE_MAP[statusLower] || 'muted'} label={job.status || 'Pending'} />
                 </div>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                  {vendors.slice(0, 5).map((v) => (
-                    <div
-                      key={v.id}
+              </div>
+              <div>
+                <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)' }}>Created By</div>
+                <div style={{ fontWeight: 500, marginTop: '4px' }}>{job.created_by_name || '—'}</div>
+              </div>
+              <div>
+                <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)' }}>Accepted Date</div>
+                <div style={{ fontWeight: 500, marginTop: '4px' }}>{formatDate(job.accepted_at)}</div>
+              </div>
+              <div>
+                <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)' }}>Invoice Number</div>
+                <div style={{ fontWeight: 500, marginTop: '4px' }}>{job.invoice_number || '—'}</div>
+              </div>
+              <div>
+                <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)' }}>Quotation Number</div>
+                <div style={{ fontWeight: 500, marginTop: '4px' }}>{job.quotation_number || '—'}</div>
+              </div>
+            </div>
+
+            {job.description && (
+              <div style={{ marginTop: '14px', paddingTop: '12px', borderTop: '1px solid var(--border, #EFEFEF)' }}>
+                <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)', marginBottom: '4px' }}>Description</div>
+                <div style={{ fontSize: '13px', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>{job.description}</div>
+              </div>
+            )}
+
+            {attachments.length > 0 && (
+              <div style={{ marginTop: '14px', paddingTop: '12px', borderTop: '1px solid var(--border, #EFEFEF)' }}>
+                <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)', marginBottom: '8px' }}>Attachments ({attachments.length})</div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                  {attachments.map((att) => (
+                    <button
+                      key={att.id}
+                      type="button"
+                      onClick={() => handleOpenAttachment(att)}
                       style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
+                        display: 'inline-flex',
                         alignItems: 'center',
-                        padding: '10px 12px',
-                        borderRadius: '12px',
-                        border: '1px solid var(--border, #EFEFEF)',
-                        background: isDarkMode ? 'rgba(255,255,255,0.02)' : '#FAFAFA',
+                        gap: '6px',
+                        padding: '6px 10px',
+                        borderRadius: '8px',
+                        border: '1px solid var(--border, #E4E4E4)',
+                        background: isDarkMode ? 'rgba(255,255,255,0.03)' : '#F8FAFC',
+                        color: 'var(--text, #0A0A0A)',
+                        fontSize: '12px',
+                        cursor: 'pointer',
                       }}
                     >
-                      <div style={{ minWidth: 0 }}>
-                        <Link
-                          to={`/accounting/vendors/${v.id}`}
-                          style={{ fontSize: '13.5px', fontWeight: 600, color: 'var(--text, #0A0A0A)', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
-                        >
-                          <Building2 size={13} />
-                          <span>{v.name}</span>
-                        </Link>
-                        <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)', marginTop: '2px' }}>
-                          {v.company_name || v.business_group || `${v.entries_count} ${v.entries_count === 1 ? 'entry' : 'entries'}`}
-                        </div>
-                      </div>
-                      <div style={{ textAlign: 'right', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
-                        <div style={{ fontSize: '13px', fontWeight: 600 }}>{formatCurrency(v.total_billed)} billed</div>
-                        <div style={{ fontSize: '11.5px', color: v.balance_due > 0 ? '#ef4444' : '#10b981' }}>
-                          {v.balance_due > 0 ? `Due ${formatCurrency(v.balance_due)}` : `Paid ${formatCurrency(v.total_paid)}`}
-                        </div>
-                      </div>
-                    </div>
+                      <Paperclip size={12} />
+                      <span>{att.name}</span>
+                    </button>
                   ))}
                 </div>
-              )}
-            </div>
-
-            {/* Job Order Metadata & Scope Card */}
-            <div style={{ ...cardStyle, display: 'flex', flexDirection: 'column', height: '100%' }}>
-              <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text, #0A0A0A)', marginBottom: '14px' }}>
-                Job Order Metadata & Notes
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', columnGap: '16px', rowGap: '14px', fontSize: '13px', alignItems: 'start' }}>
-                <div>
-                  <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)' }}>Customer</div>
-                  <div style={{ fontWeight: 500, marginTop: '4px', minHeight: '20px', display: 'flex', alignItems: 'center' }}>
-                    {job.customer ? (
-                      <Link to={`/accounting/customers/${job.customer}`} style={{ color: 'var(--text, #0A0A0A)', textDecoration: 'underline' }}>
-                        {job.customer_name}
-                      </Link>
-                    ) : '—'}
-                  </div>
-                </div>
-                <div>
-                  <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)' }}>Status</div>
-                  <div style={{ marginTop: '4px', minHeight: '20px', display: 'flex', alignItems: 'center' }}>
-                    <CredStatus tone={STATUS_TONE_MAP[statusLower] || 'muted'} label={job.status || 'Pending'} />
-                  </div>
-                </div>
-                <div>
-                  <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)' }}>Created By</div>
-                  <div style={{ fontWeight: 500, marginTop: '4px' }}>{job.created_by_name || '—'}</div>
-                </div>
-                <div>
-                  <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)' }}>Accepted Date</div>
-                  <div style={{ fontWeight: 500, marginTop: '4px' }}>{formatDate(job.accepted_at)}</div>
-                </div>
-                <div>
-                  <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)' }}>Invoice Number</div>
-                  <div style={{ fontWeight: 500, marginTop: '4px' }}>{job.invoice_number || '—'}</div>
-                </div>
-                <div>
-                  <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)' }}>Quotation Number</div>
-                  <div style={{ fontWeight: 500, marginTop: '4px' }}>{job.quotation_number || '—'}</div>
-                </div>
-              </div>
-
-              {job.description && (
-                <div style={{ marginTop: '14px', paddingTop: '12px', borderTop: '1px solid var(--border, #EFEFEF)' }}>
-                  <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)', marginBottom: '4px' }}>Description</div>
-                  <div style={{ fontSize: '13px', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>{job.description}</div>
-                </div>
-              )}
-
-              {attachments.length > 0 && (
-                <div style={{ marginTop: '14px', paddingTop: '12px', borderTop: '1px solid var(--border, #EFEFEF)' }}>
-                  <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)', marginBottom: '8px' }}>Attachments ({attachments.length})</div>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-                    {attachments.map((att) => (
-                      <button
-                        key={att.id}
-                        type="button"
-                        onClick={() => handleOpenAttachment(att)}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '6px',
-                          padding: '6px 10px',
-                          borderRadius: '8px',
-                          border: '1px solid var(--border, #E4E4E4)',
-                          background: isDarkMode ? 'rgba(255,255,255,0.03)' : '#F8FAFC',
-                          color: 'var(--text, #0A0A0A)',
-                          fontSize: '12px',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <Paperclip size={12} />
-                        <span>{att.name}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Recent Expenses Preview */}
-          <div style={tableContainerStyle}>
-            <div style={{ padding: '16px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border, #E4E4E4)' }}>
-              <div style={{ fontSize: '14px', fontWeight: 600 }}>Recent Expenses Under This Job Order</div>
-              {expenses.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => handleTabChange('expenses')}
-                  style={{ background: 'none', border: 'none', fontSize: '12px', fontWeight: 500, color: 'var(--primary, #2563eb)', cursor: 'pointer', padding: 0 }}
-                >
-                  View all ({expenses.length})
-                </button>
-              )}
-            </div>
-            {expenses.length === 0 ? (
-              <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted, #8C8C8C)', fontSize: '13px' }}>
-                No expenses recorded for this job order yet.
-              </div>
-            ) : isMobile ? (
-              <div>
-                {expenses.slice(0, 6).map((item) => (
-                  <div key={item.id} style={mobileRowCardStyle}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '10px' }}>
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: '13.5px', fontWeight: 600 }}>{item.type}{item.category ? ` · ${item.category}` : ''}</div>
-                        <div style={{ fontSize: '12px', color: 'var(--text-muted, #8C8C8C)', marginTop: '2px' }}>
-                          {formatDate(item.date)}
-                          {item.vendor_id && (
-                            <> · <Link to={`/accounting/vendors/${item.vendor_id}`} style={{ color: 'var(--text, #0A0A0A)', fontWeight: 500, textDecoration: 'underline' }}>{item.vendor_name}</Link></>
-                          )}
-                        </div>
-                      </div>
-                      <div style={{ textAlign: 'right', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
-                        <div style={{ fontSize: '13.5px', fontWeight: 600 }}>{formatCurrency(item.billed_amount)}</div>
-                        <div style={{ fontSize: '11.5px', color: item.due_amount > 0 ? '#ef4444' : '#10b981' }}>
-                          {item.due_amount > 0 ? `Due ${formatCurrency(item.due_amount)}` : `Paid ${formatCurrency(item.paid_amount)}`}
-                        </div>
-                      </div>
-                    </div>
-                    {item.description && (
-                      <div style={{ fontSize: '12.5px', color: 'var(--text-muted, #6B7280)' }}>{item.description}</div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-                  <thead>
-                    <tr>
-                      <th style={thStyle}>Date</th>
-                      <th style={thStyle}>Type & Category</th>
-                      <th style={thStyle}>Vendor</th>
-                      <th style={thStyle}>Description</th>
-                      <th style={{ ...thStyle, textAlign: 'right' }}>Billed</th>
-                      <th style={{ ...thStyle, textAlign: 'right' }}>Paid</th>
-                      <th style={{ ...thStyle, textAlign: 'right' }}>Due</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {expenses.slice(0, 6).map((item) => (
-                      <tr key={item.id}>
-                        <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}>{formatDate(item.date)}</td>
-                        <td style={tdStyle}>
-                          <div style={{ fontWeight: 500 }}>{item.type}</div>
-                          {item.category && <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)' }}>{item.category}</div>}
-                        </td>
-                        <td style={tdStyle}>
-                          {item.vendor_id ? (
-                            <Link to={`/accounting/vendors/${item.vendor_id}`} style={{ color: 'var(--text, #0A0A0A)', fontWeight: 500, textDecoration: 'underline' }}>
-                              {item.vendor_name}
-                            </Link>
-                          ) : (
-                            <span style={{ color: 'var(--text-muted, #8C8C8C)' }}>—</span>
-                          )}
-                        </td>
-                        <td style={tdStyle}>{item.description || '—'}</td>
-                        <td style={{ ...tdStyle, textAlign: 'right', fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{formatCurrency(item.billed_amount)}</td>
-                        <td style={{ ...tdStyle, textAlign: 'right', color: '#10b981', fontVariantNumeric: 'tabular-nums' }}>{formatCurrency(item.paid_amount)}</td>
-                        <td style={{ ...tdStyle, textAlign: 'right', color: item.due_amount > 0 ? '#ef4444' : 'var(--text-muted, #8C8C8C)', fontVariantNumeric: 'tabular-nums' }}>{formatCurrency(item.due_amount)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
               </div>
             )}
           </div>
@@ -1264,6 +1286,22 @@ export default function JobOrderDetail({ currentUser = null }) {
             onEditOrder={() => {
               setPdfPreviewOpen(false)
               handleOpenEdit()
+            }}
+            onCancelOrder={(target) => {
+              setPdfPreviewOpen(false)
+              handleCancelJob(target)
+            }}
+            onApproveCancellation={(target) => {
+              setPdfPreviewOpen(false)
+              handleApproveCancellation(target)
+            }}
+            onRejectCancellation={(target) => {
+              setPdfPreviewOpen(false)
+              handleRejectCancellation(target)
+            }}
+            onRestoreOrder={(target) => {
+              setPdfPreviewOpen(false)
+              handleRestoreJob(target)
             }}
           />
         </Suspense>
