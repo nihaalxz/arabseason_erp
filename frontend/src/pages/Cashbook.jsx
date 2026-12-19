@@ -13320,8 +13320,8 @@ const Cashbook = ({ currentUser = null }) => {
             isMobile={isMobileScreen}
             kpi={credHomeKpi}
             transactions={credHomeKpi.filteredTransactions}
-            banks={[]}
-            accounts={userPettyCashAccounts}
+            banks={isCashStaff ? [] : banks}
+            accounts={isCashStaff ? userPettyCashAccounts : [...banks, ...userPettyCashAccounts]}
             pettyCashAccounts={userPettyCashAccounts}
             duration={duration}
             onDurationChange={(d) => setDuration(d)}
@@ -13717,8 +13717,8 @@ const Cashbook = ({ currentUser = null }) => {
             isMobile={isMobileScreen}
             kpi={credHomeKpi}
             transactions={credHomeKpi.filteredTransactions}
-            banks={[]}
-            accounts={userPettyCashAccounts}
+            banks={isCashStaff ? [] : banks}
+            accounts={isCashStaff ? userPettyCashAccounts : [...banks, ...userPettyCashAccounts]}
             pettyCashAccounts={userPettyCashAccounts}
             duration={duration}
             onDurationChange={(d) => setDuration(d)}

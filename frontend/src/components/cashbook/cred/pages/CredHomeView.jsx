@@ -23,6 +23,7 @@ import {
   ChevronDown, 
   Check, 
   Wallet, 
+  Landmark, 
   Users, 
   User, 
   Building2, 
@@ -91,13 +92,20 @@ const CredHomeView = ({
     }
   }, [searchParams]);
 
-  // Table payment type & own petty cash account filters: 'all' | 'customer' | 'vendor' | 'labour' | 'job_order' | 'expense' | 'my_history'
+  // Table payment type, source & account filters
   const [paymentTypeFilter, setPaymentTypeFilter] = useState('all');
+  const [paymentSourceFilter, setPaymentSourceFilter] = useState(() => (isCashStaff ? 'petty_cash' : 'all')); // 'petty_cash' | 'bank' | 'all'
   const [paymentAccountFilter, setPaymentAccountFilter] = useState('all'); // 'all' | '<account_id>'
   const [isPaymentDropdownOpen, setIsPaymentDropdownOpen] = useState(false);
   const [myHistoryTotal, setMyHistoryTotal] = useState(0);
   const [myHistoryRefreshTick, setMyHistoryRefreshTick] = useState(0);
   const [showNetBreakdown, setShowNetBreakdown] = useState(false);
+
+  const bankAccountsList = useMemo(() => {
+    if (isCashStaff) return [];
+    if (Array.isArray(banks) && banks.length > 0) return banks;
+    return (accounts || []).filter(a => a && a.bank_name !== undefined);
+  }, [banks, accounts, isCashStaff]);
 
   const pettyAccountsList = useMemo(() => {
     if (Array.isArray(pettyCashAccounts) && pettyCashAccounts.length > 0) return pettyCashAccounts;
@@ -144,6 +152,7 @@ const CredHomeView = ({
     cardFilter !== null || 
     duration !== 'all' || 
     paymentTypeFilter !== 'all' || 
+    (!isCashStaff && paymentSourceFilter !== 'all') ||
     paymentAccountFilter !== 'all' ||
     (searchQuery && searchQuery.trim().length > 0)
   );
@@ -151,6 +160,7 @@ const CredHomeView = ({
   const handleClearAllFilters = () => {
     setCardFilter(null);
     setPaymentTypeFilter('all');
+    setPaymentSourceFilter(isCashStaff ? 'petty_cash' : 'all');
     setPaymentAccountFilter('all');
     if (onDurationChange) onDurationChange('all');
     if (onSearchChange) onSearchChange('');
@@ -176,29 +186,47 @@ const CredHomeView = ({
     return false;
   };
 
-  // Base ledger entries strictly scoped to the user's own petty cash account(s) & Payment Entity filter
+  // Base ledger entries scoped to the user's own petty cash account(s) + Banks (never other users' petty cash)
   const sourceAndEntityEntries = useMemo(() => {
     const myPettyIds = new Set(pettyAccountsList.map((p) => String(p.id)));
     const myPettyNames = new Set(pettyAccountsList.map((p) => (p.name || '').trim().toLowerCase()).filter(Boolean));
 
-    let list = (transactions || []).filter((e) => {
-      if (isTransferFund(e) || isBankSourceEntry(e)) return false;
+    const isOwnPettyEntry = (e) => {
+      if (!e || isBankSourceEntry(e)) return false;
       if (myPettyIds.size === 0) return false;
       const ePcaId = e.petty_cash_account ? String(e.petty_cash_account) : '';
       const ePcaName = (e.petty_cash_account_name || '').trim().toLowerCase();
       if (ePcaId && myPettyIds.has(ePcaId)) return true;
       if (!ePcaId && ePcaName && myPettyNames.has(ePcaName)) return true;
       return false;
-    });
+    };
 
-    // Optional single-account filter when user owns multiple petty cash accounts
-    if (paymentAccountFilter !== 'all') {
-      const selectedPetty = pettyAccountsList.find(p => String(p.id) === String(paymentAccountFilter));
-      const pettyNameLow = (selectedPetty?.name || '').trim().toLowerCase();
-      list = list.filter(e =>
-        String(e.petty_cash_account || '') === String(paymentAccountFilter) ||
-        (pettyNameLow && (e.petty_cash_account_name || '').trim().toLowerCase() === pettyNameLow)
-      );
+    const effectiveSource = isCashStaff ? 'petty_cash' : paymentSourceFilter;
+    let list = (transactions || []).filter((e) => !isTransferFund(e));
+
+    if (effectiveSource === 'petty_cash') {
+      list = list.filter(isOwnPettyEntry);
+      if (paymentAccountFilter !== 'all') {
+        const selectedPetty = pettyAccountsList.find(p => String(p.id) === String(paymentAccountFilter));
+        const pettyNameLow = (selectedPetty?.name || '').trim().toLowerCase();
+        list = list.filter(e =>
+          String(e.petty_cash_account || '') === String(paymentAccountFilter) ||
+          (pettyNameLow && (e.petty_cash_account_name || '').trim().toLowerCase() === pettyNameLow)
+        );
+      }
+    } else if (effectiveSource === 'bank') {
+      list = list.filter(e => isBankSourceEntry(e));
+      if (paymentAccountFilter !== 'all') {
+        const selectedBank = bankAccountsList.find(b => String(b.id) === String(paymentAccountFilter));
+        const bankNameLow = (selectedBank?.bank_name || '').trim().toLowerCase();
+        list = list.filter(e =>
+          String(e.bank_account || '') === String(paymentAccountFilter) ||
+          (bankNameLow && (e.bank_account_name || '').trim().toLowerCase() === bankNameLow)
+        );
+      }
+    } else {
+      // 'all': our petty cash transactions + Bank transactions (excluding other staff petty cash)
+      list = list.filter(e => isOwnPettyEntry(e) || isBankSourceEntry(e));
     }
 
     // Payment Entity dropdown filter (Task 1)
@@ -215,32 +243,62 @@ const CredHomeView = ({
     }
 
     return list;
-  }, [transactions, paymentAccountFilter, paymentTypeFilter, pettyAccountsList]);
+  }, [transactions, isCashStaff, paymentSourceFilter, paymentAccountFilter, paymentTypeFilter, pettyAccountsList, bankAccountsList]);
 
-  // Compute live Petty Cash Balance across the user's own petty cash account(s)
-  const { pettyCashBalanceNum, pettyCashBalanceFormatted, selectedPettyLabel } = useMemo(() => {
-    if (paymentAccountFilter !== 'all') {
-      const sel = pettyAccountsList.find(p => String(p.id) === String(paymentAccountFilter));
-      const bal = parseFloat(sel?.balance ?? sel?.current_balance ?? 0) || 0;
-      return {
-        pettyCashBalanceNum: bal,
-        pettyCashBalanceFormatted: formatKpiMoney(bal),
-        selectedPettyLabel: sel?.name || 'our petty cash'
-      };
-    }
-    const bal = pettyAccountsList.reduce(
-      (acc, p) => acc + (parseFloat(p?.balance ?? p?.current_balance ?? 0) || 0),
+  // Compute live Net Balance for active source & account selection (our petty cash + banks)
+  const { netBalanceNum, netBalanceFormatted, netBalanceLabel } = useMemo(() => {
+    const effectiveSource = isCashStaff ? 'petty_cash' : paymentSourceFilter;
+    const sumAccounts = (arr) => (arr || []).reduce(
+      (acc, item) => acc + (parseFloat(item?.balance ?? item?.current_balance ?? 0) || 0),
       0
     );
-    const label = pettyAccountsList.length === 1
-      ? (pettyAccountsList[0].name || 'our petty cash')
-      : (pettyAccountsList.length > 1 ? `our petty cash (${pettyAccountsList.length})` : 'our petty cash');
+
+    if (effectiveSource === 'petty_cash') {
+      if (paymentAccountFilter !== 'all') {
+        const sel = pettyAccountsList.find(p => String(p.id) === String(paymentAccountFilter));
+        const bal = parseFloat(sel?.balance ?? sel?.current_balance ?? 0) || 0;
+        return {
+          netBalanceNum: bal,
+          netBalanceFormatted: formatKpiMoney(bal),
+          netBalanceLabel: sel?.name || 'our petty cash'
+        };
+      }
+      const bal = sumAccounts(pettyAccountsList);
+      const label = pettyAccountsList.length === 1
+        ? (pettyAccountsList[0].name || 'our petty cash')
+        : (pettyAccountsList.length > 1 ? `our petty cash (${pettyAccountsList.length})` : 'our petty cash');
+      return {
+        netBalanceNum: bal,
+        netBalanceFormatted: formatKpiMoney(bal),
+        netBalanceLabel: label
+      };
+    }
+
+    if (effectiveSource === 'bank') {
+      if (paymentAccountFilter !== 'all') {
+        const sel = bankAccountsList.find(b => String(b.id) === String(paymentAccountFilter));
+        const bal = parseFloat(sel?.balance ?? sel?.current_balance ?? 0) || 0;
+        return {
+          netBalanceNum: bal,
+          netBalanceFormatted: formatKpiMoney(bal),
+          netBalanceLabel: sel?.bank_name || sel?.name || 'bank balance'
+        };
+      }
+      const bal = sumAccounts(bankAccountsList);
+      return {
+        netBalanceNum: bal,
+        netBalanceFormatted: formatKpiMoney(bal),
+        netBalanceLabel: bankAccountsList.length === 1 ? (bankAccountsList[0].bank_name || 'bank') : `all banks (${bankAccountsList.length})`
+      };
+    }
+
+    const bal = sumAccounts(pettyAccountsList) + sumAccounts(bankAccountsList);
     return {
-      pettyCashBalanceNum: bal,
-      pettyCashBalanceFormatted: formatKpiMoney(bal),
-      selectedPettyLabel: label
+      netBalanceNum: bal,
+      netBalanceFormatted: formatKpiMoney(bal),
+      netBalanceLabel: bankAccountsList.length > 0 ? 'petty cash & banks' : 'our petty cash'
     };
-  }, [pettyAccountsList, paymentAccountFilter]);
+  }, [isCashStaff, paymentSourceFilter, paymentAccountFilter, pettyAccountsList, bankAccountsList]);
 
   // Recalculate KPI cards dynamically for active filters (source, account, entity type, date, search)
   const {
@@ -337,7 +395,7 @@ const CredHomeView = ({
   }, [entriesWithBalance]);
 
   // Pagination for cash ledger
-  const resetKey = `${cardFilter}_${paymentTypeFilter}_${paymentAccountFilter}_${duration}_${searchQuery}_${selectedScope}`;
+  const resetKey = `${cardFilter}_${paymentTypeFilter}_${paymentSourceFilter}_${paymentAccountFilter}_${duration}_${searchQuery}_${selectedScope}`;
   const {
     pageItems,
     page,
@@ -359,21 +417,39 @@ const CredHomeView = ({
     { value: 'my_history', id: 'my_history', label: 'my history', icon: History },
   ], []);
 
-  // Account options strictly scoped to the logged-in user's own Petty Cash accounts
+  // Account options scoped to Bank accounts or the logged-in user's own Petty Cash accounts
   const sourceAccountOptions = useMemo(() => {
-    if (pettyAccountsList.length === 0) return [];
-    const items = pettyAccountsList.map((p) => ({
-      id: String(p.id),
-      value: String(p.id),
-      label: p.name || p.holder_name || `Petty Cash #${p.id}`,
-      icon: Wallet
-    }));
-    if (pettyAccountsList.length === 1) return items;
-    return [
-      { id: 'all', value: 'all', label: 'All Petty Cash', icon: Wallet },
-      ...items
-    ];
-  }, [pettyAccountsList]);
+    const effectiveSource = isCashStaff ? 'petty_cash' : paymentSourceFilter;
+    if (effectiveSource === 'bank') {
+      if (bankAccountsList.length === 0) return [];
+      const items = bankAccountsList.map((b) => ({
+        id: String(b.id),
+        value: String(b.id),
+        label: b.bank_name || b.name || `Bank #${b.id}`,
+        icon: Landmark
+      }));
+      if (items.length === 1) return items;
+      return [
+        { id: 'all', value: 'all', label: 'All Banks', icon: Landmark },
+        ...items
+      ];
+    }
+    if (effectiveSource === 'petty_cash') {
+      if (pettyAccountsList.length === 0) return [];
+      const items = pettyAccountsList.map((p) => ({
+        id: String(p.id),
+        value: String(p.id),
+        label: p.name || p.holder_name || `Petty Cash #${p.id}`,
+        icon: Wallet
+      }));
+      if (items.length === 1) return items;
+      return [
+        { id: 'all', value: 'all', label: 'All Petty Cash', icon: Wallet },
+        ...items
+      ];
+    }
+    return [];
+  }, [isCashStaff, paymentSourceFilter, bankAccountsList, pettyAccountsList]);
 
   const handleExportLedgerCSV = () => {
     const listToExport = entriesWithBalance && entriesWithBalance.length > 0 ? entriesWithBalance : tableEntries;
@@ -427,8 +503,9 @@ const CredHomeView = ({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    const accSuffix = paymentAccountFilter !== 'all' ? `_pca_${paymentAccountFilter}` : '';
-    const filterSuffix = `${accSuffix}${paymentTypeFilter !== 'all' ? `_${paymentTypeFilter}` : (cardFilter ? `_${cardFilter}` : '')}`;
+    const srcSuffix = !isCashStaff && paymentSourceFilter !== 'all' ? `_${paymentSourceFilter}` : '';
+    const accSuffix = paymentAccountFilter !== 'all' ? `_${paymentAccountFilter}` : '';
+    const filterSuffix = `${srcSuffix}${accSuffix}${paymentTypeFilter !== 'all' ? `_${paymentTypeFilter}` : (cardFilter ? `_${cardFilter}` : '')}`;
     link.setAttribute('download', `Cash_Ledger${filterSuffix}_${new Date().toISOString().split('T')[0]}.csv`);
     document.body.appendChild(link);
     link.click();
@@ -470,13 +547,13 @@ const CredHomeView = ({
         desktopGridColumns="repeat(4, 1fr)"
         style={{ marginBottom: '24px' }}
       >
-        {/* Card 1: Net Balance (Our Petty Cash Balance) */}
+        {/* Card 1: Net Balance (Our Petty Cash / Banks) */}
         <MoneyCard
-          icon={Wallet}
+          icon={(!isCashStaff && paymentSourceFilter === 'bank') ? Landmark : Wallet}
           label="NET BALANCE"
-          value={pettyCashBalanceFormatted}
-          variant={pettyCashBalanceNum >= 0 ? 'default' : 'danger'}
-          caption={selectedPettyLabel}
+          value={netBalanceFormatted}
+          variant={netBalanceNum >= 0 ? 'default' : 'danger'}
+          caption={netBalanceLabel}
           isActive={showNetBreakdown || cardFilter === null}
           onClick={() => handleCardClick('all')}
         />
@@ -517,8 +594,8 @@ const CredHomeView = ({
 
       <NetBalanceBreakdownCard
         isOpen={showNetBreakdown}
-        title={`Net Balance (${selectedPettyLabel})`}
-        netBalance={pettyCashBalanceNum}
+        title={`Net Balance (${netBalanceLabel})`}
+        netBalance={netBalanceNum}
         totalIn={cashInNum}
         totalOut={cashOutNum}
         openingLabel="Opening & Transfers"
@@ -552,21 +629,44 @@ const CredHomeView = ({
             ariaLabel="Filter payment category"
           />
 
-          {paymentTypeFilter !== 'my_history' && sourceAccountOptions.length > 0 && (
-            <GooeyMenu
-              id="cred-ledger-own-petty-cash"
-              value={pettyAccountsList.length === 1 ? String(pettyAccountsList[0].id) : paymentAccountFilter}
-              onSelect={(opt) => {
-                if (pettyAccountsList.length > 1) {
-                  setPaymentAccountFilter(opt.value || opt.id || 'all');
-                }
-              }}
-              options={sourceAccountOptions}
-              width={isMobile ? 210 : 230}
-              pillHeight={40}
-              className="case-preserve"
-              ariaLabel="Our petty cash account"
-            />
+          {paymentTypeFilter !== 'my_history' && (
+            <>
+              {!isCashStaff && bankAccountsList.length > 0 && (
+                <CredAnimatedTabs
+                  tabs={[
+                    { id: 'petty_cash', label: 'Petty Cash' },
+                    { id: 'bank', label: 'Bank' },
+                    { id: 'all', label: 'All' }
+                  ]}
+                  value={paymentSourceFilter}
+                  onChange={(nextSrc) => {
+                    setPaymentSourceFilter(nextSrc);
+                    setPaymentAccountFilter('all');
+                  }}
+                  className="case-preserve"
+                  layoutId="cred-ledger-source-tabs"
+                  ariaLabel="Filter payment source"
+                />
+              )}
+
+              {sourceAccountOptions.length > 0 && (
+                <GooeyMenu
+                  key={`cred-ledger-source-account-${paymentSourceFilter}`}
+                  id={`cred-ledger-source-account-${paymentSourceFilter}`}
+                  value={sourceAccountOptions.length === 1 ? sourceAccountOptions[0].value : paymentAccountFilter}
+                  onSelect={(opt) => {
+                    if (sourceAccountOptions.length > 1) {
+                      setPaymentAccountFilter(opt.value || opt.id || 'all');
+                    }
+                  }}
+                  options={sourceAccountOptions}
+                  width={isMobile ? 210 : 230}
+                  pillHeight={40}
+                  className="case-preserve"
+                  ariaLabel={`Filter by ${paymentSourceFilter === 'bank' ? 'bank account' : 'petty cash account'}`}
+                />
+              )}
+            </>
           )}
         </div>
 
