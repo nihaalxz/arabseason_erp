@@ -16,7 +16,7 @@ import {
   Coins
 } from 'lucide-react';
 import VoucherPrintBtn from '../common/VoucherPrintBtn';
-import CredChannelCell, { getEntryChannelInfo } from './CredChannelCell';
+import CredChannelCell, { getEntryChannelInfo, buildCleanCardDescription } from './CredChannelCell';
 
 /**
  * Wraps any #ID or reference in Geist Mono with preserved case
@@ -522,21 +522,8 @@ const CredLedgerTable = ({
             relationLines.push(`labour: ${item.labour_name || item.staff_name || ''}`);
           }
 
-          // Mobile description / particulars text
-          const descParts = [];
-          if (relationLines.length > 0) {
-            descParts.push(...relationLines);
-          }
-          if (item.remark && item.remark !== title && !relationLines.some(r => r.toLowerCase().includes(String(item.remark).toLowerCase()))) {
-            descParts.push(item.remark);
-          }
-          if (item.reference_number && item.reference_number !== title && !descParts.some(d => d.includes(item.reference_number))) {
-            descParts.push(`ref: ${formatJobRef(item.reference_number)}`);
-          }
-          if (item.category && item.category !== title && !descParts.some(d => d.toLowerCase().includes(String(item.category).toLowerCase()))) {
-            descParts.push(item.category);
-          }
-          const descriptionText = descParts.length > 0 ? descParts.join('  ·  ') : (subtitle || item.category || '');
+          // Clean mobile description without duplicate titles/refs/noise
+          const descriptionText = buildCleanCardDescription(item, title);
 
           return (
             <div 

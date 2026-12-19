@@ -39,6 +39,7 @@ import CredPagination from '../CredPagination';
 import CredCardCarousel from '../CredCardCarousel';
 import MoneyCard from '../MoneyCard';
 import Money from '../Money';
+import NetBalanceBreakdownCard from '../NetBalanceBreakdownCard';
 import { usePagination, PAGE_SIZE_DESKTOP, PAGE_SIZE_MOBILE, sortNewestFirst, formatJobRef } from '../usePagination';
 import ExportTablePdfBtn from '../../common/ExportTablePdfBtn';
 import VoucherPrintBtn from '../../common/VoucherPrintBtn';
@@ -102,6 +103,7 @@ const CredAccountsView = ({
   const isAllTab = accountsFilterTab === 'all';
   const isBanksTab = !isCashStaff && accountsFilterTab === 'banks';
   const isPettyCashTab = accountsFilterTab === 'petty_cash';
+  const [showClosingBreakdown, setShowClosingBreakdown] = useState(false);
 
   const activeAccObj = isAllTab
     ? { id: 'all', name: 'All Accounts (Banks & Petty Cash)' }
@@ -446,13 +448,28 @@ const CredAccountsView = ({
       {/* ── 4. 3 KPI CARDS DECK ── */}
       <CredCardCarousel
         isMobile={isMobile}
-        activeId={statementFlowFilter}
+        activeId={showClosingBreakdown ? 'closing' : statementFlowFilter}
         desktopGridColumns="repeat(3, 1fr)"
         style={{
           marginBottom: isMobile ? '16px' : '20px'
         }}
       >
-        {/* Card 1: Cash In / Received */}
+        {/* Card 1: Closing / Net Balance */}
+        <MoneyCard
+          icon={TrendingUp}
+          label="CLOSING BALANCE"
+          value={summary.closing_balance}
+          caption={`Net balance · ${summary.transactions_count || transactionsList.length} entries`}
+          isActive={showClosingBreakdown}
+          onClick={() => {
+            onFlowFilterChange?.('all');
+            setShowClosingBreakdown((prev) => !prev);
+          }}
+          iconBg={isDarkMode ? 'rgba(255, 255, 255, 0.06)' : '#f1f5f9'}
+          iconColor={isDarkMode ? '#ffffff' : '#0f172a'}
+        />
+
+        {/* Card 2: Cash In / Received */}
         <MoneyCard
           icon={ArrowUpRight}
           label="TOTAL CASH IN"
@@ -461,6 +478,7 @@ const CredAccountsView = ({
           caption="Total received"
           isActive={isInActive}
           onClick={() => {
+            setShowClosingBreakdown(false);
             const next = statementFlowFilter === 'in' ? 'all' : 'in';
             onFlowFilterChange?.(next);
           }}
@@ -477,25 +495,25 @@ const CredAccountsView = ({
           caption="Total spent"
           isActive={isOutActive}
           onClick={() => {
+            setShowClosingBreakdown(false);
             const next = statementFlowFilter === 'out' ? 'all' : 'out';
             onFlowFilterChange?.(next);
           }}
           iconBg={isDarkMode ? 'rgba(220, 38, 38, 0.12)' : '#fee2e2'}
           iconColor="#dc2626"
         />
-
-        {/* Card 4: Closing Balance */}
-        <MoneyCard
-          icon={TrendingUp}
-          label="CLOSING BALANCE"
-          value={summary.closing_balance}
-          caption={`${summary.transactions_count || transactionsList.length} entries`}
-          isActive={false}
-          onClick={() => onFlowFilterChange?.('all')}
-          iconBg={isDarkMode ? 'rgba(255, 255, 255, 0.06)' : '#f1f5f9'}
-          iconColor={isDarkMode ? '#ffffff' : '#0f172a'}
-        />
       </CredCardCarousel>
+
+      <NetBalanceBreakdownCard
+        isOpen={showClosingBreakdown}
+        title="Net Balance (Closing)"
+        netBalance={summary.closing_balance}
+        totalIn={summary.total_credits}
+        totalOut={summary.total_debits}
+        openingOrAdjustment={summary.opening_balance}
+        openingLabel="Opening Balance"
+        onClose={() => setShowClosingBreakdown(false)}
+      />
 
       {/* ── 5. SEARCH & PERIOD TOOLBAR ── */}
       <div style={{
@@ -664,17 +682,37 @@ const CredAccountsView = ({
                 ? Landmark
                 : Wallet;
 
-              const title = tx.party_name || tx.remark || (isCredit ? 'Deposit / Cash In' : 'Disbursement / Cash Out');
+              const rawParty = String(tx.party_name || '').trim();
+              const rawRemark = String(tx.remark || '').trim();
+              const title = rawParty || rawRemark || (isCredit ? 'Deposit / Cash In' : 'Disbursement / Cash Out');
+              const titleLow = title.toLowerCase();
 
               const descParts = [];
-              if (isAllTab && tx.account_name) descParts.push(tx.account_name);
-              if (isAllTab && tx.created_by_name) descParts.push(`by ${tx.created_by_name}`);
-              if (tx.party_name && tx.party_name !== title) descParts.push(tx.party_name);
-              if (tx.remark && tx.remark !== title && !descParts.includes(tx.remark)) descParts.push(tx.remark);
-              if (tx.category && tx.category !== 'General' && !descParts.includes(tx.category)) descParts.push(tx.category);
-              if (tx.reference_number) descParts.push(`ref: ${tx.reference_number}`);
-              if (!isAllTab && tx.cashbook_name) descParts.push(`via: ${tx.cashbook_name}`);
-              const descriptionText = descParts.join('  ·  ');
+              const pushPart = (val) => {
+                const s = String(val || '').trim();
+                if (!s) return;
+                const low = s.toLowerCase();
+                if (low === titleLow) return;
+                if (descParts.some((p) => {
+                  const pLow = p.toLowerCase();
+                  return pLow === low || pLow.includes(low) || low.includes(pLow);
+                })) return;
+                descParts.push(s);
+              };
+
+              if (isAllTab && tx.account_name) {
+                pushPart(tx.account_name);
+              }
+              if (rawRemark && !(isPureTransfer && tx.account_name && /transfer from/i.test(rawRemark))) {
+                pushPart(rawRemark);
+              }
+              if (descParts.length === 0 || (isAllTab && descParts.length === 1 && tx.account_name)) {
+                const catName = String(tx.category || '').trim();
+                if (catName && !['general', 'transfer'].includes(catName.toLowerCase())) {
+                  pushPart(catName);
+                }
+              }
+              const descriptionText = descParts.join(' · ');
 
               return (
                 <div 

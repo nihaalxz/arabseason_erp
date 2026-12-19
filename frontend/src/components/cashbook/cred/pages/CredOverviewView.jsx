@@ -24,6 +24,8 @@ import GooeyMenu from '../GooeyMenu';
 
 import CredAnimatedTabs from '../CredAnimatedTabs';
 
+import NetBalanceBreakdownCard from '../NetBalanceBreakdownCard';
+
 import { isEntryBankSource } from '../CredChannelCell';
 
 import { usePagination, PAGE_SIZE_DESKTOP, PAGE_SIZE_MOBILE, sortNewestFirst } from '../usePagination';
@@ -95,6 +97,7 @@ const CredOverviewView = ({
   const [reportSearch, setReportSearch] = useState('');
   const [reportModeFilter, setReportModeFilter] = useState('All');
   const [txSourceFilter, setTxSourceFilter] = useState('all'); // 'all' | 'bank' | 'petty_cash'
+  const [showNetBalanceBreakdown, setShowNetBalanceBreakdown] = useState(false);
 
   // Active card filter: 'net_balance' | 'inflows' | 'credit_due' | 'expenses' | 'all_reports' | 'vendors' | 'salesmen' | 'labour'
 
@@ -122,9 +125,29 @@ const CredOverviewView = ({
 
   });
 
-  // Clicking a card switches the table content; clicking active card again returns to default (net balance)
+  // Clicking a card switches the table content; clicking Net Balance toggles its calculation breakdown
 
   const handleCardClick = (cardKey) => {
+
+    if (cardKey === 'net_balance') {
+
+      if (activeCard === 'net_balance') {
+
+        setShowNetBalanceBreakdown((prev) => !prev);
+
+      } else {
+
+        setActiveCard('net_balance');
+
+        setShowNetBalanceBreakdown(true);
+
+      }
+
+      return;
+
+    }
+
+    setShowNetBalanceBreakdown(false);
 
     if (activeCard === cardKey) {
 
@@ -371,7 +394,7 @@ const CredOverviewView = ({
 
           count: filteredReportAllRows.length,
 
-          viewAllText: 'open /reports?tab=all >',
+          viewAllText: null,
 
           ariaLabel: 'open financial reports all tab',
 
@@ -761,6 +784,16 @@ const CredOverviewView = ({
 
       </CredCardCarousel>
 
+      <NetBalanceBreakdownCard
+        isOpen={showNetBalanceBreakdown}
+        title="Net Balance"
+        netBalance={netBalance}
+        totalIn={totalInflows}
+        totalOut={totalExpenses}
+        openingLabel="Opening & Reserves"
+        onClose={() => setShowNetBalanceBreakdown(false)}
+      />
+
       {/* Task 3 & 4: Section Header Row with Uppercase Label + Count & "View All >" link */}
 
       {activeCard === 'net_balance' ? (
@@ -803,9 +836,9 @@ const CredOverviewView = ({
 
               <CredAnimatedTabs
                 tabs={[
-                  { id: 'all', label: 'All' },
+                  { id: 'petty_cash', label: 'Petty Cash' },
                   { id: 'bank', label: 'Bank' },
-                  { id: 'petty_cash', label: 'Petty Cash' }
+                  { id: 'all', label: 'All' }
                 ]}
                 value={txSourceFilter}
                 onChange={setTxSourceFilter}
@@ -1185,9 +1218,9 @@ const CredOverviewView = ({
               {(activeCard === 'inflows' || activeCard === 'expenses') && (
                 <CredAnimatedTabs
                   tabs={[
-                    { id: 'all', label: 'All' },
+                    { id: 'petty_cash', label: 'Petty Cash' },
                     { id: 'bank', label: 'Bank' },
-                    { id: 'petty_cash', label: 'Petty Cash' }
+                    { id: 'all', label: 'All' }
                   ]}
                   value={txSourceFilter}
                   onChange={setTxSourceFilter}

@@ -20,7 +20,7 @@ import {
   Coins
 } from 'lucide-react';
 import VoucherPrintBtn from '../common/VoucherPrintBtn';
-import CredChannelCell, { getEntryChannelInfo } from './CredChannelCell';
+import CredChannelCell, { getEntryChannelInfo, buildCleanCardDescription } from './CredChannelCell';
 
 /**
  * Single mobile transaction card (shared across Home & Dashboard)
@@ -57,39 +57,9 @@ export const CredMobileTxCard = ({
 
   // Title / Entity Name
   const title = item.party_name || item.party || item.customer_name || item.vendor_name || item.remark || (isCredit ? 'Cash In' : isDebit ? 'Cash Out' : 'Transfer');
-  const subtitle = item.remark || item.reference_number || item.category || 'Ledger transaction';
 
-  // Relation / Entity lines
-  const relationLines = [];
-  if (item.customer_name || item.customer || isCust) {
-    relationLines.push(`customer: ${item.customer_name || item.party_name || 'Client'}`);
-  }
-  if (item.job_order_title || item.job_order_number || item.job_order || isJob) {
-    const jobNum = item.job_order_number ? formatJobRef(item.job_order_number) : '';
-    relationLines.push(`job: ${jobNum ? `${jobNum} ` : ''}${item.job_order_title || ''}`);
-  }
-  if (item.vendor_name || item.vendor || isVend) {
-    relationLines.push(`vendor: ${item.vendor_name || item.party_name || ''}`);
-  }
-  if (item.labour_name || item.staff_name || isLabour) {
-    relationLines.push(`labour: ${item.labour_name || item.staff_name || ''}`);
-  }
-
-  // Mobile description / particulars text
-  const descParts = [];
-  if (relationLines.length > 0) {
-    descParts.push(...relationLines);
-  }
-  if (item.remark && item.remark !== title && !relationLines.some(r => r.toLowerCase().includes(String(item.remark).toLowerCase()))) {
-    descParts.push(item.remark);
-  }
-  if (item.reference_number && item.reference_number !== title && !descParts.some(d => d.includes(item.reference_number))) {
-    descParts.push(`ref: ${formatJobRef(item.reference_number)}`);
-  }
-  if (item.category && item.category !== title && !descParts.some(d => d.toLowerCase().includes(String(item.category).toLowerCase()))) {
-    descParts.push(item.category);
-  }
-  const descriptionText = descParts.length > 0 ? descParts.join('  ·  ') : (subtitle || item.category || '');
+  // Clean, concise description without duplicate titles/refs/noise
+  const descriptionText = buildCleanCardDescription(item, title);
 
   // Thumbnail image & Payment Channel
   const imgSrc = item.attachment || item.image || item.receipt_image || item.custom_fields?.attachment || item.custom_fields?.image || null;

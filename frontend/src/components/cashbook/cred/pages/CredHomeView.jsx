@@ -12,6 +12,7 @@ import CredCardCarousel from '../CredCardCarousel';
 import CredPagination from '../CredPagination';
 import CredMobileTxList from '../CredMobileTxList';
 import CredMyHistoryView from './CredMyHistoryView';
+import NetBalanceBreakdownCard from '../NetBalanceBreakdownCard';
 import { showWarning, showSuccess } from '../../../../utils/swal';
 import { usePagination, PAGE_SIZE_DESKTOP, PAGE_SIZE_MOBILE, sortNewestFirst } from '../usePagination';
 import { 
@@ -96,6 +97,7 @@ const CredHomeView = ({
   const [isPaymentDropdownOpen, setIsPaymentDropdownOpen] = useState(false);
   const [myHistoryTotal, setMyHistoryTotal] = useState(0);
   const [myHistoryRefreshTick, setMyHistoryRefreshTick] = useState(0);
+  const [showNetBreakdown, setShowNetBreakdown] = useState(false);
 
   const pettyAccountsList = useMemo(() => {
     if (Array.isArray(pettyCashAccounts) && pettyCashAccounts.length > 0) return pettyCashAccounts;
@@ -116,6 +118,11 @@ const CredHomeView = ({
 
   // Handle card click with URL sync (Task 4)
   const handleCardClick = (filterType) => {
+    if (filterType === 'all') {
+      setShowNetBreakdown((prev) => !prev);
+    } else {
+      setShowNetBreakdown(false);
+    }
     let nextFilter = null;
     if (filterType !== 'all') {
       nextFilter = cardFilter === filterType ? null : filterType;
@@ -210,9 +217,35 @@ const CredHomeView = ({
     return list;
   }, [transactions, paymentAccountFilter, paymentTypeFilter, pettyAccountsList]);
 
+  // Compute live Petty Cash Balance across the user's own petty cash account(s)
+  const { pettyCashBalanceNum, pettyCashBalanceFormatted, selectedPettyLabel } = useMemo(() => {
+    if (paymentAccountFilter !== 'all') {
+      const sel = pettyAccountsList.find(p => String(p.id) === String(paymentAccountFilter));
+      const bal = parseFloat(sel?.balance ?? sel?.current_balance ?? 0) || 0;
+      return {
+        pettyCashBalanceNum: bal,
+        pettyCashBalanceFormatted: formatKpiMoney(bal),
+        selectedPettyLabel: sel?.name || 'our petty cash'
+      };
+    }
+    const bal = pettyAccountsList.reduce(
+      (acc, p) => acc + (parseFloat(p?.balance ?? p?.current_balance ?? 0) || 0),
+      0
+    );
+    const label = pettyAccountsList.length === 1
+      ? (pettyAccountsList[0].name || 'our petty cash')
+      : (pettyAccountsList.length > 1 ? `our petty cash (${pettyAccountsList.length})` : 'our petty cash');
+    return {
+      pettyCashBalanceNum: bal,
+      pettyCashBalanceFormatted: formatKpiMoney(bal),
+      selectedPettyLabel: label
+    };
+  }, [pettyAccountsList, paymentAccountFilter]);
+
   // Recalculate KPI cards dynamically for active filters (source, account, entity type, date, search)
   const {
-    totalFlow,
+    cashInNum,
+    cashOutNum,
     cashIn,
     cashOut,
     netFlow,
@@ -235,7 +268,8 @@ const CredHomeView = ({
       }
     });
     return {
-      totalFlow: formatKpiMoney(inSum + outSum),
+      cashInNum: inSum,
+      cashOutNum: outSum,
       cashIn: formatKpiMoney(inSum),
       cashOut: formatKpiMoney(outSum),
       netFlow: formatKpiMoney(inSum - outSum),
@@ -436,13 +470,14 @@ const CredHomeView = ({
         desktopGridColumns="repeat(4, 1fr)"
         style={{ marginBottom: '24px' }}
       >
-        {/* Card 1: Total Ledger Flow */}
+        {/* Card 1: Net Balance (Our Petty Cash Balance) */}
         <MoneyCard
-          icon={Coins}
-          label="TOTAL LEDGER FLOW"
-          value={totalFlow}
-          caption={`${entriesCount} ${entriesCount === 1 ? 'entry' : 'entries'} recorded`}
-          isActive={cardFilter === null}
+          icon={Wallet}
+          label="NET BALANCE"
+          value={pettyCashBalanceFormatted}
+          variant={pettyCashBalanceNum >= 0 ? 'default' : 'danger'}
+          caption={selectedPettyLabel}
+          isActive={showNetBreakdown || cardFilter === null}
           onClick={() => handleCardClick('all')}
         />
 
@@ -479,6 +514,16 @@ const CredHomeView = ({
           onClick={() => handleCardClick('net')}
         />
       </CredCardCarousel>
+
+      <NetBalanceBreakdownCard
+        isOpen={showNetBreakdown}
+        title={`Net Balance (${selectedPettyLabel})`}
+        netBalance={pettyCashBalanceNum}
+        totalIn={cashInNum}
+        totalOut={cashOutNum}
+        openingLabel="Opening & Transfers"
+        onClose={() => setShowNetBreakdown(false)}
+      />
 
       {/* 3. TOOLBAR DIRECTLY ABOVE TABLE (TASK 2: TWO ROWS) */}
       {/* ROW 1: [all payments v] [All | Bank | Petty Cash] [Account v] on left ........ [search] on right (~300px) */}

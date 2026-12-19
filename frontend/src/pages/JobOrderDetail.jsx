@@ -18,7 +18,6 @@ import {
   Calendar,
   Paperclip,
   ExternalLink,
-  Store,
   History,
   XCircle,
   RotateCcw,
@@ -790,19 +789,6 @@ export default function JobOrderDetail({ currentUser = null }) {
           </div>
           <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)', marginTop: '8px' }}>
             {collectionPct.toFixed(0)}% of job value collected
-          </div>
-        </div>
-
-        <div style={{ ...cardStyle, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gridColumn: isMobile ? 'span 2' : 'auto' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-            <span style={{ fontSize: '12px', fontWeight: 500, color: 'var(--text-muted, #8C8C8C)' }}>Linked Vendors</span>
-            <Store size={15} style={{ color: 'var(--text-muted, #8C8C8C)' }} />
-          </div>
-          <div style={{ fontSize: 'clamp(17px, 1.5vw, 23px)', lineHeight: 1.25, fontWeight: 600, color: 'var(--text, #0A0A0A)', letterSpacing: '-0.02em', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-            {vendors.length}
-          </div>
-          <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)', marginTop: '8px' }}>
-            {expenses.length} total cost {expenses.length === 1 ? 'entry' : 'entries'}
           </div>
         </div>
       </div>
