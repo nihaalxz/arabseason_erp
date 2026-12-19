@@ -510,8 +510,7 @@ const CredAccountsView = ({
         netBalance={summary.closing_balance}
         totalIn={summary.total_credits}
         totalOut={summary.total_debits}
-        openingOrAdjustment={summary.opening_balance}
-        openingLabel="Opening Balance"
+        openingBalance={summary.opening_balance}
         onClose={() => setShowClosingBreakdown(false)}
       />
 

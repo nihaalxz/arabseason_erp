@@ -5,11 +5,11 @@ import Money from './Money';
 
 /**
  * NetBalanceBreakdownCard
- * Displays a concise Net Balance calculation card when clicking a Net Balance KPI card:
+ * Displays a concise Net Balance calculation card matching the reference:
  *   Net Balance
  *   Total In (+)
  *   Total Out (-)
- *   (Optional Opening / Adjustments row when non-zero)
+ *   (Optional Opening Balance row only when explicitly provided and non-zero)
  */
 const NetBalanceBreakdownCard = ({
   isOpen = false,
@@ -17,8 +17,7 @@ const NetBalanceBreakdownCard = ({
   netBalance = 0,
   totalIn = 0,
   totalOut = 0,
-  openingOrAdjustment = null,
-  openingLabel = 'Opening & Transfers',
+  openingBalance = null,
   onClose = null,
   style = {}
 }) => {
@@ -31,10 +30,8 @@ const NetBalanceBreakdownCard = ({
   const netVal = parseNum(netBalance);
   const inVal = parseNum(totalIn);
   const outVal = parseNum(totalOut);
-  const computedAdj = openingOrAdjustment !== null && openingOrAdjustment !== undefined
-    ? parseNum(openingOrAdjustment)
-    : (netVal - (inVal - outVal));
-  const showAdj = Math.abs(computedAdj) >= 0.01;
+  const openVal = openingBalance !== null && openingBalance !== undefined ? parseNum(openingBalance) : 0;
+  const showOpening = openingBalance !== null && openingBalance !== undefined && Math.abs(openVal) >= 0.01;
 
   return (
     <AnimatePresence>
@@ -66,11 +63,9 @@ const NetBalanceBreakdownCard = ({
               borderBottom: '1px solid var(--border, #EAEAEA)'
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text, #0A0A0A)' }}>
-                {title}
-              </span>
-            </div>
+            <span style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text, #0A0A0A)' }}>
+              {title}
+            </span>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               <span
                 style={{
@@ -108,14 +103,14 @@ const NetBalanceBreakdownCard = ({
 
           {/* Calculation Rows */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', paddingTop: '12px' }}>
-            {showAdj && (
+            {showOpening && (
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '14px' }}>
                 <span style={{ fontWeight: 500, color: 'var(--text-muted, #52525B)' }}>
-                  {openingLabel}
+                  Opening Balance
                 </span>
                 <span style={{ fontWeight: 600, color: 'var(--text, #0A0A0A)', fontVariantNumeric: 'tabular-nums' }}>
-                  {computedAdj < 0 ? '-' : ''}
-                  <Money value={Math.abs(computedAdj)} />
+                  {openVal < 0 ? '-' : ''}
+                  <Money value={Math.abs(openVal)} />
                 </span>
               </div>
             )}

@@ -598,7 +598,6 @@ const CredHomeView = ({
         netBalance={netBalanceNum}
         totalIn={cashInNum}
         totalOut={cashOutNum}
-        openingLabel="Opening & Transfers"
         onClose={() => setShowNetBreakdown(false)}
       />
 

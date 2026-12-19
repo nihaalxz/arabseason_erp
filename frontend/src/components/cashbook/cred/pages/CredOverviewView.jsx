@@ -790,7 +790,6 @@ const CredOverviewView = ({
         netBalance={netBalance}
         totalIn={totalInflows}
         totalOut={totalExpenses}
-        openingLabel="Opening & Reserves"
         onClose={() => setShowNetBalanceBreakdown(false)}
       />
 
