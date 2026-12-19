@@ -2580,7 +2580,8 @@ const Salary = () => {
                 <NumberInput
                   placeholder="0.00"
                   value={salaryFormData.base_salary}
-                  onChange={(val) => {
+                  onChange={(e) => {
+                    const val = e.target.value
                     setSalaryFormData(prev => {
                       const ot = parseFloat(prev.overtime_amount) || 0
                       const b = parseFloat(val) || 0
@@ -2599,7 +2600,8 @@ const Salary = () => {
                 <NumberInput
                   placeholder="0.00"
                   value={salaryFormData.overtime_amount}
-                  onChange={(val) => {
+                  onChange={(e) => {
+                    const val = e.target.value
                     setSalaryFormData(prev => {
                       const b = parseFloat(prev.base_salary) || 0
                       const o = parseFloat(val) || 0
@@ -2620,7 +2622,7 @@ const Salary = () => {
                 <NumberInput
                   placeholder="e.g. 10.5"
                   value={salaryFormData.overtime_hours}
-                  onChange={(val) => setSalaryFormData(prev => ({ ...prev, overtime_hours: val }))}
+                  onChange={(e) => setSalaryFormData(prev => ({ ...prev, overtime_hours: e.target.value }))}
                 />
               </Field>
 
@@ -2628,7 +2630,7 @@ const Salary = () => {
                 <NumberInput
                   placeholder="0.00"
                   value={salaryFormData.amount}
-                  onChange={(val) => setSalaryFormData(prev => ({ ...prev, amount: val }))}
+                  onChange={(e) => setSalaryFormData(prev => ({ ...prev, amount: e.target.value }))}
                   required
                 />
               </Field>
@@ -2778,7 +2780,7 @@ const Salary = () => {
                 <NumberInput
                   placeholder="0.0"
                   value={timesheetFormData.overtime_hours}
-                  onChange={(val) => setTimesheetFormData(prev => ({ ...prev, overtime_hours: val }))}
+                  onChange={(e) => setTimesheetFormData(prev => ({ ...prev, overtime_hours: e.target.value }))}
                 />
               </Field>
 
@@ -2796,7 +2798,7 @@ const Salary = () => {
                 <NumberInput
                   placeholder="0.00"
                   value={timesheetFormData.debit}
-                  onChange={(val) => setTimesheetFormData(prev => ({ ...prev, debit: val }))}
+                  onChange={(e) => setTimesheetFormData(prev => ({ ...prev, debit: e.target.value }))}
                 />
               </Field>
 
@@ -2804,7 +2806,7 @@ const Salary = () => {
                 <NumberInput
                   placeholder="0.00"
                   value={timesheetFormData.credit}
-                  onChange={(val) => setTimesheetFormData(prev => ({ ...prev, credit: val }))}
+                  onChange={(e) => setTimesheetFormData(prev => ({ ...prev, credit: e.target.value }))}
                 />
               </Field>
             </div>
