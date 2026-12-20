@@ -17,7 +17,8 @@ import {
   TrendingUp,
   BarChart3,
   MessageSquareQuote,
-  Layers
+  Layers,
+  History
 } from 'lucide-react';
 import { isUserAdmin, isUserCashStaff, canAccessPermission } from '../../../constants/permissions';
 
@@ -101,6 +102,7 @@ const SideRail = ({
     if (activeTab === 'customers' || activeTab === 'customer_chart') initial['customers'] = true;
     if (activeTab === 'vendors' || activeTab === 'vendor_price_chart') initial['vendors'] = true;
     if (activeTab === 'labour' || activeTab === 'labour_chart') initial['labour'] = true;
+    if (activeTab === 'job_orders' || activeTab === 'jobs' || activeTab === 'assigned_job_orders') initial['job_orders'] = true;
     return initial;
   });
 
@@ -112,6 +114,8 @@ const SideRail = ({
       setExpandedKeys(prev => ({ ...prev, vendors: true }));
     } else if (activeTab === 'labour' || activeTab === 'labour_chart') {
       setExpandedKeys(prev => ({ ...prev, labour: true }));
+    } else if (activeTab === 'job_orders' || activeTab === 'jobs' || activeTab === 'assigned_job_orders') {
+      setExpandedKeys(prev => ({ ...prev, job_orders: true }));
     }
   }, [activeTab]);
 
@@ -189,8 +193,11 @@ const SideRail = ({
       label: 'Job Orders', 
       icon: Briefcase, 
       count: counts.jobOrders ?? null, 
-      isActive: activeTab === 'job_orders' || activeTab === 'jobs',
-      isExactActive: activeTab === 'job_orders' || activeTab === 'jobs'
+      isActive: activeTab === 'job_orders' || activeTab === 'jobs' || activeTab === 'assigned_job_orders',
+      isExactActive: activeTab === 'job_orders' || activeTab === 'jobs',
+      children: [
+        { key: 'assigned_job_orders', label: 'Assigned Job Orders', icon: History, isActive: activeTab === 'assigned_job_orders' }
+      ]
     },
     { 
       key: 'enquiries', 

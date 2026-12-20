@@ -73,6 +73,7 @@ import CredVendorsView from '../components/cashbook/cred/pages/CredVendorsView'
 import CredSalesmenView from '../components/cashbook/cred/pages/CredSalesmenView'
 import CredAccountsView from '../components/cashbook/cred/pages/CredAccountsView'
 import CredCustomerChartView from '../components/cashbook/cred/pages/CredCustomerChartView'
+import CredAssignedJobOrdersView from '../components/cashbook/cred/pages/CredAssignedJobOrdersView'
 import CredVendorPriceChartView from '../components/cashbook/cred/pages/CredVendorPriceChartView'
 import CredLabourChartView from '../components/cashbook/cred/pages/CredLabourChartView'
 import CredMyHistoryView from '../components/cashbook/cred/pages/CredMyHistoryView'
@@ -13127,7 +13128,7 @@ const Cashbook = ({ currentUser = null }) => {
     if (activeTab === 'ledger' || activeTab === 'home' || activeTab === 'cash_ledger') return 'HOME'
     if (activeTab === 'books' || activeTab === 'book') return 'BOOKS'
     if (activeTab === 'bank_dashboard') return 'OVERVIEW'
-    if (['more', 'customers', 'vendors', 'salesmen', 'labour', 'job_orders', 'enquiries', 'planning', 'bank_accounts', 'expenses', 'recycle_bin', 'customer_chart', 'vendor_price_chart', 'vendor_chart', 'labour_chart'].includes(activeTab)) return 'MORE'
+    if (['more', 'customers', 'vendors', 'salesmen', 'labour', 'job_orders', 'assigned_job_orders', 'enquiries', 'planning', 'bank_accounts', 'expenses', 'recycle_bin', 'customer_chart', 'vendor_price_chart', 'vendor_chart', 'labour_chart'].includes(activeTab)) return 'MORE'
     return 'HOME'
   }
 
@@ -13673,6 +13674,14 @@ const Cashbook = ({ currentUser = null }) => {
               onNavigate={(tab, params) => navigateToTab(tab, params)}
             />
           </div>
+        ) : activeTab === 'assigned_job_orders' ? (
+          <CredAssignedJobOrdersView
+            isMobile={isMobileScreen}
+            isDarkMode={isDarkMode}
+            currentUser={currentUser || user}
+            onBack={() => navigateToTab(isMobileScreen ? 'more' : 'job_orders')}
+            onNavigate={(tab, params) => navigateToTab(tab, params)}
+          />
         ) : activeTab === 'customer_chart' ? (
           <CredCustomerChartView
             isMobile={isMobileScreen}

@@ -21,7 +21,9 @@ import {
   History,
   XCircle,
   RotateCcw,
-  CheckCircle2
+  CheckCircle2,
+  Eye,
+  Upload
 } from 'lucide-react'
 import api from '../api'
 import { CredAnimatedTabs } from '../components/cashbook/cred/CredAnimatedTabs'
@@ -121,6 +123,8 @@ export default function JobOrderDetail({ currentUser = null }) {
   const [pdfPreviewOpen, setPdfPreviewOpen] = useState(false)
   const [fullJobForEdit, setFullJobForEdit] = useState(null)
   const [previewAtt, setPreviewAtt] = useState(null)
+  const [hydratedAttachments, setHydratedAttachments] = useState(null)
+  const [loadingAttachments, setLoadingAttachments] = useState(false)
   const [historyModalOpen, setHistoryModalOpen] = useState(false)
   const [isMobile, setIsMobile] = useState(() => (
     typeof window !== 'undefined' ? window.innerWidth <= 768 : false
@@ -144,6 +148,7 @@ export default function JobOrderDetail({ currentUser = null }) {
       const res = await api.get(`job-orders/${id}/financial-details/`)
       setDetails(res.data)
       setFullJobForEdit(null)
+      setHydratedAttachments(null)
     } catch (err) {
       console.error('Failed to load job order details:', err)
       showError('Load Failed', 'Could not load job order financial details.')
@@ -352,7 +357,70 @@ export default function JobOrderDetail({ currentUser = null }) {
   const customerPayments = details?.customer_payments || []
 
   const attachments = useMemo(() => getAttachmentsList(job), [job])
+  const displayAttachments = hydratedAttachments || attachments
   const linkedProjectTitle = useMemo(() => getLinkedProjectTitle(job), [job])
+
+  // Lazy-fetch full attachment URLs/blobs when the attachments tab is opened
+  useEffect(() => {
+    if (currentTab !== 'attachments') return
+    if (!job?.id) return
+    if (hydratedAttachments !== null) return
+    const needsHydration = attachments.some((att) => !att.url && att.has_blob)
+    if (!needsHydration) return
+
+    let cancelled = false
+    setLoadingAttachments(true)
+    api.get(`job-orders/${id}/`)
+      .then((res) => {
+        if (cancelled) return
+        const fullAtts = getAttachmentsList(res.data)
+        if (fullAtts.length > 0) {
+          setHydratedAttachments(fullAtts)
+        }
+        if (res.data) setFullJobForEdit(res.data)
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoadingAttachments(false)
+      })
+    return () => { cancelled = true }
+  }, [currentTab, job?.id, id, attachments, hydratedAttachments])
+
+  const handleDownloadAttachment = useCallback((att) => {
+    if (!att?.url) {
+      handleOpenAttachment(att)
+      return
+    }
+    try {
+      const link = document.createElement('a')
+      link.href = att.url
+      link.download = att.name || 'attachment'
+      link.target = '_blank'
+      link.rel = 'noreferrer'
+      document.body.appendChild(link)
+      link.click()
+      document.body.removeChild(link)
+    } catch (e) {
+      window.open(att.url, '_blank', 'noreferrer')
+    }
+  }, [handleOpenAttachment])
+
+  const isImageAttachment = (att) => {
+    const t = String(att?.type || '').toLowerCase()
+    const n = String(att?.name || '').toLowerCase()
+    const u = String(att?.url || '').toLowerCase()
+    if (t.startsWith('image/') && !t.includes('tiff')) return true
+    return /\.(png|jpe?g|gif|webp|bmp|svg)(\?|$)/.test(n) || /\.(png|jpe?g|gif|webp|bmp|svg)(\?|$)/.test(u) || u.startsWith('data:image/') && !u.startsWith('data:image/tiff')
+  }
+
+  const getFileExtension = (att) => {
+    const name = String(att?.name || '')
+    const parts = name.split('.')
+    if (parts.length > 1) return parts.pop().toUpperCase().slice(0, 6)
+    const t = String(att?.type || '')
+    if (t.includes('/')) return t.split('/')[1].toUpperCase().slice(0, 6)
+    return 'FILE'
+  }
 
   const filteredVendors = useMemo(() => {
     const q = vendorSearch.trim().toLowerCase()
@@ -466,6 +534,7 @@ export default function JobOrderDetail({ currentUser = null }) {
   const collectionPct = jobValue > 0 ? Math.min(100, Math.max(0, (customerPaid / jobValue) * 100)) : 0
 
   const tabs = [
+    { id: 'attachments', label: `attachments (${displayAttachments.length})` },
     { id: 'overview', label: 'overview' },
     { id: 'vendors', label: `linked vendors (${vendors.length})` },
     { id: 'expenses', label: `expenses (${expenses.length})` },
@@ -803,6 +872,196 @@ export default function JobOrderDetail({ currentUser = null }) {
         />
       </div>
 
+      {/* TAB: ATTACHMENTS */}
+      {currentTab === 'attachments' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+            <div>
+              <div style={{ fontSize: '15px', fontWeight: 600, color: 'var(--text, #0A0A0A)' }}>
+                Attachments ({displayAttachments.length})
+              </div>
+              <div style={{ fontSize: '12.5px', color: 'var(--text-muted, #8C8C8C)', marginTop: '2px' }}>
+                Preview or download files linked to this job order
+              </div>
+            </div>
+            <PageHeaderButton
+              icon={Upload}
+              label="Manage Attachments"
+              onClick={handleOpenEdit}
+            />
+          </div>
+
+          {loadingAttachments ? (
+            <div style={{ ...cardStyle, padding: '2.5rem', textAlign: 'center', color: 'var(--text-muted, #8C8C8C)', fontSize: '13.5px' }}>
+              <RefreshCw size={22} className="animate-spin" style={{ margin: '0 auto 10px', display: 'block' }} />
+              Loading attachments...
+            </div>
+          ) : displayAttachments.length === 0 ? (
+            <div style={{ ...cardStyle, padding: '3rem 1.5rem', textAlign: 'center' }}>
+              <div style={{
+                width: '52px',
+                height: '52px',
+                borderRadius: '14px',
+                background: isDarkMode ? 'rgba(255,255,255,0.06)' : '#F4F4F5',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                margin: '0 auto 12px',
+                color: 'var(--text-muted, #8C8C8C)',
+              }}>
+                <Paperclip size={22} />
+              </div>
+              <div style={{ fontSize: '14.5px', fontWeight: 600, color: 'var(--text, #0A0A0A)', marginBottom: '4px' }}>
+                No attachments uploaded yet
+              </div>
+              <div style={{ fontSize: '12.5px', color: 'var(--text-muted, #8C8C8C)', marginBottom: '14px' }}>
+                Add site photos, invoices, PDFs, or supporting documents via Edit Job Order.
+              </div>
+              <PageHeaderButton icon={Upload} label="Add Attachment" onClick={handleOpenEdit} variant="primary" />
+            </div>
+          ) : (
+            <div style={{
+              display: 'grid',
+              gridTemplateColumns: isMobile ? '1fr' : 'repeat(auto-fill, minmax(260px, 1fr))',
+              gap: '14px',
+            }}>
+              {displayAttachments.map((att) => {
+                const isImg = isImageAttachment(att)
+                const isPdf = String(att.type || '').toLowerCase().includes('pdf') || String(att.name || '').toLowerCase().endsWith('.pdf')
+                const ext = getFileExtension(att)
+                return (
+                  <div
+                    key={att.id}
+                    style={{
+                      ...cardStyle,
+                      padding: '12px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '12px',
+                    }}
+                  >
+                    <div
+                      onClick={() => handleOpenAttachment(att)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') handleOpenAttachment(att) }}
+                      style={{
+                        width: '100%',
+                        height: isMobile ? '180px' : '168px',
+                        borderRadius: '12px',
+                        background: isDarkMode ? 'rgba(255,255,255,0.04)' : '#F8FAFC',
+                        border: '1px solid var(--border, #EFEFEF)',
+                        overflow: 'hidden',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '8px',
+                        cursor: 'pointer',
+                        position: 'relative',
+                      }}
+                    >
+                      {isImg && att.url ? (
+                        <img
+                          src={att.url}
+                          alt={att.name}
+                          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                        />
+                      ) : (
+                        <>
+                          {isPdf ? (
+                            <FileText size={36} style={{ color: '#ef4444' }} />
+                          ) : (
+                            <Paperclip size={32} style={{ color: 'var(--text-muted, #8C8C8C)' }} />
+                          )}
+                          <span style={{
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            letterSpacing: '0.06em',
+                            padding: '3px 8px',
+                            borderRadius: '6px',
+                            background: isDarkMode ? 'rgba(255,255,255,0.08)' : '#E2E8F0',
+                            color: 'var(--text, #0A0A0A)',
+                          }}>
+                            {ext}
+                          </span>
+                        </>
+                      )}
+                    </div>
+
+                    <div style={{ minWidth: 0 }}>
+                      <div
+                        title={att.name}
+                        style={{
+                          fontSize: '13.5px',
+                          fontWeight: 600,
+                          color: 'var(--text, #0A0A0A)',
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                      >
+                        {att.name}
+                      </div>
+                      <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)', marginTop: '2px' }}>
+                        {att.type || `${ext} document`}
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', gap: '8px' }}>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenAttachment(att)}
+                        style={{
+                          flex: 1,
+                          height: '34px',
+                          borderRadius: '10px',
+                          border: '1px solid var(--border, #E4E4E4)',
+                          background: isDarkMode ? 'rgba(255,255,255,0.05)' : '#FFFFFF',
+                          color: 'var(--text, #0A0A0A)',
+                          fontSize: '12.5px',
+                          fontWeight: 600,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: '6px',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <Eye size={14} />
+                        <span>Preview</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadAttachment(att)}
+                        style={{
+                          flex: 1,
+                          height: '34px',
+                          borderRadius: '10px',
+                          border: 'none',
+                          background: isDarkMode ? '#FFFFFF' : '#0A0A0A',
+                          color: isDarkMode ? '#0A0A0A' : '#FFFFFF',
+                          fontSize: '12.5px',
+                          fontWeight: 600,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: '6px',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <Download size={14} />
+                        <span>Download</span>
+                      </button>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* TAB: OVERVIEW */}
       {currentTab === 'overview' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
@@ -910,36 +1169,6 @@ export default function JobOrderDetail({ currentUser = null }) {
               <div style={{ marginTop: '14px', paddingTop: '12px', borderTop: '1px solid var(--border, #EFEFEF)' }}>
                 <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)', marginBottom: '4px' }}>Description</div>
                 <div style={{ fontSize: '13px', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>{job.description}</div>
-              </div>
-            )}
-
-            {attachments.length > 0 && (
-              <div style={{ marginTop: '14px', paddingTop: '12px', borderTop: '1px solid var(--border, #EFEFEF)' }}>
-                <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)', marginBottom: '8px' }}>Attachments ({attachments.length})</div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-                  {attachments.map((att) => (
-                    <button
-                      key={att.id}
-                      type="button"
-                      onClick={() => handleOpenAttachment(att)}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '6px',
-                        padding: '6px 10px',
-                        borderRadius: '8px',
-                        border: '1px solid var(--border, #E4E4E4)',
-                        background: isDarkMode ? 'rgba(255,255,255,0.03)' : '#F8FAFC',
-                        color: 'var(--text, #0A0A0A)',
-                        fontSize: '12px',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      <Paperclip size={12} />
-                      <span>{att.name}</span>
-                    </button>
-                  ))}
-                </div>
               </div>
             )}
           </div>

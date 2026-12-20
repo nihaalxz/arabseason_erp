@@ -45,6 +45,7 @@ const CredMoreView = ({
   const menuSectionItems = [
     { id: 'expenses', label: 'expenses', icon: Receipt, count: counts.expenses || 0 },
     { id: 'job_orders', label: 'job orders', icon: Briefcase, count: counts.jobOrders || 0 },
+    { id: 'assigned_job_orders', label: 'assigned jobs', icon: History },
     { id: 'enquiries', label: 'enquiries', icon: MessageSquareQuote, count: counts.enquiries || 0 },
     { id: 'planning', label: 'planning', icon: Layers },
     { id: 'bank_accounts', label: 'accounts', icon: Landmark, count: counts.accounts || 0 },
@@ -88,7 +89,7 @@ const CredMoreView = ({
     if (id === 'my_history') return true;
     if (isAdmin) return true;
     if (id === 'expenses') return canAccessPermission(user, 'expenses');
-    if (id === 'job_orders') return canAccessPermission(user, 'jobs');
+    if (id === 'job_orders' || id === 'assigned_job_orders') return canAccessPermission(user, 'jobs');
     if (id === 'enquiries') return canAccessPermission(user, 'enquiries');
     if (id === 'planning') return canAccessPermission(user, 'planning');
     if (id === 'bank_accounts') return canAccessPermission(user, 'banks');

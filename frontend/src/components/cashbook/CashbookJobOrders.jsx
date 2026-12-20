@@ -17,6 +17,7 @@ import JobOrderEditHistoryModal from '../jobs/JobOrderEditHistoryModal'
 import InlineJobStatusSelect, { applyInlineJobOrderStatus } from '../jobs/InlineJobStatusSelect'
 import { isUserAdmin } from '../../constants/permissions'
 import CashbookSelect from '../common/CashbookSelect'
+import PlainFilterDropdown from '../common/PlainFilterDropdown'
 import CredAnimatedTabs from './cred/CredAnimatedTabs'
 import GooeyMenu from './cred/GooeyMenu'
 import CredStatus from './cred/CredStatus'
@@ -188,7 +189,25 @@ export default function CashbookJobOrders({
   const [cashbooks, setCashbooks] = useState(initialBooks || [])
   const [searchQuery, setSearchQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState('All')
+  const [filterPayment, setFilterPayment] = useState('')
+  const [filterClient, setFilterClient] = useState('all')
+  const [filterCreatedBy, setFilterCreatedBy] = useState('all')
+  const [filterSalesperson, setFilterSalesperson] = useState('all')
+  const [sortValue, setSortValue] = useState('created_at:desc')
+  const [staffOptions, setStaffOptions] = useState([])
+  const [salespersons, setSalespersons] = useState([])
   const [historyJob, setHistoryJob] = useState(null)
+
+  useEffect(() => {
+    Promise.all([
+      api.get('job-orders/staff-options/').catch(() => ({ data: [] })),
+      api.get('salespersons/', { params: { nopage: 'true' } }).catch(() => ({ data: [] }))
+    ]).then(([stRes, spRes]) => {
+      setStaffOptions(Array.isArray(stRes.data) ? stRes.data : [])
+      const spData = spRes.data?.results || spRes.data || []
+      setSalespersons(Array.isArray(spData) ? spData : [])
+    })
+  }, [])
 
   // Sync initialJobOrders if passed or updated from parent without creating loop
   useEffect(() => {
@@ -512,9 +531,9 @@ export default function CashbookJobOrders({
     })
   }, [jobOrders])
 
-  // Filtered List
+  // Filtered & Sorted List (includes Accounting JobOrders filters)
   const filteredJobOrders = useMemo(() => {
-    return jobOrders.filter(j => {
+    const list = jobOrders.filter(j => {
       const isCancelled = (j.status || '').toLowerCase() === 'cancelled'
       // Only show cancelled orders when 'Cancelled' tab is explicitly selected
       if (statusFilter === 'Cancelled') {
@@ -540,6 +559,47 @@ export default function CashbookJobOrders({
         if (total <= 0 || due > 0.01) return false
       }
 
+      // Payment filter
+      if (filterPayment) {
+        const total = parseFloat(j.total_amount) || 0
+        const paid = parseFloat(j.paid_amount) || 0
+        const bal = parseFloat(j.balance)
+        const due = !isNaN(bal) ? bal : Math.max(0, total - paid)
+        if (filterPayment === 'paid' && due > 0.01) return false
+        if (filterPayment === 'unpaid' && due <= 0.01) return false
+      }
+
+      // Client filter
+      if (filterClient !== 'all' && String(j.customer || j.customer_id || '') !== filterClient) {
+        return false
+      }
+
+      // Created By filter
+      if (filterCreatedBy !== 'all') {
+        const matchedStaff = staffOptions.find(st => String(st.id ?? st.username) === filterCreatedBy)
+        const matchId = [j.created_by, j.assigned_by, j.original_creator]
+          .filter(Boolean)
+          .some(idVal => String(idVal) === filterCreatedBy)
+        const matchName = matchedStaff && [
+          j.created_by_name,
+          j.assigned_by_name,
+          j.original_creator_name,
+          j.created_by_staff
+        ]
+          .filter(Boolean)
+          .some(n => {
+            const lower = String(n).toLowerCase()
+            return lower === String(matchedStaff.username || '').toLowerCase() ||
+              lower === String(matchedStaff.name || '').toLowerCase()
+          })
+        if (!matchId && !matchName) return false
+      }
+
+      // Salesperson filter
+      if (filterSalesperson !== 'all' && String(j.salesperson || j.salesperson_id || '') !== filterSalesperson) {
+        return false
+      }
+
       // Search query
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase()
@@ -548,15 +608,79 @@ export default function CashbookJobOrders({
         const customer = (j.customer_name || '').toLowerCase()
         const project = (j.project_name || '').toLowerCase()
         const desc = (j.description || '').toLowerCase()
-        return orderId.includes(q) || title.includes(q) || customer.includes(q) || project.includes(q) || desc.includes(q)
+        const createdBy = (j.created_by_name || j.created_by_staff || '').toLowerCase()
+        const salesperson = (j.salesperson_name || '').toLowerCase()
+        return orderId.includes(q) || title.includes(q) || customer.includes(q) || project.includes(q) || desc.includes(q) || createdBy.includes(q) || salesperson.includes(q)
       }
 
       return true
     })
-  }, [jobOrders, statusFilter, searchQuery])
+
+    const [sf, sd] = sortValue.split(':')
+    const dir = sd === 'asc' ? 1 : -1
+    return [...list].sort((a, b) => {
+      if (sf === 'created_at') {
+        const da = new Date(a.created_at || a.date || 0).getTime()
+        const db = new Date(b.created_at || b.date || 0).getTime()
+        return (da - db) * dir
+      }
+      if (sf === 'total_amount') {
+        return ((parseFloat(a.total_amount) || 0) - (parseFloat(b.total_amount) || 0)) * dir
+      }
+      if (sf === 'customer') {
+        return String(a.customer_name || '').localeCompare(String(b.customer_name || '')) * dir
+      }
+      return String(a[sf] || '').localeCompare(String(b[sf] || '')) * dir
+    })
+  }, [jobOrders, statusFilter, filterPayment, filterClient, filterCreatedBy, filterSalesperson, searchQuery, sortValue, staffOptions])
+
+  const paymentDropdownOptions = useMemo(() => [
+    { value: '', label: 'All payments' },
+    { value: 'paid', label: 'Fully Settled' },
+    { value: 'unpaid', label: 'Has Balance' }
+  ], [])
+
+  const clientDropdownOptions = useMemo(() => [
+    { value: 'all', label: 'All clients' },
+    ...customers.map(c => ({ value: String(c.id), label: c.name }))
+  ], [customers])
+
+  const createdByDropdownOptions = useMemo(() => {
+    const list = [{ value: 'all', label: 'All created by' }]
+    const seen = new Set()
+    staffOptions.forEach(st => {
+      const val = String(st.id ?? st.username)
+      const label = st.name || st.username
+      if (!seen.has(val) && label && !seen.has(label.toLowerCase())) {
+        seen.add(val)
+        seen.add(label.toLowerCase())
+        list.push({ value: val, label })
+      }
+    })
+    return list
+  }, [staffOptions])
+
+  const salespersonDropdownOptions = useMemo(() => [
+    { value: 'all', label: 'All salespersons' },
+    ...salespersons.map(sp => ({ value: String(sp.id), label: sp.name }))
+  ], [salespersons])
+
+  const sortDropdownOptions = useMemo(() => [
+    { value: 'created_at:desc', label: 'Newest first' },
+    { value: 'created_at:asc', label: 'Oldest first' },
+    { value: 'order_id:asc', label: 'Contract ID: A-Z' },
+    { value: 'order_id:desc', label: 'Contract ID: Z-A' },
+    { value: 'total_amount:desc', label: 'Total: High to Low' },
+    { value: 'total_amount:asc', label: 'Total: Low to High' },
+    { value: 'title:asc', label: 'Title: A to Z' },
+    { value: 'title:desc', label: 'Title: Z to A' },
+    { value: 'customer:asc', label: 'Client: A to Z' },
+    { value: 'customer:desc', label: 'Client: Z to A' },
+    { value: 'status:asc', label: 'Status: A to Z' }
+  ], [])
 
   // Pagination for job orders
-  const jobOrdersResetKey = `${statusFilter}_${searchQuery}`;
+  const jobOrdersResetKey = `${statusFilter}_${filterPayment}_${filterClient}_${filterCreatedBy}_${filterSalesperson}_${sortValue}_${searchQuery}`;
   const {
     pageItems: pagedJobOrders,
     page: jobOrdersPage,
@@ -1089,6 +1213,29 @@ export default function CashbookJobOrders({
               job orders
             </h1>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              {onNavigate && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('assigned_job_orders')}
+                  title="Assigned Job Orders History"
+                  style={{
+                    background: isDarkMode ? '#17191d' : '#f1f5f9',
+                    color: textPrimary,
+                    border: `1px solid ${borderColor}`,
+                    borderRadius: '999px',
+                    padding: '6px 10px',
+                    fontSize: '11.5px',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px'
+                  }}
+                >
+                  <History size={13} />
+                  <span>Assigned</span>
+                </button>
+              )}
               <ExportTablePdfBtn onClick={handleExportPDF} isDarkMode={isDarkMode} />
               <button
                 type="button"
@@ -1137,6 +1284,30 @@ export default function CashbookJobOrders({
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+            {onNavigate && (
+              <button
+                type="button"
+                id="btn-open-assigned-job-orders"
+                onClick={() => onNavigate('assigned_job_orders')}
+                style={{
+                  background: isDarkMode ? '#17191d' : '#f8fafc',
+                  color: textPrimary,
+                  border: `1px solid ${borderColor}`,
+                  borderRadius: '12px',
+                  padding: '0.6rem 1rem',
+                  fontSize: '0.82rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  whiteSpace: 'nowrap'
+                }}
+              >
+                <History size={15} />
+                <span>Assigned Job Orders</span>
+              </button>
+            )}
             <ExportTablePdfBtn onClick={handleExportPDF} isDarkMode={isDarkMode} />
             <button
               type="button"
@@ -1447,6 +1618,61 @@ export default function CashbookJobOrders({
           )}
         </div>
       </div>
+
+      {/* ACCOUNTING FILTERS ROW (desktop only) */}
+      {!effectiveIsMobile && (
+        <div style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: '8px',
+          flexWrap: 'wrap',
+          marginBottom: '1rem',
+          position: 'relative',
+          zIndex: 35
+        }}>
+          <PlainFilterDropdown
+            id="officebook-jobs-payment-filter"
+            value={filterPayment}
+            onChange={setFilterPayment}
+            options={paymentDropdownOptions}
+            minWidth={115}
+            ariaLabel="Filter payment"
+          />
+          <PlainFilterDropdown
+            id="officebook-jobs-client-filter"
+            value={filterClient}
+            onChange={setFilterClient}
+            options={clientDropdownOptions}
+            minWidth={110}
+            ariaLabel="Filter client"
+          />
+          <PlainFilterDropdown
+            id="officebook-jobs-created-by-filter"
+            value={filterCreatedBy}
+            onChange={setFilterCreatedBy}
+            options={createdByDropdownOptions}
+            minWidth={125}
+            ariaLabel="Filter created by"
+          />
+          <PlainFilterDropdown
+            id="officebook-jobs-salesperson-filter"
+            value={filterSalesperson}
+            onChange={setFilterSalesperson}
+            options={salespersonDropdownOptions}
+            minWidth={125}
+            ariaLabel="Filter salesperson"
+          />
+          <PlainFilterDropdown
+            id="officebook-jobs-sort-filter"
+            value={sortValue}
+            onChange={setSortValue}
+            options={sortDropdownOptions}
+            minWidth={120}
+            align="right"
+            ariaLabel="Sort job orders"
+          />
+        </div>
+      )}
 
       {/* ========================================================= */}
       {/* JOB ORDERS DATA TABLE / MOBILE CARDS                      */}
