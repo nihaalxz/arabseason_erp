@@ -6,7 +6,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated, IsAdminUser
-from django.db.models import Sum, Count, Q, F, DecimalField, Subquery, OuterRef, Case, When
+from django.db.models import Sum, Count, Q, F, DecimalField, Subquery, OuterRef, Case, When, Value, BooleanField, Prefetch
 from django.db.models.functions import TruncMonth, Coalesce
 from django.utils import timezone
 import datetime
@@ -147,7 +147,7 @@ class CustomerViewSet(viewsets.ModelViewSet):
             total_billed=Coalesce(Subquery(jobs_sub), Decimal('0'), output_field=DecimalField()) + Coalesce(Subquery(invs_sub), Decimal('0'), output_field=DecimalField()) - Coalesce(Subquery(cns_sub), Decimal('0'), output_field=DecimalField()),
             paid_amount=Coalesce(Subquery(pays_sub), Decimal('0'), output_field=DecimalField()),
             advance_paid=Coalesce(Subquery(adv_sub), Decimal('0'), output_field=DecimalField())
-        ).select_related('created_by', 'salesperson').order_by('name').distinct()
+        ).select_related('created_by', 'salesperson').prefetch_related('credit_notes', 'payments').order_by('name')
 
         # Customers are company-wide; visible to all authenticated users
         salesperson_id = self.request.query_params.get('salesperson')
@@ -181,23 +181,43 @@ class CustomerViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'])
     def summary(self, request):
-        # Company-wide customer summary metrics strictly aligned with customer balances
+        # Company-wide customer summary metrics strictly aligned with customer balances (SQL-aggregated, no N+1)
         qs = self.filter_queryset(self.get_queryset())
-        ser_data = self.get_serializer(qs, many=True).data
+        rows = list(qs.values('id', 'payable_amount', 'total_billed', 'paid_amount'))
+        cust_ids = [r['id'] for r in rows]
+        refund_map = {}
+        if cust_ids:
+            for r in (
+                CustomerPayment.objects.filter(customer_id__in=cust_ids, payment_type='refund')
+                .values('customer_id')
+                .annotate(tot=Coalesce(Sum('amount'), Decimal('0'), output_field=DecimalField()))
+            ):
+                refund_map[r['customer_id']] = float(r['tot'] or 0)
 
-        total_billed = sum(float(c.get('total_billed') or 0) for c in ser_data)
-        total_collected = sum(float(c.get('paid_amount') or 0) for c in ser_data)
-        total_credit_due = sum(float(c.get('credit_due') if c.get('credit_due') is not None else c.get('pending_balance') or 0) for c in ser_data)
-        total_payable = sum(float(c.get('remaining_payable') if c.get('remaining_payable') is not None else c.get('payable_amount') or 0) for c in ser_data)
-        total_count = len(ser_data)
-        pending_count = sum(1 for c in ser_data if float(c.get('credit_due') if c.get('credit_due') is not None else c.get('pending_balance') or 0) > 0.01)
+        total_billed = 0.0
+        total_collected = 0.0
+        total_credit_due = 0.0
+        total_payable = 0.0
+        pending_count = 0
+        for r in rows:
+            tb = max(0.0, round(float(r['total_billed'] or 0), 2))
+            pa = max(0.0, round(float(r['paid_amount'] or 0), 2))
+            due = max(0.0, round(tb - pa, 2))
+            base_pay = float(r['payable_amount'] or 0)
+            rem_pay = max(0.0, round(base_pay - refund_map.get(r['id'], 0.0), 2))
+            total_billed += tb
+            total_collected += pa
+            total_credit_due += due
+            total_payable += rem_pay
+            if due > 0.01:
+                pending_count += 1
 
         return Response({
             'total_billed': round(total_billed, 2),
             'paid_amount': round(total_collected, 2),
             'pending_balance': round(total_credit_due, 2),
             'total_credit_due': round(total_credit_due, 2),
-            'total_count': total_count,
+            'total_count': len(rows),
             'pending_count': pending_count,
             'total_payable': round(total_payable, 2)
         })
@@ -493,7 +513,15 @@ class JobOrderViewSet(viewsets.ModelViewSet):
         queryset = JobOrder.objects.all().select_related(
             'customer', 'vendor', 'created_by', 'assigned_to', 'assigned_by', 'salesperson'
         )
-        if self.action not in ['financial_details', 'pdf']:
+        if self.action == 'list':
+            queryset = queryset.annotate(
+                _has_attachment_db=Case(
+                    When(~Q(attachment=''), then=Value(True)),
+                    default=Value(False),
+                    output_field=BooleanField()
+                )
+            ).defer('attachment').prefetch_related('customer_payments')
+        elif self.action not in ['financial_details', 'pdf']:
             queryset = queryset.prefetch_related(
                 'customer_payments',
                 'customer_payments__cashbook_entries__bank_account',
@@ -604,20 +632,22 @@ class JobOrderViewSet(viewsets.ModelViewSet):
                     Q(salesperson_name__icontains=salesperson_id)
                 )
 
+        needs_distinct = False
         vendor_id = self.request.query_params.get('vendor')
         if vendor_id and str(vendor_id).lower() != 'all':
+            needs_distinct = True
             if str(vendor_id).isdigit():
                 queryset = queryset.filter(
                     Q(vendor_id=vendor_id) |
                     Q(expenses__vendor_id=vendor_id) |
                     Q(vendor_payments__vendor_id=vendor_id)
-                ).distinct()
+                )
             else:
                 queryset = queryset.filter(
                     Q(vendor__name=vendor_id) |
                     Q(expenses__vendor__name=vendor_id) |
                     Q(vendor_payments__vendor__name=vendor_id)
-                ).distinct()
+                )
             
         status_filter = self.request.query_params.get('status')
         if status_filter:
@@ -679,7 +709,7 @@ class JobOrderViewSet(viewsets.ModelViewSet):
         else:
             queryset = queryset.order_by(*default_order)
                 
-        return queryset.distinct()
+        return queryset.distinct() if needs_distinct else queryset
 
     @transaction.atomic
     def perform_create(self, serializer):
@@ -1865,7 +1895,16 @@ class ExpenseViewSet(viewsets.ModelViewSet):
         return super().list(request, *args, **kwargs)
 
     def get_queryset(self):
-        queryset = Expense.objects.all().select_related('vendor', 'job_order', 'created_by').annotate(
+        queryset = Expense.objects.all().select_related('vendor', 'job_order', 'created_by').prefetch_related(
+            Prefetch(
+                'cashbook_entries',
+                queryset=CashBookEntry.objects.filter(entry_type='out')
+                .exclude(approval_status='rejected')
+                .select_related('bank_account', 'petty_cash_account')
+                .order_by('id'),
+                to_attr='_prefetched_out_cb_entries',
+            )
+        ).annotate(
             linked_paid=Coalesce(
                 Sum(
                     'cashbook_entries__amount',
@@ -3598,7 +3637,19 @@ class CashBookViewSet(viewsets.ModelViewSet):
             return CashBook.objects.none()
 
         # Strict user isolation for EVERY user regardless of admin privilege
-        qs = CashBook.objects.filter(created_by=user)
+        qs = CashBook.objects.filter(created_by=user).select_related('created_by').annotate(
+            total_in_val=Coalesce(
+                Sum('entries__amount', filter=Q(entries__entry_type='in')),
+                Decimal('0.00'),
+                output_field=DecimalField(),
+            ),
+            total_out_val=Coalesce(
+                Sum('entries__amount', filter=Q(entries__entry_type='out')),
+                Decimal('0.00'),
+                output_field=DecimalField(),
+            ),
+            entries_count_val=Count('entries'),
+        )
 
         qp = getattr(self.request, 'query_params', getattr(self.request, 'GET', {}))
         show_archived = qp.get('archived') == 'true'
@@ -3673,7 +3724,22 @@ class CashBookEntryViewSet(viewsets.ModelViewSet):
             Q(staff_user=user) |
             Q(petty_cash_account__owner=user) |
             Q(petty_cash_account__primary_user=user)
-        ).select_related('cashbook', 'created_by')
+        ).select_related(
+            'cashbook',
+            'created_by',
+            'vendor',
+            'customer',
+            'job_order',
+            'pending_job_order',
+            'staff_user',
+            'labour',
+            'approved_by',
+            'bank_account',
+            'petty_cash_account',
+            'petty_cash_account__owner',
+            'petty_cash_account__primary_user',
+            'expense',
+        )
 
         book_id = qp.get('cashbook')
         if book_id:
@@ -3809,78 +3875,76 @@ class CashBookEntryViewSet(viewsets.ModelViewSet):
     def list(self, request, *args, **kwargs):
         queryset = self.filter_queryset(self.get_queryset())
 
-        book_ids = set(queryset.values_list('cashbook_id', flat=True))
-        running_map = {}
-        for b_id in book_ids:
-            if b_id:
-                try:
-                    book = CashBook.objects.get(id=b_id)
-                    bal = Decimal(str(book.opening_balance or '0.00'))
-                    all_cb_entries = CashBookEntry.objects.filter(cashbook_id=b_id).exclude(approval_status='rejected').order_by('date', 'time', 'created_at', 'id')
-                    for e in all_cb_entries:
-                        amt = Decimal(str(e.amount or '0.00'))
-                        if e.entry_type == 'in':
-                            bal += amt
-                        else:
-                            bal -= amt
-                        running_map[e.id] = bal
-                except CashBook.DoesNotExist:
-                    pass
-
-        bank_ids = set(queryset.values_list('bank_account_id', flat=True))
-        for bk_id in bank_ids:
-            if bk_id:
-                try:
-                    bank = BankAccount.objects.get(id=bk_id)
-                    all_bk_entries = CashBookEntry.objects.filter(bank_account_id=bk_id).exclude(approval_status='rejected').order_by('date', 'time', 'created_at', 'id').only('id', 'amount', 'entry_type', 'approval_status')
-                    hist_in = all_bk_entries.filter(entry_type='in', approval_status='approved').aggregate(tot=Coalesce(Sum('amount'), Decimal('0'), output_field=DecimalField()))['tot']
-                    hist_out = all_bk_entries.filter(entry_type='out').aggregate(tot=Coalesce(Sum('amount'), Decimal('0'), output_field=DecimalField()))['tot']
-                    bal = (bank.balance or Decimal('0.00')) - (hist_in - hist_out)
-                    for e in all_bk_entries:
-                        amt = Decimal(str(e.amount or '0.00'))
-                        if e.entry_type == 'in':
-                            if e.approval_status == 'approved':
-                                bal += amt
-                        else:
-                            bal -= amt
-                        if e.id not in running_map:
-                            running_map[e.id] = bal
-
-                except BankAccount.DoesNotExist:
-                    pass
-
-        petty_ids = set(queryset.values_list('petty_cash_account_id', flat=True))
-        for p_id in petty_ids:
-            if p_id:
-                try:
-                    pca = PettyCashAccount.objects.get(id=p_id)
-                    all_pca_entries = CashBookEntry.objects.filter(petty_cash_account_id=p_id).exclude(approval_status='rejected').order_by('date', 'time', 'created_at', 'id')
-                    hist_in = all_pca_entries.filter(entry_type='in').aggregate(tot=Coalesce(Sum('amount'), Decimal('0'), output_field=DecimalField()))['tot']
-                    hist_out = all_pca_entries.filter(entry_type='out').aggregate(tot=Coalesce(Sum('amount'), Decimal('0'), output_field=DecimalField()))['tot']
-                    bal = (pca.balance or Decimal('0.00')) - (hist_in - hist_out)
-                    for e in all_pca_entries:
-                        amt = Decimal(str(e.amount or '0.00'))
-                        if e.entry_type == 'in':
-                            bal += amt
-                        else:
-                            bal -= amt
-                        if e.id not in running_map or self.request.query_params.get('petty_cash_account'):
-                            running_map[e.id] = bal
-                except PettyCashAccount.DoesNotExist:
-                    pass
-
         page = self.paginate_queryset(queryset)
-        if page is not None:
-            for item in page:
-                if item.id in running_map:
-                    item.running_balance_val = running_map[item.id]
-            serializer = self.get_serializer(page, many=True)
-            return self.get_paginated_response(serializer.data)
+        target_items = list(page) if page is not None else list(queryset)
 
-        for item in queryset:
+        book_ids = {item.cashbook_id for item in target_items if item.cashbook_id}
+        bank_ids = {item.bank_account_id for item in target_items if item.bank_account_id}
+        petty_ids = {item.petty_cash_account_id for item in target_items if item.petty_cash_account_id}
+
+        running_map = {}
+        if book_ids:
+            books_map = CashBook.objects.in_bulk(book_ids)
+            for b_id, book in books_map.items():
+                bal = Decimal(str(book.opening_balance or '0.00'))
+                for e_id, e_amt, e_type in (
+                    CashBookEntry.objects.filter(cashbook_id=b_id)
+                    .exclude(approval_status='rejected')
+                    .order_by('date', 'time', 'created_at', 'id')
+                    .values_list('id', 'amount', 'entry_type')
+                ):
+                    amt = Decimal(str(e_amt or '0.00'))
+                    bal = bal + amt if e_type == 'in' else bal - amt
+                    running_map[e_id] = bal
+
+        if bank_ids:
+            banks_map = BankAccount.objects.in_bulk(bank_ids)
+            for bk_id, bank in banks_map.items():
+                bk_rows = list(
+                    CashBookEntry.objects.filter(bank_account_id=bk_id)
+                    .exclude(approval_status='rejected')
+                    .order_by('date', 'time', 'created_at', 'id')
+                    .values_list('id', 'amount', 'entry_type', 'approval_status')
+                )
+                hist_in = sum((Decimal(str(a or '0.00')) for _, a, t, st in bk_rows if t == 'in' and st == 'approved'), Decimal('0.00'))
+                hist_out = sum((Decimal(str(a or '0.00')) for _, a, t, _ in bk_rows if t == 'out'), Decimal('0.00'))
+                bal = (bank.balance or Decimal('0.00')) - (hist_in - hist_out)
+                for e_id, e_amt, e_type, e_status in bk_rows:
+                    amt = Decimal(str(e_amt or '0.00'))
+                    if e_type == 'in':
+                        if e_status == 'approved':
+                            bal += amt
+                    else:
+                        bal -= amt
+                    if e_id not in running_map:
+                        running_map[e_id] = bal
+
+        if petty_ids:
+            pca_map = PettyCashAccount.objects.in_bulk(petty_ids)
+            force_pca_override = bool(self.request.query_params.get('petty_cash_account'))
+            for p_id, pca in pca_map.items():
+                pca_rows = list(
+                    CashBookEntry.objects.filter(petty_cash_account_id=p_id)
+                    .exclude(approval_status='rejected')
+                    .order_by('date', 'time', 'created_at', 'id')
+                    .values_list('id', 'amount', 'entry_type')
+                )
+                hist_in = sum((Decimal(str(a or '0.00')) for _, a, t in pca_rows if t == 'in'), Decimal('0.00'))
+                hist_out = sum((Decimal(str(a or '0.00')) for _, a, t in pca_rows if t == 'out'), Decimal('0.00'))
+                bal = (pca.balance or Decimal('0.00')) - (hist_in - hist_out)
+                for e_id, e_amt, e_type in pca_rows:
+                    amt = Decimal(str(e_amt or '0.00'))
+                    bal = bal + amt if e_type == 'in' else bal - amt
+                    if e_id not in running_map or force_pca_override:
+                        running_map[e_id] = bal
+
+        for item in target_items:
             if item.id in running_map:
                 item.running_balance_val = running_map[item.id]
-        serializer = self.get_serializer(queryset, many=True)
+
+        serializer = self.get_serializer(target_items, many=True)
+        if page is not None:
+            return self.get_paginated_response(serializer.data)
         return Response(serializer.data)
 
     def _sync_entry_side_effects(self, entry):
@@ -5739,13 +5803,14 @@ class CashBookEntryViewSet(viewsets.ModelViewSet):
         total_bank_withdrawals = entries.filter(entry_type='out').aggregate(tot=Coalesce(Sum('amount'), Decimal('0'), output_field=DecimalField()))['tot']
         net_bank_flow = total_bank_deposits - total_bank_withdrawals
 
-        banks = BankAccount.objects.all()
-        bank_stats = []
-        for b in banks:
-            b_entries = CashBookEntry.objects.filter(
-                bank_account_id=b.id,
-                cashbook__isnull=True
-            ).exclude(
+        banks = list(BankAccount.objects.all())
+        bank_stats_map = {}
+        for row in (
+            CashBookEntry.objects.filter(
+                bank_account_id__in=[b.id for b in banks],
+                cashbook__isnull=True,
+            )
+            .exclude(
                 Q(debit_type__iexact='Transfer') |
                 Q(category__iexact='Transfer') |
                 Q(party_name__icontains='Internal Transfer') |
@@ -5754,8 +5819,24 @@ class CashBookEntryViewSet(viewsets.ModelViewSet):
                 Q(party_name__icontains='->') |
                 (Q(petty_cash_account__isnull=False) & Q(bank_account__isnull=False))
             )
-            b_deposits = b_entries.filter(entry_type='in').aggregate(tot=Coalesce(Sum('amount'), Decimal('0'), output_field=DecimalField()))['tot']
-            b_withdrawals = b_entries.filter(entry_type='out').aggregate(tot=Coalesce(Sum('amount'), Decimal('0'), output_field=DecimalField()))['tot']
+            .values('bank_account_id', 'entry_type')
+            .annotate(
+                tot=Coalesce(Sum('amount'), Decimal('0'), output_field=DecimalField()),
+                cnt=Count('id'),
+            )
+        ):
+            bk = bank_stats_map.setdefault(row['bank_account_id'], {'in': Decimal('0'), 'out': Decimal('0'), 'cnt': 0})
+            if row['entry_type'] == 'in':
+                bk['in'] += row['tot'] or Decimal('0')
+            elif row['entry_type'] == 'out':
+                bk['out'] += row['tot'] or Decimal('0')
+            bk['cnt'] += int(row['cnt'] or 0)
+
+        bank_stats = []
+        for b in banks:
+            bk = bank_stats_map.get(b.id, {'in': Decimal('0'), 'out': Decimal('0'), 'cnt': 0})
+            b_deposits = bk['in']
+            b_withdrawals = bk['out']
             bank_stats.append({
                 'id': b.id,
                 'bank_name': b.bank_name,
@@ -5766,10 +5847,10 @@ class CashBookEntryViewSet(viewsets.ModelViewSet):
                 'total_deposits': float(b_deposits),
                 'total_withdrawals': float(b_withdrawals),
                 'net_flow': float(b_deposits - b_withdrawals),
-                'transaction_count': b_entries.count()
+                'transaction_count': bk['cnt'],
             })
 
-        total_bank_reserves = banks.filter(status='Active').aggregate(tot=Coalesce(Sum('balance'), Decimal('0'), output_field=DecimalField()))['tot']
+        total_bank_reserves = sum((Decimal(str(b.balance or 0)) for b in banks if b.status == 'Active'), Decimal('0'))
         total_petty_cash_reserves = PettyCashAccount.objects.filter(status='Active').aggregate(tot=Coalesce(Sum('balance'), Decimal('0'), output_field=DecimalField()))['tot']
 
         ordered_entries = entries.order_by('-date', '-time', '-created_at', '-id')
@@ -5815,7 +5896,7 @@ class CashBookEntryViewSet(viewsets.ModelViewSet):
             'total_company_inflows': float(total_bank_deposits),
             'total_company_outflows': float(total_bank_withdrawals),
             'net_bank_flow': float(net_bank_flow),
-            'total_transactions': entries.count(),
+            'total_transactions': len(transaction_list),
             'total_bank_reserves': float(total_bank_reserves),
             'total_petty_cash_reserves': float(total_petty_cash_reserves),
             'banks_summary': bank_stats,
@@ -7943,7 +8024,7 @@ class NotificationViewSet(viewsets.ModelViewSet):
     http_method_names = ['get', 'post', 'patch', 'head', 'options']
 
     def get_queryset(self):
-        qs = Notification.objects.filter(recipient=self.request.user).order_by('-created_at')
+        qs = Notification.objects.filter(recipient=self.request.user).select_related('actor', 'recipient').order_by('-created_at')
         unread_only = self.request.query_params.get('unread_only')
         if unread_only == 'true':
             qs = qs.filter(is_read=False)
@@ -8244,7 +8325,9 @@ class PendingJobOrderViewSet(viewsets.ModelViewSet):
 
 
 class SalespersonViewSet(viewsets.ModelViewSet):
-    queryset = Salesperson.objects.all().order_by('name')
+    queryset = Salesperson.objects.all().prefetch_related(
+        'customers', 'enquiries', 'job_orders', 'job_orders__customer_payments'
+    ).order_by('name')
     serializer_class = SalespersonSerializer
     permission_classes = [IsAuthenticated]
 

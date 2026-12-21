@@ -192,6 +192,7 @@ const DashboardLayout = ({ onLogout, currentUser }) => {
             onTogglePin={toggleSidebarPinned}
             onClose={() => setIsSidebarOpen(false)}
             currentUser={currentUser}
+            recycleCounts={recycleCounts}
           />
         )}
         <div 

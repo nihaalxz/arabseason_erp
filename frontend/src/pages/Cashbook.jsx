@@ -2704,19 +2704,28 @@ const Cashbook = ({ currentUser = null }) => {
     }
   }
 
-  const fetchDashboardData = async () => {
+  const dashboardDataLoadedRef = useRef(false)
+  const bankFlowLoadedRef = useRef(false)
+  const bankFlowFilterMountedRef = useRef(false)
+  const staffLabourLoadedRef = useRef(false)
+  const monthEntriesLoadedYearRef = useRef(null)
+
+  const fetchDashboardData = async ({ includeOverviewExtras = false, force = false } = {}) => {
+    if (!force && dashboardDataLoadedRef.current && (!includeOverviewExtras || reportsAllEntries.length > 0)) {
+      return
+    }
     try {
       setCustomersLoading(true)
       setAllEntriesLoading(true)
       const [custRes, paysRes, entriesRes, repRes, salRes, expRes, jobsRes, venRes] = await Promise.all([
-        api.get('customers/', { params: { page_size: 500 } }).catch(() => ({ data: [] })),
-        api.get('customer-payments/', { params: { page_size: 500 } }).catch(() => ({ data: [] })),
-        api.get('cashbook-entries/', { params: { page_size: 5000 } }).catch(() => ({ data: [] })),
-        api.get('reports/').catch(() => ({ data: {} })),
-        api.get('salaries/', { params: { page_size: 500 } }).catch(() => ({ data: [] })),
-        api.get('expenses/', { params: { page_size: 500 } }).catch(() => ({ data: [] })),
-        api.get('job-orders/', { params: { page_size: 500 } }).catch(() => ({ data: [] })),
-        api.get('vendors/', { params: { page_size: 500 } }).catch(() => ({ data: [] }))
+        api.get('customers/', { params: { page_size: 100 } }).catch(() => ({ data: [] })),
+        includeOverviewExtras ? api.get('customer-payments/', { params: { page_size: 100 } }).catch(() => ({ data: [] })) : Promise.resolve({ data: null }),
+        api.get('cashbook-entries/', { params: { page_size: 500 } }).catch(() => ({ data: [] })),
+        includeOverviewExtras ? api.get('reports/').catch(() => ({ data: {} })) : Promise.resolve({ data: null }),
+        includeOverviewExtras ? api.get('salaries/', { params: { page_size: 100 } }).catch(() => ({ data: [] })) : Promise.resolve({ data: null }),
+        api.get('expenses/', { params: { page_size: 100 } }).catch(() => ({ data: [] })),
+        api.get('job-orders/', { params: { view_scope: 'all', page_size: 100 } }).catch(() => ({ data: [] })),
+        api.get('vendors/', { params: { page_size: 100 } }).catch(() => ({ data: [] }))
       ])
       const fetchedCust = custRes.data?.results || custRes.data
       if (Array.isArray(fetchedCust) && fetchedCust.length > 0) setCustomers(fetchedCust)
@@ -2724,17 +2733,24 @@ const Cashbook = ({ currentUser = null }) => {
       const fetchedVen = venRes.data?.results || venRes.data
       if (Array.isArray(fetchedVen) && fetchedVen.length > 0) setVendors(fetchedVen)
 
-      setCustomerPayments(paysRes.data?.results || paysRes.data || [])
+      if (paysRes.data) setCustomerPayments(paysRes.data?.results || paysRes.data || [])
       setAllCashEntries(entriesRes.data?.results || entriesRes.data || [])
-      setVendorsReport(repRes.data?.vendors || [])
-      setReportsAllEntries(repRes.data?.all_entries || [])
-      setReportsEditedEntries(repRes.data?.edited_entries || [])
-      setSalariesList(salRes.data?.results || salRes.data || [])
+      if (repRes.data) {
+        setVendorsReport(repRes.data?.vendors || [])
+        setReportsAllEntries(repRes.data?.all_entries || [])
+        setReportsEditedEntries(repRes.data?.edited_entries || [])
+      }
+      if (salRes.data) setSalariesList(salRes.data?.results || salRes.data || [])
 
       const fetchedExp = expRes.data?.results || expRes.data
       if (Array.isArray(fetchedExp) && fetchedExp.length > 0) setExpensesList(fetchedExp)
 
-      setJobOrders(jobsRes.data?.results || jobsRes.data || [])
+      const fetchedJobs = jobsRes.data?.results || jobsRes.data || []
+      setJobOrders(fetchedJobs)
+      if (Array.isArray(fetchedJobs) && fetchedJobs.length > 0) {
+        setJobOrdersList(prev => (prev.length === 0 ? fetchedJobs : prev))
+      }
+      dashboardDataLoadedRef.current = true
       fetchPendingAllowances()
     } catch (e) {
       console.error('Error fetching dashboard extra data:', e)
@@ -2749,22 +2765,21 @@ const Cashbook = ({ currentUser = null }) => {
   const handleUniversalRefresh = async () => {
     try {
       setIsUniversalRefreshing(true)
+      const isOverview = activeTab === 'bank_dashboard' || activeTab === 'overview' || activeTab === 'dashboard' || activeTab === 'bank_flow'
       const tasks = [
         fetchBanks(),
         fetchPettyCashAccounts(),
         fetchPendingAllowances(),
-        fetchBankFlow(),
-        fetchDashboardData(),
-        fetchExpensesList(),
-        fetchCustomersList(),
-        fetchCustomersSummary(),
-        fetchVendorsList(),
-        fetchJobOrdersList(),
-        fetchStaffUsers(),
-        fetchLabourList(),
-        fetchMonthEntries(monthYearView),
+        fetchDashboardData({ includeOverviewExtras: isOverview, force: true }),
         fetchBooks()
       ]
+      if (isOverview) tasks.push(fetchBankFlow())
+      if (activeTab === 'expenses') tasks.push(fetchExpensesList())
+      if (activeTab === 'customers') tasks.push(fetchCustomersList(), fetchCustomersSummary())
+      if (activeTab === 'vendors') tasks.push(fetchVendorsList())
+      if (activeTab === 'job_orders' || activeTab === 'planning') tasks.push(fetchJobOrdersList())
+      if (activeTab === 'labour') tasks.push(fetchStaffUsers(), fetchLabourList())
+      if (activeTab === 'books' || activeTab === 'book') tasks.push(fetchMonthEntries(monthYearView, true))
       if (selectedAccountForStatement) {
         tasks.push(fetchAccountStatement(selectedAccountForStatement))
       }
@@ -2792,24 +2807,26 @@ const Cashbook = ({ currentUser = null }) => {
     tab === 'cash_ledger'
   )
 
+  const isOverviewBankFlowTab = (tab) => (
+    tab === 'overview' ||
+    tab === 'dashboard' ||
+    tab === 'bank_flow' ||
+    tab === 'bank_dashboard'
+  )
+
   useEffect(() => {
     fetchBooks()
     fetchBanks()
     fetchPettyCashAccounts()
-    if (isDashboardOrLedgerTab(activeTab)) {
-      fetchBankFlow()
-      fetchDashboardData()
-    }
-    fetchStaffUsers()
-    fetchLabourList()
-    fetchMonthEntries(monthYearView)
 
     const handlePettyUpdated = () => {
       fetchPettyCashAccounts()
       fetchBanks()
-      if (isDashboardOrLedgerTab(activeTab)) {
+      if (isOverviewBankFlowTab(activeTab)) {
         fetchBankFlow()
-        fetchDashboardData()
+      }
+      if (isDashboardOrLedgerTab(activeTab)) {
+        fetchDashboardData({ includeOverviewExtras: isOverviewBankFlowTab(activeTab), force: true })
       }
     }
     window.addEventListener('petty-cash-updated', handlePettyUpdated)
@@ -2817,14 +2834,31 @@ const Cashbook = ({ currentUser = null }) => {
   }, [])
 
   useEffect(() => {
-    if (isDashboardOrLedgerTab(activeTab)) {
+    if (isOverviewBankFlowTab(activeTab) && !bankFlowLoadedRef.current) {
+      bankFlowLoadedRef.current = true
       fetchBankFlow()
-      fetchDashboardData()
+    }
+    if (isDashboardOrLedgerTab(activeTab)) {
+      fetchDashboardData({ includeOverviewExtras: isOverviewBankFlowTab(activeTab) })
+    }
+    if (activeTab === 'labour' && !staffLabourLoadedRef.current) {
+      staffLabourLoadedRef.current = true
+      fetchStaffUsers()
+      fetchLabourList()
+    }
+    if ((activeTab === 'books' || activeTab === 'book') && monthEntriesLoadedYearRef.current !== monthYearView) {
+      fetchMonthEntries(monthYearView)
     }
   }, [activeTab])
 
   useEffect(() => {
-    fetchBankFlow()
+    if (!bankFlowFilterMountedRef.current) {
+      bankFlowFilterMountedRef.current = true
+      return
+    }
+    if (isOverviewBankFlowTab(activeTab)) {
+      fetchBankFlow()
+    }
   }, [bankFlowDuration, bankFlowBankId, bankFlowType, bankFlowSearch])
 
   useEffect(() => {
@@ -2834,12 +2868,14 @@ const Cashbook = ({ currentUser = null }) => {
   }, [selectedBook?.id])
 
   // Fetch per-month aggregated entry stats (including per-book breakdown) for the given year
-  const fetchMonthEntries = async (year) => {
+  const fetchMonthEntries = async (year, force = false) => {
     if (!year) return
+    if (!force && monthEntriesLoadedYearRef.current === year) return
+    monthEntriesLoadedYearRef.current = year
     try {
       setMonthEntriesLoading(true)
       const res = await api.get('cashbook-entries/', {
-        params: { start_date: `${year}-01-01`, end_date: `${year}-12-31`, page_size: 9999 }
+        params: { start_date: `${year}-01-01`, end_date: `${year}-12-31`, page_size: 1000 }
       })
       const allEnts = res.data?.results || res.data || []
 
@@ -2898,7 +2934,9 @@ const Cashbook = ({ currentUser = null }) => {
   }
 
   useEffect(() => {
-    fetchMonthEntries(monthYearView)
+    if (activeTab === 'books' || activeTab === 'book') {
+      fetchMonthEntries(monthYearView)
+    }
   }, [monthYearView])
 
   // Toggle month accordion open/close

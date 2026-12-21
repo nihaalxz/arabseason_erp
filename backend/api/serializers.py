@@ -268,8 +268,8 @@ class JobOrderLookupSerializer(serializers.ModelSerializer):
         return self.get_balance(obj)
 
 class SalespersonSerializer(serializers.ModelSerializer):
-    customers_count = serializers.IntegerField(source='customers.count', read_only=True)
-    enquiries_count = serializers.IntegerField(source='enquiries.count', read_only=True)
+    customers_count = serializers.SerializerMethodField()
+    enquiries_count = serializers.SerializerMethodField()
     job_orders_count = serializers.SerializerMethodField()
     total_sales = serializers.SerializerMethodField()
     paid_amount = serializers.SerializerMethodField()
@@ -280,17 +280,24 @@ class SalespersonSerializer(serializers.ModelSerializer):
         model = Salesperson
         fields = '__all__'
 
+    def get_customers_count(self, obj):
+        return len(obj.customers.all())
+
+    def get_enquiries_count(self, obj):
+        return len(obj.enquiries.all())
+
+    def _active_jobs(self, obj):
+        return [j for j in obj.job_orders.all() if j.status != 'Cancelled']
+
     def get_job_orders_count(self, obj):
-        return obj.job_orders.exclude(status='Cancelled').count()
+        return len(self._active_jobs(obj))
 
     def get_total_sales(self, obj):
-        active_jobs = obj.job_orders.exclude(status='Cancelled')
-        total = sum(float(j.total_amount or 0) for j in active_jobs)
+        total = sum(float(j.total_amount or 0) for j in self._active_jobs(obj))
         return round(total, 2)
 
     def get_paid_amount(self, obj):
-        active_jobs = obj.job_orders.exclude(status='Cancelled')
-        paid = sum(sum(float(p.amount or 0) for p in j.customer_payments.all()) for j in active_jobs)
+        paid = sum(sum(float(p.amount or 0) for p in j.customer_payments.all()) for j in self._active_jobs(obj))
         return round(paid, 2)
 
     def get_pending_balance(self, obj):
@@ -313,7 +320,7 @@ class PendingJobOrderSerializer(serializers.ModelSerializer):
     created_by_name = serializers.ReadOnlyField(source='created_by.username')
     converted_job_order_id = serializers.ReadOnlyField(source='converted_job.order_id')
     converted_job_title = serializers.ReadOnlyField(source='converted_job.title')
-    salesperson_detail = SalespersonSerializer(source='salesperson', read_only=True)
+    salesperson_detail = serializers.SerializerMethodField()
 
     class Meta:
         model = PendingJobOrder
@@ -328,7 +335,7 @@ class PendingJobOrderSerializer(serializers.ModelSerializer):
 class JobOrderSerializer(serializers.ModelSerializer):
     customer_name = serializers.ReadOnlyField(source='customer.name')
     vendor_name = serializers.ReadOnlyField(source='vendor.name')
-    salesperson_detail = SalespersonSerializer(source='salesperson', read_only=True)
+    salesperson_detail = serializers.SerializerMethodField()
     created_by_name = serializers.SerializerMethodField()
     assigned_to_name = serializers.SerializerMethodField()
     assigned_by_name = serializers.SerializerMethodField()
@@ -430,6 +437,25 @@ class JobOrderSerializer(serializers.ModelSerializer):
                     attrs['payment_type'] = 'advance' if new_adv > Decimal('0.00') else 'full'
 
         return super().validate(attrs)
+
+    def get_fields(self):
+        fields = super().get_fields()
+        if self._is_list_view():
+            fields.pop('attachment', None)
+        return fields
+
+    def get_salesperson_detail(self, obj):
+        sp = getattr(obj, 'salesperson', None)
+        if not sp:
+            return None
+        if self._is_list_view():
+            return {
+                'id': sp.id,
+                'name': sp.name,
+                'phone': sp.phone,
+                'email': sp.email,
+            }
+        return SalespersonSerializer(sp, context=self.context).data
 
     def _is_list_view(self):
         request = self.context.get('request')
@@ -714,7 +740,10 @@ class JobOrderSerializer(serializers.ModelSerializer):
         # Detect list view — strip heavy base64 blobs for speed
         if self._is_list_view():
             # List view: strip attachment blobs, keep lightweight metadata only
-            has_att = bool(data.get('attachment') or cf.get('attachment') or
+            has_att_col = getattr(instance, '_has_attachment_db', None)
+            if has_att_col is None:
+                has_att_col = bool(data.get('attachment'))
+            has_att = bool(has_att_col or cf.get('attachment') or
                           (isinstance(cf.get('attachments'), list) and len(cf.get('attachments', [])) > 0))
             data['attachment'] = ''
             data['attachments'] = []
@@ -1164,7 +1193,11 @@ class ExpenseSerializer(serializers.ModelSerializer):
         if hasattr(obj, '_cached_channel_info'):
             return obj._cached_channel_info
         cf = obj.custom_fields if isinstance(getattr(obj, 'custom_fields', None), dict) else {}
-        linked = obj.cashbook_entries.filter(entry_type='out').exclude(approval_status='rejected').select_related('bank_account', 'petty_cash_account').first()
+        prefetched = getattr(obj, '_prefetched_out_cb_entries', None)
+        if prefetched is not None:
+            linked = prefetched[0] if prefetched else None
+        else:
+            linked = obj.cashbook_entries.filter(entry_type='out').exclude(approval_status='rejected').select_related('bank_account', 'petty_cash_account').first()
         if linked:
             p_mode = linked.payment_mode or cf.get('payment_method') or cf.get('payment_mode') or ('Bank Transfer' if (linked.bank_account_id or linked.bank_account_name) else 'Petty Cash')
             b_name = linked.bank_account_name or (linked.bank_account.bank_name if linked.bank_account else '') or cf.get('bank_account_name') or ''
@@ -1482,19 +1515,32 @@ class CashBookSerializer(serializers.ModelSerializer):
         read_only_fields = ['created_by']
 
     def get_total_in(self, obj):
+        annotated = getattr(obj, 'total_in_val', None)
+        if annotated is not None:
+            return float(annotated)
         val = obj.entries.filter(entry_type='in').aggregate(tot=Coalesce(Sum('amount'), Decimal('0'), output_field=models.DecimalField()))['tot']
         return float(val)
 
     def get_total_out(self, obj):
+        annotated = getattr(obj, 'total_out_val', None)
+        if annotated is not None:
+            return float(annotated)
         val = obj.entries.filter(entry_type='out').aggregate(tot=Coalesce(Sum('amount'), Decimal('0'), output_field=models.DecimalField()))['tot']
         return float(val)
 
     def get_net_balance(self, obj):
+        tin = getattr(obj, 'total_in_val', None)
+        tout = getattr(obj, 'total_out_val', None)
+        if tin is not None and tout is not None:
+            return float(Decimal(str(obj.opening_balance or 0)) + tin - tout)
         total_in = obj.entries.filter(entry_type='in').aggregate(tot=Coalesce(Sum('amount'), Decimal('0'), output_field=models.DecimalField()))['tot']
         total_out = obj.entries.filter(entry_type='out').aggregate(tot=Coalesce(Sum('amount'), Decimal('0'), output_field=models.DecimalField()))['tot']
         return float(Decimal(str(obj.opening_balance or 0)) + total_in - total_out)
 
     def get_entries_count(self, obj):
+        annotated = getattr(obj, 'entries_count_val', None)
+        if annotated is not None:
+            return int(annotated)
         return obj.entries.count()
 
 
@@ -2536,7 +2582,7 @@ class EnquiryFollowUpSerializer(serializers.ModelSerializer):
 class EnquirySerializer(serializers.ModelSerializer):
     follow_ups = EnquiryFollowUpSerializer(many=True, read_only=True)
     customer_detail = CustomerSerializer(source='customer', read_only=True)
-    salesperson_detail = SalespersonSerializer(source='salesperson', read_only=True)
+    salesperson_detail = serializers.SerializerMethodField()
     created_by_name = serializers.ReadOnlyField(source='created_by.username')
     assigned_to_name = serializers.ReadOnlyField(source='assigned_to.username')
     channel_display = serializers.CharField(source='get_channel_display', read_only=True)

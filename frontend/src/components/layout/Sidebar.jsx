@@ -27,7 +27,7 @@ const MODULE_KEY_MAP = {
   '/salary': 'salary',
 }
 
-const Sidebar = ({ isOpen, isPinned, isMobile, onTogglePin, onClose, currentUser }) => {
+const Sidebar = ({ isOpen, isPinned, isMobile, onTogglePin, onClose, currentUser, recycleCounts: recycleCountsProp = null }) => {
   const isAdmin = currentUser?.role === 'Admin' || currentUser?.is_admin || currentUser?.is_superuser
   const location = useLocation()
   const searchParams = new URLSearchParams(location.search)
@@ -37,15 +37,17 @@ const Sidebar = ({ isOpen, isPinned, isMobile, onTogglePin, onClose, currentUser
 
   // Track due enquiries count for badge notification
   const [dueEnquiriesCount, setDueEnquiriesCount] = useState(0)
-  const [recycleCounts, setRecycleCounts] = useState({ erp: 0, accounting: 0, cashbook: 0 })
+  const [localRecycleCounts, setLocalRecycleCounts] = useState({ erp: 0, accounting: 0, cashbook: 0 })
+  const recycleCounts = recycleCountsProp || localRecycleCounts
 
   useEffect(() => {
+    if (recycleCountsProp) return
     let isMounted = true
     const fetchRecycleCounts = async () => {
       try {
         const res = await api.get('recycle-bin/stats/')
         if (isMounted && res.data) {
-          setRecycleCounts({
+          setLocalRecycleCounts({
             erp: res.data.erp?.total_active || 0,
             accounting: res.data.accounting?.total_active || 0,
             cashbook: res.data.cashbook?.total_active || 0,
@@ -56,15 +58,16 @@ const Sidebar = ({ isOpen, isPinned, isMobile, onTogglePin, onClose, currentUser
     fetchRecycleCounts()
     const handleUpdate = () => fetchRecycleCounts()
     window.addEventListener('recycle-bin-updated', handleUpdate)
-    const timer = setInterval(fetchRecycleCounts, 30000)
+    const timer = setInterval(fetchRecycleCounts, 60000)
     return () => {
       isMounted = false
       window.removeEventListener('recycle-bin-updated', handleUpdate)
       clearInterval(timer)
     }
-  }, [location.pathname])
+  }, [Boolean(recycleCountsProp)])
 
   useEffect(() => {
+    if (activeModule !== 'officebook') return
     let isMounted = true
     const fetchDueEnquiries = async () => {
       try {
@@ -77,12 +80,12 @@ const Sidebar = ({ isOpen, isPinned, isMobile, onTogglePin, onClose, currentUser
       }
     }
     fetchDueEnquiries()
-    const timer = setInterval(fetchDueEnquiries, 15000)
+    const timer = setInterval(fetchDueEnquiries, 60000)
     return () => {
       isMounted = false
       clearInterval(timer)
     }
-  }, [location.pathname])
+  }, [activeModule])
 
   const checkIsActive = (itemPath) => {
     if (itemPath === '/accounting') {
