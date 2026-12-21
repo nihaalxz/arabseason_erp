@@ -1183,7 +1183,7 @@ const Cashbook = ({ currentUser = null }) => {
 
   const fetchJobOrdersList = useCallback(async () => {
     try {
-      const res = await api.get('job-orders/?view_scope=all&page_size=50')
+      const res = await api.get('job-orders/?view_scope=all&nopage=true')
       const data = res.data?.results || res.data || []
       setJobOrdersList(Array.isArray(data) ? data : [])
     } catch (err) {
@@ -2724,7 +2724,7 @@ const Cashbook = ({ currentUser = null }) => {
         includeOverviewExtras ? api.get('reports/').catch(() => ({ data: {} })) : Promise.resolve({ data: null }),
         includeOverviewExtras ? api.get('salaries/', { params: { page_size: 100 } }).catch(() => ({ data: [] })) : Promise.resolve({ data: null }),
         api.get('expenses/', { params: { page_size: 100 } }).catch(() => ({ data: [] })),
-        api.get('job-orders/', { params: { view_scope: 'all', page_size: 100 } }).catch(() => ({ data: [] })),
+        api.get('job-orders/', { params: { view_scope: 'all', nopage: 'true' } }).catch(() => ({ data: [] })),
         api.get('vendors/', { params: { page_size: 100 } }).catch(() => ({ data: [] }))
       ])
       const fetchedCust = custRes.data?.results || custRes.data

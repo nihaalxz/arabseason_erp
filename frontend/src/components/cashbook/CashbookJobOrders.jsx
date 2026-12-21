@@ -378,7 +378,7 @@ export default function CashbookJobOrders({
     isFetchingJobOrdersRef.current = true
     try {
       setLoading(prev => jobOrdersCountRef.current === 0 ? true : prev)
-      const res = await api.get('job-orders/?view_scope=all&page_size=50')
+      const res = await api.get('job-orders/?view_scope=all&nopage=true')
       const data = res.data?.results || res.data || []
       const list = Array.isArray(data) ? data : []
       jobOrdersCountRef.current = list.length
@@ -399,7 +399,7 @@ export default function CashbookJobOrders({
 
   const fetchJobSummary = useCallback(async () => {
     try {
-      const res = await api.get('job-orders/summary/')
+      const res = await api.get('job-orders/summary/?view_scope=all')
       if (res.data) setJobSummary(res.data)
     } catch (err) {
       console.error('Failed to load job summary for cashbook:', err)
@@ -411,7 +411,7 @@ export default function CashbookJobOrders({
   // Fetch customers if not passed
   const fetchCustomers = useCallback(async () => {
     try {
-      const res = await api.get('customers/?page_size=100')
+      const res = await api.get('customers/?nopage=true')
       const data = res.data?.results || res.data || []
       setCustomers(Array.isArray(data) ? data : [])
     } catch (err) {
@@ -543,7 +543,7 @@ export default function CashbookJobOrders({
   // Filtered & Sorted List (includes Accounting JobOrders filters)
   const filteredJobOrders = useMemo(() => {
     const list = jobOrders.filter(j => {
-      const isCancelled = (j.status || '').toLowerCase() === 'cancelled'
+      const isCancelled = (j.status || '').trim().toLowerCase() === 'cancelled'
       // Only show cancelled orders when 'Cancelled' tab is explicitly selected
       if (statusFilter === 'Cancelled') {
         if (!isCancelled) return false
@@ -553,9 +553,10 @@ export default function CashbookJobOrders({
       }
 
       // Status filter
-      if (statusFilter === 'In Progress' && (j.status || '').toLowerCase() !== 'in progress') return false
-      if (statusFilter === 'Completed' && (j.status || '').toLowerCase() !== 'completed') return false
-      if (statusFilter === 'Pending' && (j.status || '').toLowerCase() !== 'pending') return false
+      const normStatus = (j.status || '').trim().toLowerCase()
+      if (statusFilter === 'In Progress' && normStatus !== 'in progress') return false
+      if (statusFilter === 'Completed' && normStatus !== 'completed') return false
+      if (statusFilter === 'Pending' && normStatus !== 'pending') return false
       if (statusFilter === 'Payment Due') {
         const bal = parseFloat(j.balance)
         const due = !isNaN(bal) ? bal : ((parseFloat(j.total_amount) || 0) - (parseFloat(j.paid_amount) || 0))
