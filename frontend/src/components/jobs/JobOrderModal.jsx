@@ -45,6 +45,51 @@ const getLinkedProjectTitle = (job) => {
   return ''
 }
 
+const extractAttachments = (job) => {
+  if (!job) return []
+  const normalizeList = (list) => list
+    .filter((att) => att && typeof att === 'object')
+    .map((att, idx) => ({
+      id: att.id || `att-${idx}`,
+      name: att.name || att.file_name || att.attachment_name || `Attachment ${idx + 1}`,
+      url: att.url || att.file_url || att.file || att.dataUrl || '',
+      type: att.type || att.file_type || 'image/jpeg',
+      ...(att.size !== undefined ? { size: att.size } : {}),
+      ...(att.has_blob ? { has_blob: true } : {}),
+    }))
+
+  if (Array.isArray(job.attachments) && job.attachments.length > 0) {
+    return normalizeList(job.attachments)
+  }
+  if (Array.isArray(job.custom_fields?.attachments) && job.custom_fields.attachments.length > 0) {
+    return normalizeList(job.custom_fields.attachments)
+  }
+  const singleUrl = job.attachment || job.attachment_url || job.custom_fields?.attachment
+  if (singleUrl) {
+    return [{
+      name: job.attachment_name || job.custom_fields?.attachment_name || 'Attachment',
+      url: singleUrl,
+      type: job.attachment_type || job.custom_fields?.attachment_type || 'image/jpeg',
+    }]
+  }
+  return []
+}
+
+const needsAttachmentHydration = (job) => {
+  if (!job || !job.id) return false
+  const existing = extractAttachments(job)
+  if (existing.some((att) => att.has_blob && !att.url)) {
+    return true
+  }
+  if (existing.length > 0 && existing.every((att) => Boolean(att.url))) {
+    return false
+  }
+  if (job.has_attachment === false) {
+    return false
+  }
+  return true
+}
+
 export default function JobOrderModal({
   isOpen,
   onClose,
@@ -130,9 +175,15 @@ export default function JobOrderModal({
   const [newSalespersonForm, setNewSalespersonForm] = useState({ name: '', phone: '', email: '' })
   const [submittingSalesperson, setSubmittingSalesperson] = useState(false)
 
-  // Attachment Preview Modal
+  // Attachment Preview Modal & Hydration State
   const [previewAttachment, setPreviewAttachment] = useState(null)
   const [attachments, setAttachments] = useState([])
+  const [attachmentsLoading, setAttachmentsLoading] = useState(false)
+  const [attachmentsHydrationError, setAttachmentsHydrationError] = useState(false)
+  const [hydrateRetryTick, setHydrateRetryTick] = useState(0)
+  const initializedKeyRef = useRef(null)
+  const attachmentsHydratedRef = useRef(false)
+  const attachmentsModifiedRef = useRef(false)
 
   // Fetch Lookups
   const fetchLookups = useCallback(async () => {
@@ -223,9 +274,26 @@ export default function JobOrderModal({
     }
   }
 
-  // Populate form on open / edit
+  // Populate form on open / edit (once per modal open / target record)
   useEffect(() => {
-    if (!isOpen) return
+    if (!isOpen) {
+      initializedKeyRef.current = null
+      attachmentsHydratedRef.current = false
+      attachmentsModifiedRef.current = false
+      setAttachmentsLoading(false)
+      setAttachmentsHydrationError(false)
+      return
+    }
+
+    const initKey = editingJob
+      ? `edit:${editingJob.id}`
+      : (selectedPendingForCreation ? `pending:${selectedPendingForCreation.id}` : 'new')
+
+    if (initializedKeyRef.current === initKey) return
+    initializedKeyRef.current = initKey
+    attachmentsHydratedRef.current = false
+    attachmentsModifiedRef.current = false
+    setAttachmentsHydrationError(false)
 
     fetchLookups()
 
@@ -251,6 +319,9 @@ export default function JobOrderModal({
       setContractPrefix(pfx || 'JOB')
       setContractNumber(num ? num.padStart(4, '0') : '')
 
+      const initialAttachments = extractAttachments(editingJob)
+      const readyAttachments = initialAttachments.filter((att) => Boolean(att.url))
+
       setFormData({
         order_id: editingJob.order_id || '',
         invoice_number: editingJob.invoice_number || '',
@@ -272,24 +343,15 @@ export default function JobOrderModal({
         payment_collected_by: editingJob.payment_collected_by || '',
         assigned_to: editingJob.assigned_to || '',
         custom_fields: editingJob.custom_fields || {},
-        attachment: editingJob.attachment || editingJob.custom_fields?.attachment || '',
-        attachment_name: editingJob.attachment_name || editingJob.custom_fields?.attachment_name || '',
-        attachment_type: editingJob.attachment_type || editingJob.custom_fields?.attachment_type || ''
+        attachment: readyAttachments[0]?.url || editingJob.attachment || editingJob.custom_fields?.attachment || '',
+        attachment_name: readyAttachments[0]?.name || editingJob.attachment_name || editingJob.custom_fields?.attachment_name || '',
+        attachment_type: readyAttachments[0]?.type || editingJob.attachment_type || editingJob.custom_fields?.attachment_type || ''
       })
 
-      let initialAttachments = []
-      if (Array.isArray(editingJob.attachments) && editingJob.attachments.length > 0) {
-        initialAttachments = editingJob.attachments
-      } else if (Array.isArray(editingJob.custom_fields?.attachments) && editingJob.custom_fields.attachments.length > 0) {
-        initialAttachments = editingJob.custom_fields.attachments
-      } else if (editingJob.attachment || editingJob.custom_fields?.attachment) {
-        initialAttachments = [{
-          name: editingJob.attachment_name || editingJob.custom_fields?.attachment_name || 'Attachment',
-          url: editingJob.attachment || editingJob.custom_fields?.attachment,
-          type: editingJob.attachment_type || editingJob.custom_fields?.attachment_type || 'image/jpeg'
-        }]
+      setAttachments(readyAttachments)
+      if (!needsAttachmentHydration(editingJob)) {
+        attachmentsHydratedRef.current = true
       }
-      setAttachments(initialAttachments)
       setCustomerPriorBalance(parseFloat(editingJob.prior_balance || 0))
     } else if (selectedPendingForCreation) {
       const pending = selectedPendingForCreation
@@ -405,7 +467,76 @@ export default function JobOrderModal({
 
     setFormError('')
     setSubmitting(false)
-  }, [isOpen, editingJob, selectedPendingForCreation])
+  }, [isOpen, editingJob, selectedPendingForCreation, fetchLookups])
+
+  // Hydrate full attachments when editingJob came from a stripped list/summary payload
+  useEffect(() => {
+    if (!isOpen || !editingJob?.id) return
+    if (attachmentsHydratedRef.current) return
+
+    if (!needsAttachmentHydration(editingJob)) {
+      const ready = extractAttachments(editingJob).filter((att) => Boolean(att.url))
+      if (!attachmentsModifiedRef.current) {
+        setAttachments(ready)
+        const first = ready[0] || null
+        setFormData((f) => ({
+          ...f,
+          attachment: first ? first.url : '',
+          attachment_name: first ? first.name : '',
+          attachment_type: first ? first.type : '',
+          custom_fields: {
+            ...(editingJob.custom_fields || {}),
+            ...(f.custom_fields || {}),
+          },
+        }))
+      }
+      attachmentsHydratedRef.current = true
+      setAttachmentsLoading(false)
+      setAttachmentsHydrationError(false)
+      return
+    }
+
+    let cancelled = false
+    setAttachmentsLoading(true)
+    setAttachmentsHydrationError(false)
+
+    api.get(`job-orders/${editingJob.id}/`)
+      .then((res) => {
+        if (cancelled) return
+        const fullJob = res.data || {}
+        const hydrated = extractAttachments(fullJob).filter((att) => Boolean(att.url))
+        attachmentsHydratedRef.current = true
+
+        setAttachments((prev) => {
+          const userAdded = prev.filter((item) => item && item._userAdded)
+          const merged = attachmentsModifiedRef.current
+            ? [...prev]
+            : [...hydrated, ...userAdded]
+          const first = merged[0] || null
+          setFormData((f) => ({
+            ...f,
+            attachment: first ? first.url : '',
+            attachment_name: first ? first.name : '',
+            attachment_type: first ? first.type : '',
+            custom_fields: {
+              ...(fullJob.custom_fields || {}),
+              ...(f.custom_fields || {}),
+            },
+          }))
+          return merged
+        })
+      })
+      .catch((err) => {
+        if (cancelled) return
+        console.error('Failed to hydrate job order attachments:', err)
+        setAttachmentsHydrationError(true)
+      })
+      .finally(() => {
+        if (!cancelled) setAttachmentsLoading(false)
+      })
+
+    return () => { cancelled = true }
+  }, [isOpen, editingJob, hydrateRetryTick])
 
   // Scope of Work handlers
   const handleDescriptionChange = (index, value) => {
@@ -454,8 +585,10 @@ export default function JobOrderModal({
     })
 
     Promise.all(readers).then(newItems => {
+      attachmentsModifiedRef.current = true
+      const taggedItems = newItems.map(item => ({ ...item, _userAdded: true }))
       setAttachments(prev => {
-        const updated = [...prev, ...newItems]
+        const updated = [...prev, ...taggedItems]
         const first = updated[0]
         setFormData(f => ({
           ...f,
@@ -469,6 +602,7 @@ export default function JobOrderModal({
   }
 
   const handleRemoveAttachment = (index) => {
+    attachmentsModifiedRef.current = true
     setAttachments(prev => {
       const updated = prev.filter((_, i) => i !== index)
       const first = updated[0]
@@ -482,8 +616,61 @@ export default function JobOrderModal({
     })
   }
 
+  const closePreviewAttachment = useCallback(() => {
+    setPreviewAttachment((prev) => {
+      if (prev?.blobUrl && prev.blobUrl.startsWith('blob:')) {
+        try { URL.revokeObjectURL(prev.blobUrl) } catch {}
+      }
+      return null
+    })
+  }, [])
+
+  const openAttachmentPreview = useCallback((item) => {
+    const dataUrl = item?.url || item?.dataUrl || ''
+    const fileName = item?.name || 'Attachment'
+    const mimeType = item?.type || (fileName.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/jpeg')
+    if (!dataUrl) return
+
+    let blobUrl = ''
+    if (dataUrl.startsWith('data:')) {
+      try {
+        const arr = dataUrl.split(',')
+        if (arr.length > 1) {
+          const bstr = atob(arr[1])
+          let n = bstr.length
+          const u8arr = new Uint8Array(n)
+          while (n--) {
+            u8arr[n] = bstr.charCodeAt(n)
+          }
+          const blob = new Blob([u8arr], { type: mimeType })
+          blobUrl = URL.createObjectURL(blob)
+        }
+      } catch (err) {
+        console.error('Preview blob conversion error:', err)
+      }
+    }
+
+    setPreviewAttachment((prev) => {
+      if (prev?.blobUrl && prev.blobUrl.startsWith('blob:')) {
+        try { URL.revokeObjectURL(prev.blobUrl) } catch {}
+      }
+      return { name: fileName, dataUrl, blobUrl, type: mimeType }
+    })
+  }, [])
+
   const handleDownloadAttachment = (dataUrl, fileName, mimeType) => {
     if (!dataUrl) return
+    if (!dataUrl.startsWith('data:')) {
+      const link = document.createElement('a')
+      link.href = dataUrl
+      link.download = fileName || 'attachment'
+      link.target = '_blank'
+      link.rel = 'noreferrer'
+      document.body.appendChild(link)
+      link.click()
+      document.body.removeChild(link)
+      return
+    }
     try {
       const arr = dataUrl.split(',')
       const bstr = atob(arr[1])
@@ -673,15 +860,26 @@ export default function JobOrderModal({
         return setFormError('Please select a payment source account for the advance payment.')
       }
 
+      if (attachmentsLoading) {
+        setSubmitting(false)
+        return setFormError('Please wait for existing attachments to finish loading before saving.')
+      }
+      if (editingJob && attachmentsHydrationError && !attachmentsModifiedRef.current) {
+        setSubmitting(false)
+        return setFormError('Existing attachments could not be loaded. Please click Retry in the Attachments section before saving.')
+      }
+
       const finalDescription = (descriptions || []).map(d => d.trim()).filter(Boolean).join('\n')
-      const primaryAttachment = attachments[0] || null
+      const cleanAttachments = attachments.map(({ _userAdded, has_blob, ...rest }) => rest)
+      const primaryAttachment = cleanAttachments[0] || null
+
       const payload = {
         ...formData,
         order_id: finalOrderId,
         description: finalDescription,
         custom_fields: {
           ...(formData.custom_fields || {}),
-          attachments: attachments,
+          attachments: cleanAttachments,
           attachment: primaryAttachment ? primaryAttachment.url : '',
           attachment_name: primaryAttachment ? primaryAttachment.name : '',
           attachment_type: primaryAttachment ? primaryAttachment.type : ''
@@ -784,7 +982,7 @@ export default function JobOrderModal({
               type="submit"
               form="job-order-form"
               className="cred-modal-submit-btn"
-              disabled={submitting}
+              disabled={submitting || attachmentsLoading}
             >
               {submitting ? (editingJob ? 'Saving...' : 'Creating...') : (editingJob ? 'Save Changes' : 'Create Job Order')}
             </button>
@@ -1181,12 +1379,54 @@ export default function JobOrderModal({
             {/* 11. Attachments (Supports multiple files) */}
             <div style={{ gridColumn: '1 / -1' }}>
               <Field label="Attachments">
+                {attachmentsLoading && (
+                  <div style={{
+                    fontSize: '12px',
+                    color: 'var(--text-muted, #8C8C8C)',
+                    marginBottom: '6px'
+                  }}>
+                    Loading original attachments...
+                  </div>
+                )}
+                {attachmentsHydrationError && (
+                  <div style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '8px',
+                    padding: '6px 10px',
+                    marginBottom: '8px',
+                    borderRadius: '8px',
+                    backgroundColor: '#FEF3C7',
+                    border: '1px solid #FDE68A',
+                    color: '#92400E',
+                    fontSize: '12px'
+                  }}>
+                    <span>Could not load existing attachments. Click Retry before saving.</span>
+                    <button
+                      type="button"
+                      onClick={() => setHydrateRetryTick((t) => t + 1)}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        color: '#92400E',
+                        fontWeight: 600,
+                        textDecoration: 'underline',
+                        cursor: 'pointer',
+                        padding: 0,
+                        flexShrink: 0
+                      }}
+                    >
+                      Retry
+                    </button>
+                  </div>
+                )}
                 <Dropzone
                   multiple
                   values={attachments}
                   onUpload={handleAttachmentChange}
                   onRemove={handleRemoveAttachment}
-                  onPreview={(item) => setPreviewAttachment({ name: item.name, dataUrl: item.url, type: item.type })}
+                  onPreview={openAttachmentPreview}
                   placeholder="Click or drag files to upload documents or images"
                   hint="PDF, JPG, PNG up to 10MB (Multiple files allowed)"
                 />
@@ -1302,7 +1542,7 @@ export default function JobOrderModal({
       {previewAttachment && (
         <ModalShell
           isOpen={!!previewAttachment}
-          onClose={() => setPreviewAttachment(null)}
+          onClose={closePreviewAttachment}
           title={`Attachment: ${previewAttachment.name}`}
           maxWidth="820px"
           footer={
@@ -1310,7 +1550,7 @@ export default function JobOrderModal({
               <button
                 type="button"
                 className="cred-modal-cancel-btn"
-                onClick={() => setPreviewAttachment(null)}
+                onClick={closePreviewAttachment}
               >
                 Close
               </button>

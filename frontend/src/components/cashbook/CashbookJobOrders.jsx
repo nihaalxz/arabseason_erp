@@ -193,6 +193,7 @@ export default function CashbookJobOrders({
   const [filterClient, setFilterClient] = useState('all')
   const [filterCreatedBy, setFilterCreatedBy] = useState('all')
   const [filterSalesperson, setFilterSalesperson] = useState('all')
+  const [filterZeroTotal, setFilterZeroTotal] = useState(false)
   const [sortValue, setSortValue] = useState('created_at:desc')
   const [staffOptions, setStaffOptions] = useState([])
   const [salespersons, setSalespersons] = useState([])
@@ -531,6 +532,14 @@ export default function CashbookJobOrders({
     })
   }, [jobOrders])
 
+  const zeroTotalOrdersCount = useMemo(() => {
+    return jobOrders.filter(j => {
+      if ((j.status || '').toLowerCase() === 'cancelled') return false
+      const total = parseFloat(j.total_amount)
+      return isNaN(total) || Math.abs(total) <= 0.001
+    }).length
+  }, [jobOrders])
+
   // Filtered & Sorted List (includes Accounting JobOrders filters)
   const filteredJobOrders = useMemo(() => {
     const list = jobOrders.filter(j => {
@@ -600,6 +609,12 @@ export default function CashbookJobOrders({
         return false
       }
 
+      // Total amount = 0 filter (job orders where total amount is not added)
+      if (filterZeroTotal) {
+        const total = parseFloat(j.total_amount)
+        if (!isNaN(total) && Math.abs(total) > 0.001) return false
+      }
+
       // Search query
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase()
@@ -632,7 +647,7 @@ export default function CashbookJobOrders({
       }
       return String(a[sf] || '').localeCompare(String(b[sf] || '')) * dir
     })
-  }, [jobOrders, statusFilter, filterPayment, filterClient, filterCreatedBy, filterSalesperson, searchQuery, sortValue, staffOptions])
+  }, [jobOrders, statusFilter, filterPayment, filterClient, filterCreatedBy, filterSalesperson, filterZeroTotal, searchQuery, sortValue, staffOptions])
 
   const paymentDropdownOptions = useMemo(() => [
     { value: '', label: 'All payments' },
@@ -680,7 +695,7 @@ export default function CashbookJobOrders({
   ], [])
 
   // Pagination for job orders
-  const jobOrdersResetKey = `${statusFilter}_${filterPayment}_${filterClient}_${filterCreatedBy}_${filterSalesperson}_${sortValue}_${searchQuery}`;
+  const jobOrdersResetKey = `${statusFilter}_${filterPayment}_${filterClient}_${filterCreatedBy}_${filterSalesperson}_${filterZeroTotal}_${sortValue}_${searchQuery}`;
   const {
     pageItems: pagedJobOrders,
     page: jobOrdersPage,
@@ -1671,6 +1686,82 @@ export default function CashbookJobOrders({
             align="right"
             ariaLabel="Sort job orders"
           />
+          <button
+            type="button"
+            id="officebook-jobs-zero-total-filter"
+            onClick={() => setFilterZeroTotal(prev => !prev)}
+            aria-pressed={filterZeroTotal}
+            title="Show only job orders where total amount is 0 or not added"
+            style={{
+              height: '38px',
+              padding: '0 14px',
+              borderRadius: '10px',
+              border: filterZeroTotal
+                ? `1px solid ${isDarkMode ? '#FFFFFF' : '#0A0A0A'}`
+                : `1px solid ${inputBorder}`,
+              background: filterZeroTotal
+                ? (isDarkMode ? '#FFFFFF' : '#0A0A0A')
+                : inputBg,
+              color: filterZeroTotal
+                ? (isDarkMode ? '#0A0A0A' : '#FFFFFF')
+                : textPrimary,
+              fontSize: '0.825rem',
+              fontWeight: filterZeroTotal ? 600 : 500,
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              whiteSpace: 'nowrap',
+              transition: 'all 0.15s ease'
+            }}
+          >
+            <span>total amount = 0</span>
+            <span style={{
+              fontSize: '0.72rem',
+              fontWeight: 600,
+              opacity: filterZeroTotal ? 0.85 : 0.65,
+              fontVariantNumeric: 'tabular-nums'
+            }}>
+              {zeroTotalOrdersCount}
+            </span>
+          </button>
+        </div>
+      )}
+
+      {effectiveIsMobile && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '1rem' }}>
+          <button
+            type="button"
+            id="officebook-jobs-zero-total-filter-mobile"
+            onClick={() => setFilterZeroTotal(prev => !prev)}
+            aria-pressed={filterZeroTotal}
+            style={{
+              height: '36px',
+              padding: '0 14px',
+              borderRadius: '999px',
+              border: filterZeroTotal
+                ? `1px solid ${isDarkMode ? '#FFFFFF' : '#0A0A0A'}`
+                : `1px solid ${inputBorder}`,
+              background: filterZeroTotal
+                ? (isDarkMode ? '#FFFFFF' : '#0A0A0A')
+                : inputBg,
+              color: filterZeroTotal
+                ? (isDarkMode ? '#0A0A0A' : '#FFFFFF')
+                : textPrimary,
+              fontSize: '0.8rem',
+              fontWeight: filterZeroTotal ? 600 : 500,
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              whiteSpace: 'nowrap'
+            }}
+          >
+            <span>total amount = 0</span>
+            <span style={{ fontSize: '0.72rem', opacity: 0.75, fontVariantNumeric: 'tabular-nums' }}>
+              {zeroTotalOrdersCount}
+            </span>
+          </button>
         </div>
       )}
 
@@ -2365,7 +2456,10 @@ export default function CashbookJobOrders({
       {/* ========================================================= */}
       <JobOrderModal
         isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
+        onClose={() => {
+          setIsModalOpen(false)
+          setEditingJob(null)
+        }}
         editingJob={editingJob}
         existingJobs={jobOrders || []}
         currentUser={currentUser}
@@ -2375,6 +2469,7 @@ export default function CashbookJobOrders({
           } else {
             setJobOrders(prev => prev.map(j => j.id === savedJob.id ? { ...j, ...savedJob } : j))
           }
+          setEditingJob(null)
           fetchJobOrders(true)
           fetchJobSummary()
         }}

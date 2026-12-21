@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
   Users, 
@@ -49,6 +50,7 @@ const CredCustomersView = ({
   onDeleteCustomer,
   onNavigate
 }) => {
+  const navigate = useNavigate();
   const [activeFilter, setActiveFilter] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCustomerId, setSelectedCustomerId] = useState('all');
@@ -751,7 +753,11 @@ const CredCustomersView = ({
             const initialLetter = (c.name || c.company_name || c.company || 'C').charAt(0).toUpperCase();
 
             return (
-              <div key={c.id || idx} style={{ display: 'flex', flexDirection: 'column' }}>
+              <div
+                key={c.id || idx}
+                onClick={() => c.id && navigate(`/officebook/customers/${c.id}`)}
+                style={{ display: 'flex', flexDirection: 'column', cursor: c.id ? 'pointer' : 'default' }}
+              >
                 {/* Tier 1: Avatar | Name + Subline | Status dot + plain text */}
                 <div style={{
                   display: 'flex',
@@ -1018,8 +1024,10 @@ const CredCustomersView = ({
                     <tr
                       key={c.id || idx}
                       className="cred-table-row"
+                      onClick={() => c.id && navigate(`/officebook/customers/${c.id}`)}
                       style={{
-                        borderBottom: '1px solid var(--border, #E4E4E4)'
+                        borderBottom: '1px solid var(--border, #E4E4E4)',
+                        cursor: c.id ? 'pointer' : 'default'
                       }}
                     >
                       {/* CLIENT / COMPANY */}

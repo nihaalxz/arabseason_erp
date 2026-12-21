@@ -48,7 +48,7 @@ export function resolveNotificationRoute(notif, inOfficebook = false) {
   if (combined.includes('planning') || combined.includes('project plan')) return '/officebook?tab=planning';
 
   if (combined.includes('vendor')) {
-    return inOfficebook ? '/officebook?tab=vendors' : '/accounting/vendors';
+    return '/officebook?tab=vendors';
   }
   if (combined.includes('customer')) {
     return inOfficebook ? '/officebook?tab=customers' : '/accounting/customers';

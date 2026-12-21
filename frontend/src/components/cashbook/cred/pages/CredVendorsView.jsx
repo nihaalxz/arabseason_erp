@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
   Building2, 
@@ -47,6 +48,7 @@ const CredVendorsView = ({
   onDeleteVendor,
   onNavigate
 }) => {
+  const navigate = useNavigate();
   const [activeFilter, setActiveFilter] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -625,7 +627,11 @@ const CredVendorsView = ({
             const initialLetter = (vendorName || companyName || 'V').charAt(0).toUpperCase();
 
             return (
-              <div key={v.id || idx} style={{ display: 'flex', flexDirection: 'column' }}>
+              <div
+                key={v.id || idx}
+                onClick={() => v.id && navigate(`/officebook/vendors/${v.id}`)}
+                style={{ display: 'flex', flexDirection: 'column', cursor: v.id ? 'pointer' : 'default' }}
+              >
                 {/* Tier 1: Avatar | Name + Company/Phone Subline | Status dot + plain text */}
                 <div style={{
                   display: 'flex',
@@ -906,8 +912,10 @@ const CredVendorsView = ({
                     <tr
                       key={v.id || idx}
                       className="cred-table-row"
+                      onClick={() => v.id && navigate(`/officebook/vendors/${v.id}`)}
                       style={{
-                        borderBottom: '1px solid var(--border, #E4E4E4)'
+                        borderBottom: '1px solid var(--border, #E4E4E4)',
+                        cursor: v.id ? 'pointer' : 'default'
                       }}
                     >
                       {/* SUPPLIER / COMPANY */}

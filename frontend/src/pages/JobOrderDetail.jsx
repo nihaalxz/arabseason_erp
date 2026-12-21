@@ -161,6 +161,12 @@ export default function JobOrderDetail({ currentUser = null }) {
     fetchData()
   }, [fetchData])
 
+  useEffect(() => {
+    const onAppRefresh = () => fetchData()
+    window.addEventListener('app:refresh', onAppRefresh)
+    return () => window.removeEventListener('app:refresh', onAppRefresh)
+  }, [fetchData])
+
   const formatCurrency = useCallback((amt, withSign = false) => {
     const val = parseFloat(amt || 0)
     const formatted = Math.abs(val).toLocaleString('en-US', {
@@ -669,7 +675,7 @@ export default function JobOrderDetail({ currentUser = null }) {
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px 14px', marginTop: '5px', flexWrap: 'wrap', fontSize: '12.5px', color: 'var(--text-muted, #8C8C8C)' }}>
               {job.customer && (
                 <Link
-                  to={`/accounting/customers/${job.customer}`}
+                  to={isOfficebookOrigin ? `/officebook/customers/${job.customer}` : `/accounting/customers/${job.customer}`}
                   style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: 'var(--text, #0A0A0A)', fontWeight: 500, textDecoration: 'none' }}
                 >
                   <User size={13} />
@@ -704,7 +710,6 @@ export default function JobOrderDetail({ currentUser = null }) {
         </div>
 
         <div style={isMobile ? { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '8px', width: '100%' } : { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginLeft: 'auto' }}>
-          <PageHeaderButton icon={RefreshCw} label={loading ? 'Refreshing...' : 'Refresh'} onClick={fetchData} disabled={loading} style={isMobile ? { width: '100%', justifyContent: 'center', minWidth: 0 } : undefined} />
           <PageHeaderButton icon={Edit3} label="Edit Job Order" onClick={handleOpenEdit} style={isMobile ? { width: '100%', justifyContent: 'center', minWidth: 0 } : undefined} />
           <PageHeaderButton icon={Printer} label="Print" onClick={() => setPdfPreviewOpen(true)} style={isMobile ? { width: '100%', justifyContent: 'center', minWidth: 0 } : undefined} />
           <PageHeaderButton icon={Download} label={pdfBusy ? 'Generating...' : 'Download PDF'} onClick={() => handlePdfAction('download')} disabled={pdfBusy} variant="primary" style={isMobile ? { width: '100%', justifyContent: 'center', minWidth: 0 } : undefined} />
@@ -1135,7 +1140,7 @@ export default function JobOrderDetail({ currentUser = null }) {
                 <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #8C8C8C)' }}>Customer</div>
                 <div style={{ fontWeight: 500, marginTop: '4px', minHeight: '20px', display: 'flex', alignItems: 'center' }}>
                   {job.customer ? (
-                    <Link to={`/accounting/customers/${job.customer}`} style={{ color: 'var(--text, #0A0A0A)', textDecoration: 'underline' }}>
+                    <Link to={isOfficebookOrigin ? `/officebook/customers/${job.customer}` : `/accounting/customers/${job.customer}`} style={{ color: 'var(--text, #0A0A0A)', textDecoration: 'underline' }}>
                       {job.customer_name}
                     </Link>
                   ) : '—'}
@@ -1198,7 +1203,7 @@ export default function JobOrderDetail({ currentUser = null }) {
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '10px' }}>
                       <div style={{ minWidth: 0 }}>
                         <Link
-                          to={`/accounting/vendors/${v.id}`}
+                          to={`/officebook/vendors/${v.id}`}
                           style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text, #0A0A0A)', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
                         >
                           <Building2 size={14} />
@@ -1238,7 +1243,7 @@ export default function JobOrderDetail({ currentUser = null }) {
                       <tr key={v.id}>
                         <td style={tdStyle}>
                           <Link
-                            to={`/accounting/vendors/${v.id}`}
+                            to={`/officebook/vendors/${v.id}`}
                             style={{ fontWeight: 600, color: 'var(--text, #0A0A0A)', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
                           >
                             <Building2 size={14} />
@@ -1333,7 +1338,7 @@ export default function JobOrderDetail({ currentUser = null }) {
                         <div style={{ fontSize: '12px', color: 'var(--text-muted, #8C8C8C)', marginTop: '2px' }}>
                           {formatDate(item.date)}
                           {item.vendor_id ? (
-                            <> · <Link to={`/accounting/vendors/${item.vendor_id}`} style={{ color: 'var(--text, #0A0A0A)', fontWeight: 500, textDecoration: 'underline' }}>{item.vendor_name}</Link></>
+                            <> · <Link to={`/officebook/vendors/${item.vendor_id}`} style={{ color: 'var(--text, #0A0A0A)', fontWeight: 500, textDecoration: 'underline' }}>{item.vendor_name}</Link></>
                           ) : item.worker_name ? ` · ${item.worker_name}` : ''}
                         </div>
                       </div>
@@ -1376,7 +1381,7 @@ export default function JobOrderDetail({ currentUser = null }) {
                         </td>
                         <td style={tdStyle}>
                           {item.vendor_id ? (
-                            <Link to={`/accounting/vendors/${item.vendor_id}`} style={{ color: 'var(--text, #0A0A0A)', fontWeight: 500, textDecoration: 'underline' }}>
+                            <Link to={`/officebook/vendors/${item.vendor_id}`} style={{ color: 'var(--text, #0A0A0A)', fontWeight: 500, textDecoration: 'underline' }}>
                               {item.vendor_name}
                             </Link>
                           ) : item.worker_name ? (

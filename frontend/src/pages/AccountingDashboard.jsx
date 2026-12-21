@@ -282,7 +282,7 @@ const AccountingDashboard = () => {
               <span style={{ fontSize: '11px', fontWeight: 500, color: 'var(--text-muted, #8C8C8C)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
                 TOTAL PAYABLES
               </span>
-              <CredViewAll onClick={() => navigate('/accounting/vendors')} label="view vendors" />
+              <CredViewAll onClick={() => navigate('/officebook?tab=vendors')} label="view vendors" />
             </div>
 
             <div style={{ margin: '12px 0 20px' }}>
@@ -427,7 +427,7 @@ const AccountingDashboard = () => {
             </div>
 
             <div
-              onClick={() => navigate('/accounting/vendors')}
+              onClick={() => navigate('/officebook?tab=vendors')}
               style={{
                 display: 'flex',
                 justifyContent: 'space-between',
@@ -442,7 +442,7 @@ const AccountingDashboard = () => {
                 <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text, #0A0A0A)' }}>Vendors</div>
                 <div style={{ fontSize: '11px', color: 'var(--text-muted, #8C8C8C)' }}>Suppliers list</div>
               </div>
-              <CredViewAll onClick={() => navigate('/accounting/vendors')} label="open" />
+              <CredViewAll onClick={() => navigate('/officebook?tab=vendors')} label="open" />
             </div>
           </div>
         </div>

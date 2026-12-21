@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from 'react'
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
+import { useParams, useNavigate, useSearchParams, useLocation } from 'react-router-dom'
 import {
   ArrowLeft,
   Download,
@@ -27,6 +27,7 @@ import CredPagination from '../components/cashbook/cred/CredPagination'
 import CredSearchInput from '../components/cashbook/cred/CredSearchInput'
 import PageHeaderButton from '../components/common/PageHeaderButton'
 import SkeletonLoader from '../components/common/SkeletonLoader'
+import OfficebookDetailShell from '../components/cashbook/cred/OfficebookDetailShell'
 import { showError, showToast } from '../utils/swal'
 
 const TABS = [
@@ -44,11 +45,21 @@ const TYPE_FILTERS = [
   { value: 'credit_note', label: 'Credit Notes' },
 ]
 
-export default function CustomerDetail() {
+export default function CustomerDetail({ currentUser = null }) {
   const { id } = useParams()
   const navigate = useNavigate()
+  const location = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
   const { settings } = useSettings()
+
+  const isOfficebookOrigin = location.pathname.startsWith('/officebook') || ['officebook', 'cashbook'].includes(searchParams.get('from') || '')
+  const [isMobile, setIsMobile] = useState(() => (typeof window !== 'undefined' ? window.innerWidth <= 768 : false))
+
+  useEffect(() => {
+    const onResize = () => setIsMobile(window.innerWidth <= 768)
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
 
   // State synchronized with URL
   const currentTab = searchParams.get('tab') || 'overview'
@@ -103,6 +114,12 @@ export default function CustomerDetail() {
 
   useEffect(() => {
     fetchData()
+  }, [fetchData])
+
+  useEffect(() => {
+    const onAppRefresh = () => fetchData()
+    window.addEventListener('app:refresh', onAppRefresh)
+    return () => window.removeEventListener('app:refresh', onAppRefresh)
   }, [fetchData])
 
   // Currency Formatter
@@ -166,9 +183,28 @@ export default function CustomerDetail() {
 
   const totalTransactionPages = Math.ceil(transactionRows.length / pageSize) || 1
 
-  if (loading && !customer) {
+  const wrapWithShell = (content) => {
+    if (!isOfficebookOrigin) return content
     return (
-      <div className="customer-detail-page erp-page-container erp-page-transition" style={{ width: '100%', maxWidth: '1600px', margin: '0 auto', boxSizing: 'border-box', paddingBottom: '3rem' }}>
+      <OfficebookDetailShell
+        currentUser={currentUser}
+        isMobile={isMobile}
+        activeTab="customers"
+        onRefresh={fetchData}
+        isRefreshing={loading}
+      >
+        {content}
+      </OfficebookDetailShell>
+    )
+  }
+
+  const outerStyle = isOfficebookOrigin
+    ? { width: '100%', maxWidth: '1600px', margin: '0 auto', boxSizing: 'border-box', padding: isMobile ? '12px 14px 84px' : '0' }
+    : { width: '100%', maxWidth: '1600px', margin: '0 auto', boxSizing: 'border-box', paddingBottom: '3rem' }
+
+  if (loading && !customer) {
+    return wrapWithShell(
+      <div className="customer-detail-page erp-page-container erp-page-transition" style={outerStyle}>
         <SkeletonLoader rows={8} />
       </div>
     )
@@ -180,14 +216,14 @@ export default function CustomerDetail() {
   const totalPaid = parseFloat(customer?.paid_amount || 0)
   const totalRefunded = parseFloat(customer?.total_cashed_out || 0)
 
-  return (
-    <div className="customer-detail-page erp-page-container erp-page-transition" style={{ width: '100%', maxWidth: '1600px', margin: '0 auto', boxSizing: 'border-box', paddingBottom: '3rem' }}>
+  return wrapWithShell(
+    <div className="customer-detail-page erp-page-container erp-page-transition" style={outerStyle}>
       {/* 1. Header & Navigation */}
       <div className="page-header" style={{ marginBottom: '1.25rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
           <button
             type="button"
-            onClick={() => navigate('/accounting/customers')}
+            onClick={() => navigate(isOfficebookOrigin ? '/officebook?tab=customers' : '/accounting/customers')}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -267,12 +303,14 @@ export default function CustomerDetail() {
 
         {/* Header Actions */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <PageHeaderButton
-            icon={RefreshCw}
-            label={loading ? 'Refreshing...' : 'Refresh'}
-            onClick={fetchData}
-            disabled={loading}
-          />
+          {!isOfficebookOrigin && (
+            <PageHeaderButton
+              icon={RefreshCw}
+              label={loading ? 'Refreshing...' : 'Refresh'}
+              onClick={fetchData}
+              disabled={loading}
+            />
+          )}
           <PageHeaderButton
             icon={Download}
             label={pdfGenerating ? 'Generating PDF...' : 'Export Statement PDF'}

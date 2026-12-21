@@ -206,14 +206,6 @@ const CredHomeView = ({
 
     if (effectiveSource === 'petty_cash') {
       list = list.filter(isOwnPettyEntry);
-      if (paymentAccountFilter !== 'all') {
-        const selectedPetty = pettyAccountsList.find(p => String(p.id) === String(paymentAccountFilter));
-        const pettyNameLow = (selectedPetty?.name || '').trim().toLowerCase();
-        list = list.filter(e =>
-          String(e.petty_cash_account || '') === String(paymentAccountFilter) ||
-          (pettyNameLow && (e.petty_cash_account_name || '').trim().toLowerCase() === pettyNameLow)
-        );
-      }
     } else if (effectiveSource === 'bank') {
       list = list.filter(e => isBankSourceEntry(e));
       if (paymentAccountFilter !== 'all') {
@@ -417,7 +409,7 @@ const CredHomeView = ({
     { value: 'my_history', id: 'my_history', label: 'my history', icon: History },
   ], []);
 
-  // Account options scoped to Bank accounts or the logged-in user's own Petty Cash accounts
+  // Account options scoped to Bank accounts (own petty cash needs no account selector)
   const sourceAccountOptions = useMemo(() => {
     const effectiveSource = isCashStaff ? 'petty_cash' : paymentSourceFilter;
     if (effectiveSource === 'bank') {
@@ -434,22 +426,8 @@ const CredHomeView = ({
         ...items
       ];
     }
-    if (effectiveSource === 'petty_cash') {
-      if (pettyAccountsList.length === 0) return [];
-      const items = pettyAccountsList.map((p) => ({
-        id: String(p.id),
-        value: String(p.id),
-        label: p.name || p.holder_name || `Petty Cash #${p.id}`,
-        icon: Wallet
-      }));
-      if (items.length === 1) return items;
-      return [
-        { id: 'all', value: 'all', label: 'All Petty Cash', icon: Wallet },
-        ...items
-      ];
-    }
     return [];
-  }, [isCashStaff, paymentSourceFilter, bankAccountsList, pettyAccountsList]);
+  }, [isCashStaff, paymentSourceFilter, bankAccountsList]);
 
   const handleExportLedgerCSV = () => {
     const listToExport = entriesWithBalance && entriesWithBalance.length > 0 ? entriesWithBalance : tableEntries;

@@ -1,4 +1,4 @@
-import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom'
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useParams } from 'react-router-dom'
 import { useState, useEffect, lazy, Suspense } from 'react'
 import DashboardLayout from './components/layout/DashboardLayout'
 import Login from './pages/Login'
@@ -67,6 +67,13 @@ const RedirectToActiveRecycleBin = () => {
     return <Navigate to="/officebook?tab=recycle_bin" replace />
   }
   return <Navigate to="/accounting/recycle-bin" replace />
+}
+
+// Redirect /accounting/vendors/:id -> /officebook/vendors/:id preserving query params
+const RedirectVendorDetailToOfficebook = () => {
+  const { id } = useParams()
+  const location = useLocation()
+  return <Navigate to={`/officebook/vendors/${id}${location.search || ''}`} replace />
 }
 
 function App() {
@@ -302,19 +309,11 @@ function App() {
                     } />
                     <Route path="accounting/customers/:id" element={
                       <RouteGuard permission="customers" currentUser={currentUser}>
-                        <CustomerDetail />
+                        <CustomerDetail currentUser={currentUser} />
                       </RouteGuard>
                     } />
-                    <Route path="accounting/vendors" element={
-                      <RouteGuard permission="vendors" currentUser={currentUser}>
-                        <Vendors />
-                      </RouteGuard>
-                    } />
-                    <Route path="accounting/vendors/:id" element={
-                      <RouteGuard permission="vendors" currentUser={currentUser}>
-                        <VendorDetail />
-                      </RouteGuard>
-                    } />
+                    <Route path="accounting/vendors" element={<Navigate to="/officebook?tab=vendors" replace />} />
+                    <Route path="accounting/vendors/:id" element={<RedirectVendorDetailToOfficebook />} />
                     <Route path="accounting/estimations" element={
                       <RouteGuard permission="estimations" currentUser={currentUser}>
                         <Estimations />
@@ -425,10 +424,20 @@ function App() {
                       </RouteGuard>
                     } />
 
-                    {/* Office Book Module */}
+                    {/* Office Book Module & Inner Detail Pages */}
                     <Route path="officebook" element={
                       <RouteGuard moduleId="officebook" currentUser={currentUser}>
                         <Cashbook currentUser={currentUser} />
+                      </RouteGuard>
+                    } />
+                    <Route path="officebook/vendors/:id" element={
+                      <RouteGuard permission="vendors" currentUser={currentUser}>
+                        <VendorDetail currentUser={currentUser} />
+                      </RouteGuard>
+                    } />
+                    <Route path="officebook/customers/:id" element={
+                      <RouteGuard permission="customers" currentUser={currentUser}>
+                        <CustomerDetail currentUser={currentUser} />
                       </RouteGuard>
                     } />
 

@@ -63,7 +63,6 @@ const BottomNav = ({ onOpenMore, currentUser }) => {
   } else {
     navItems = [
       { name: 'Dashboard', path: '/accounting', icon: LayoutDashboard },
-      { name: 'Jobs', path: '/jobs', icon: Briefcase },
       { name: 'Invoices', path: '/invoices', icon: Receipt },
       { name: 'Reports', path: '/reports', icon: FileBarChart },
     ]
