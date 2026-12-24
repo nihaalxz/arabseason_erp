@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback, lazy, Suspense } from 'react'
-import { useParams, useNavigate, useSearchParams, useOutletContext, Link } from 'react-router-dom'
+import { useParams, useNavigate, useSearchParams, useOutletContext, useLocation, Link } from 'react-router-dom'
 import {
   ArrowLeft,
   RefreshCw,
@@ -106,6 +106,7 @@ const getLinkedProjectTitle = (job) => {
 export default function JobOrderDetail({ currentUser = null }) {
   const { id } = useParams()
   const navigate = useNavigate()
+  const location = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
   const outletCtx = useOutletContext() || {}
   const { isDarkMode } = useTheme()
@@ -178,7 +179,9 @@ export default function JobOrderDetail({ currentUser = null }) {
   }, [])
 
   const handleBack = () => {
-    if (fromSource === 'officebook' || fromSource === 'cashbook') {
+    if (location.state?.backTo) {
+      navigate(location.state.backTo)
+    } else if (fromSource === 'officebook' || fromSource === 'cashbook') {
       navigate('/officebook?tab=job_orders')
     } else {
       navigate('/jobs')

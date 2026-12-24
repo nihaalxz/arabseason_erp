@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef } from 'react'
+import { Link, useLocation } from 'react-router-dom'
 import { RefreshCw, Printer, Download, Calendar, Filter } from 'lucide-react'
 import PlainFilterDropdown from '../common/PlainFilterDropdown'
 import { DATE_PRESETS, formatStatementDate } from '../../utils/datePresets'
@@ -31,6 +32,8 @@ export default function StatementSheet({
   const [showCustomDates, setShowCustomDates] = useState(false)
   const printIframeRef = useRef(null)
 
+  const location = useLocation()
+  const isOfficebookOrigin = location.pathname.startsWith('/officebook') || new URLSearchParams(location.search).get('from') === 'officebook'
   const isCustomer = entityType === 'customer'
   const currency = settings?.currency || 'SAR'
 
@@ -575,7 +578,18 @@ export default function StatementSheet({
                     <td style={{ padding: '8px 10px', color: '#64748B' }}>
                       <div>{r.details}</div>
                       {r.ref && r.ref !== 'OPENING-BAL' && (
-                        <div style={{ fontSize: '10px', color: '#94A3B8', marginTop: '1px' }}>Ref: {r.ref}</div>
+                        <div style={{ fontSize: '10px', color: '#94A3B8', marginTop: '1px' }}>
+                          Ref:{' '}
+                          {(r.type === 'job_order' || r.type === 'job_allowance') && r.job_order_id ? (
+                            <Link
+                              to={`/jobs/${r.job_order_id}${isOfficebookOrigin ? '?from=officebook' : ''}`}
+                              state={{ backTo: location.pathname + location.search }}
+                              style={{ color: '#0F172A', fontWeight: 600, textDecoration: 'underline' }}
+                            >
+                              {r.ref}
+                            </Link>
+                          ) : r.ref}
+                        </div>
                       )}
                     </td>
                     <td style={{ padding: '8px 10px', textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: '#0F172A' }}>

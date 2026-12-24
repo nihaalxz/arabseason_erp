@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from 'react'
-import { useParams, useNavigate, useSearchParams, useLocation } from 'react-router-dom'
+import { useParams, useNavigate, useSearchParams, useLocation, Link } from 'react-router-dom'
 import {
   ArrowLeft,
   Download,
@@ -127,6 +127,30 @@ export default function VendorDetail({ currentUser = null }) {
       return `- SAR ${formatted}`
     }
     return `SAR ${formatted}`
+  }
+
+  const renderRefCell = (r) => {
+    if (r.type === 'job_allowance' && r.job_order_id) {
+      return (
+        <Link
+          to={`/jobs/${r.job_order_id}${isOfficebookOrigin ? '?from=officebook' : ''}`}
+          state={{ backTo: location.pathname + location.search }}
+          style={{
+            color: 'var(--text, #0A0A0A)',
+            textDecoration: 'underline',
+            textUnderlineOffset: '2px',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '4px',
+          }}
+          title={`Open Job Order ${r.ref}`}
+        >
+          <span>{r.ref}</span>
+          <ExternalLink size={11} style={{ opacity: 0.6 }} />
+        </Link>
+      )
+    }
+    return r.ref
   }
 
   const handleExportPdf = async () => {
@@ -559,7 +583,7 @@ export default function VendorDetail({ currentUser = null }) {
                   {statementRows.slice(-5).reverse().map((r) => (
                     <tr key={r.id} style={{ borderBottom: '1px solid var(--border, #E4E4E4)' }}>
                       <td style={{ padding: '12px 18px', whiteSpace: 'nowrap' }}>{r.date}</td>
-                      <td style={{ padding: '12px 18px', fontWeight: 500 }}>{r.ref}</td>
+                      <td style={{ padding: '12px 18px', fontWeight: 500 }}>{renderRefCell(r)}</td>
                       <td style={{ padding: '12px 18px' }}>
                         <span style={{
                           fontSize: '11px',
@@ -694,7 +718,7 @@ export default function VendorDetail({ currentUser = null }) {
                     return (
                       <tr key={r.id} style={{ borderBottom: '1px solid var(--border, #E4E4E4)' }}>
                         <td style={{ padding: '12px 18px', whiteSpace: 'nowrap' }}>{r.date}</td>
-                        <td style={{ padding: '12px 18px', fontWeight: 500 }}>{r.ref}</td>
+                        <td style={{ padding: '12px 18px', fontWeight: 500 }}>{renderRefCell(r)}</td>
                         <td style={{ padding: '12px 18px' }}>
                           <span style={{
                             fontSize: '11px',
