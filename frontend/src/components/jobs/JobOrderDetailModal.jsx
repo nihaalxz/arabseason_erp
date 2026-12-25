@@ -45,9 +45,37 @@ export default function JobOrderDetailModal({
   onRestoreOrder = null,
   isDarkMode = false
 }) {
+  const buildDraftFromJob = (j) => ({
+    title: j?.title || '',
+    description: j?.description || '',
+    total_amount: j?.total_amount !== undefined && j?.total_amount !== null ? String(j.total_amount) : '0',
+    status: j?.status || 'Pending',
+    order_id: j?.order_id || '',
+    salesperson: j?.salesperson ? String(j.salesperson) : '',
+    salesperson_name: j?.salesperson_name || j?.salesperson_detail?.name || '',
+    invoice_number: j?.invoice_number || '',
+    quotation_number: j?.quotation_number || '',
+    payment_type: j?.payment_type || 'full',
+  })
+
   const [activeJob, setActiveJob] = useState(job)
   const [isFetchingDetails, setIsFetchingDetails] = useState(false)
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false)
+  const [isEditingInline, setIsEditingInline] = useState(false)
+  const [isSavingInline, setIsSavingInline] = useState(false)
+  const [draft, setDraft] = useState(() => buildDraftFromJob(job))
+  const [salespersons, setSalespersons] = useState([])
+  const [isMobile, setIsMobile] = useState(() => (typeof window !== 'undefined' ? window.innerWidth <= 640 : false))
+  const [isCompactToolbar, setIsCompactToolbar] = useState(() => (typeof window !== 'undefined' ? window.innerWidth <= 768 : false))
+
+  useEffect(() => {
+    const handleResize = () => {
+      setIsMobile(window.innerWidth <= 640)
+      setIsCompactToolbar(window.innerWidth <= 768)
+    }
+    window.addEventListener('resize', handleResize)
+    return () => window.removeEventListener('resize', handleResize)
+  }, [])
   
   // Lightbox / Multi-Image Gallery & Inline PDF Preview State
   const [activeLightboxIndex, setActiveLightboxIndex] = useState(null)
@@ -55,6 +83,11 @@ export default function JobOrderDetailModal({
 
   useEffect(() => {
     setActiveJob(job)
+  }, [job])
+
+  useEffect(() => {
+    setDraft(buildDraftFromJob(job))
+    setIsEditingInline(false)
     setActiveLightboxIndex(null)
     setPreviewPdf((prev) => {
       if (prev?.blobUrl) {
@@ -63,17 +96,95 @@ export default function JobOrderDetailModal({
       return null
     })
     // Fetch full detail with attachments and relations on-demand when opening modal
-    if (job && job.id) {
+    if (isOpen && job && job.id) {
       let alive = true
       setIsFetchingDetails(true)
       api.get(`job-orders/${job.id}/`).then(res => {
-        if (alive && res.data) setActiveJob(res.data)
+        if (alive && res.data) {
+          setActiveJob(res.data)
+          setDraft(buildDraftFromJob(res.data))
+        }
       }).catch(() => {}).finally(() => {
         if (alive) setIsFetchingDetails(false)
       })
       return () => { alive = false }
     }
-  }, [job])
+  }, [job?.id, isOpen])
+
+  const startInlineEdit = () => {
+    setDraft(buildDraftFromJob(activeJob))
+    setIsEditingInline(true)
+    if (salespersons.length === 0) {
+      api.get('salespersons/', { params: { nopage: 'true' } })
+        .then((res) => {
+          const rows = Array.isArray(res.data) ? res.data : (res.data?.results || [])
+          setSalespersons(rows)
+        })
+        .catch(() => {})
+    }
+  }
+
+  const handleSaveInline = async () => {
+    if (!activeJob?.id || isSavingInline) return
+    const trimmedTitle = String(draft.title || '').trim()
+    if (!trimmedTitle) {
+      showError('Missing Title', 'Job order title cannot be empty.')
+      return
+    }
+    const parsedTotal = draft.total_amount === '' ? 0 : parseFloat(draft.total_amount)
+    if (Number.isNaN(parsedTotal) || parsedTotal < 0) {
+      showError('Invalid Amount', 'Total amount must be a valid non-negative number.')
+      return
+    }
+    const currentAdvance = parseFloat(activeJob.advance_amount || 0)
+    if (currentAdvance > 0 && parsedTotal < currentAdvance) {
+      showError('Invalid Amount', `Total amount cannot be less than the logged advance (SAR ${currentAdvance.toFixed(2)}).`)
+      return
+    }
+
+    const payload = {
+      title: trimmedTitle,
+      description: draft.description ?? '',
+      total_amount: parsedTotal.toFixed(2),
+      order_id: String(draft.order_id || '').trim(),
+      invoice_number: String(draft.invoice_number || '').trim() || null,
+      quotation_number: String(draft.quotation_number || '').trim() || null,
+      payment_type: draft.payment_type || 'full',
+    }
+    if (String(activeJob.status || '').toLowerCase() !== 'cancelled') {
+      payload.status = draft.status || 'Pending'
+    }
+    if (draft.salesperson) {
+      payload.salesperson = Number(draft.salesperson)
+      const sp = salespersons.find((s) => String(s.id) === String(draft.salesperson))
+      payload.salesperson_name = sp ? sp.name : (draft.salesperson_name || '')
+    } else {
+      payload.salesperson = null
+      payload.salesperson_name = ''
+    }
+
+    try {
+      setIsSavingInline(true)
+      const res = await api.patch(`job-orders/${activeJob.id}/`, payload)
+      const updated = { ...activeJob, ...(res.data || payload) }
+      setActiveJob(updated)
+      setDraft(buildDraftFromJob(updated))
+      setIsEditingInline(false)
+      onUpdateJob?.(updated)
+      showToast('Job order updated successfully.', 'success')
+    } catch (err) {
+      const data = err?.response?.data
+      const msg =
+        (typeof data === 'string' && data) ||
+        data?.detail ||
+        data?.error ||
+        (data && typeof data === 'object' ? Object.values(data).flat().join(' ') : '') ||
+        'Could not update job order.'
+      showError('Update Failed', msg)
+    } finally {
+      setIsSavingInline(false)
+    }
+  }
 
   if (!isOpen || !activeJob) return null
 
@@ -223,8 +334,10 @@ export default function JobOrderDetailModal({
     }
   }
 
-  // Financial calculations
-  const totalVal = parseFloat(activeJob.total_amount || 0)
+  // Financial calculations (live-updated while inline-editing)
+  const totalVal = isEditingInline
+    ? (Number.isFinite(parseFloat(draft.total_amount)) ? Math.max(0, parseFloat(draft.total_amount)) : 0)
+    : parseFloat(activeJob.total_amount || 0)
   const paidVal = parseFloat(activeJob.paid_amount || 0)
   const advVal = parseFloat(activeJob.advance_amount || 0)
   const balanceVal = Math.max(0, totalVal - paidVal)
@@ -244,7 +357,8 @@ export default function JobOrderDetailModal({
     return { bg: '#fef3c7', text: '#b45309', border: '#fde68a', label: 'Pending' }
   }
 
-  const stBadge = getStatusBadge(activeJob.status)
+  const effectiveStatus = isEditingInline ? (draft.status || activeJob.status) : activeJob.status
+  const stBadge = getStatusBadge(effectiveStatus)
 
   // Format dates
   const formatDate = (val) => {
@@ -293,10 +407,13 @@ export default function JobOrderDetailModal({
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
-          justifyContent: 'center',
+          justifyContent: isMobile ? 'flex-start' : 'center',
           zIndex: 999999,
           overflowY: 'auto',
-          padding: '16px 12px',
+          overflowX: 'hidden',
+          padding: isMobile
+            ? 'calc(12px + env(safe-area-inset-top, 0px)) 10px calc(20px + env(safe-area-inset-bottom, 0px))'
+            : '16px 12px',
           boxSizing: 'border-box'
         }}
         onClick={(e) => {
@@ -306,153 +423,274 @@ export default function JobOrderDetailModal({
         {/* SAFE CENTERING WRAPPER */}
         <div 
           style={{ 
-            margin: 'auto',
+            margin: isMobile ? '0 auto' : 'auto',
             display: 'flex', 
             flexDirection: 'column', 
             alignItems: 'center',
-            width: 'fit-content',
-            maxWidth: '96vw',
+            width: isMobile ? '100%' : 'fit-content',
+            maxWidth: isMobile ? '520px' : '96vw',
             flexShrink: 0
           }}
         >
-        {/* TOP FLOATING ACTION BAR - System New Design Language (Pill, CRED Style) */}
+        {/* TOP FLOATING ACTION BAR - System New Design Language (Pill on Desktop, 2-Row Card on Mobile) */}
         <div 
           style={{
             width: '100%',
             display: 'flex',
-            alignItems: 'center',
+            flexDirection: isCompactToolbar ? 'column' : 'row',
+            alignItems: isCompactToolbar ? 'stretch' : 'center',
             justifyContent: 'space-between',
+            gap: isCompactToolbar ? '8px' : '12px',
             marginBottom: '10px',
             background: isDarkMode ? '#18181b' : '#ffffff',
             border: isDarkMode ? '1px solid rgba(255, 255, 255, 0.12)' : '1px solid #e2e8f0',
-            borderRadius: '9999px',
-            padding: '6px 14px',
+            borderRadius: isCompactToolbar ? '18px' : '9999px',
+            padding: isCompactToolbar ? '10px 12px' : '6px 14px',
             boxShadow: '0 8px 30px rgba(0,0,0,0.12)',
             boxSizing: 'border-box',
             flexShrink: 0
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
-            <span style={{ fontWeight: 700, fontSize: '13px', color: isDarkMode ? '#ffffff' : '#0f172a', whiteSpace: 'nowrap' }}>
-              Job Order #{activeJob.order_id || `JOB${activeJob.id}`}
-            </span>
-            <span 
-              style={{
-                fontSize: '10px',
-                fontWeight: 600,
-                padding: '2px 8px',
-                borderRadius: '9999px',
-                backgroundColor: stBadge.bg,
-                color: stBadge.text,
-                border: `1px solid ${stBadge.border}`,
-                whiteSpace: 'nowrap'
-              }}
-            >
-              {stBadge.label}
-            </span>
-            {isCancellationPending(activeJob) && (
-              <span
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', minWidth: 0, width: isCompactToolbar ? '100%' : 'auto' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flexWrap: 'wrap', flex: 1 }}>
+              <span style={{ fontWeight: 700, fontSize: '13px', color: isDarkMode ? '#ffffff' : '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                Job Order #{activeJob.order_id || `JOB${activeJob.id}`}
+              </span>
+              <span 
                 style={{
                   fontSize: '10px',
                   fontWeight: 600,
                   padding: '2px 8px',
                   borderRadius: '9999px',
-                  backgroundColor: '#fef3c7',
-                  color: '#b45309',
-                  border: '1px solid #fde68a',
+                  backgroundColor: stBadge.bg,
+                  color: stBadge.text,
+                  border: `1px solid ${stBadge.border}`,
                   whiteSpace: 'nowrap'
                 }}
               >
-                Cancel Requested
+                {stBadge.label}
               </span>
-            )}
-          </div>
+              {isCancellationPending(activeJob) && (
+                <span
+                  style={{
+                    fontSize: '10px',
+                    fontWeight: 600,
+                    padding: '2px 8px',
+                    borderRadius: '9999px',
+                    backgroundColor: '#fef3c7',
+                    color: '#b45309',
+                    border: '1px solid #fde68a',
+                    whiteSpace: 'nowrap'
+                  }}
+                >
+                  Cancel Requested
+                </span>
+              )}
+            </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
-            {/* Download PDF Button - Solid Black Pill (Primary CRED action) */}
-            <button
-              type="button"
-              onClick={handleDownloadPdf}
-              disabled={isDownloadingPdf}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                height: '32px',
-                padding: '0 14px',
-                fontSize: '12px',
-                fontWeight: 600,
-                borderRadius: '9999px',
-                border: isDarkMode ? 'none' : '1px solid rgba(255,255,255,0.1)',
-                backgroundColor: isDarkMode ? '#ffffff' : '#0A0A0A',
-                color: isDarkMode ? '#0A0A0A' : '#ffffff',
-                cursor: isDownloadingPdf ? 'not-allowed' : 'pointer',
-                transition: 'all 0.15s ease',
-                boxShadow: '0 2px 8px rgba(0,0,0,0.15)',
-                whiteSpace: 'nowrap'
-              }}
-              title="Download Official Job Order PDF"
-            >
-              <Download size={13} strokeWidth={2.2} />
-              <span>{isDownloadingPdf ? 'Generating...' : 'Download PDF'}</span>
-            </button>
-
-            {/* Print Button - Outline Pill (Secondary CRED action) */}
-            <button
-              type="button"
-              onClick={handlePrint}
-              disabled={isDownloadingPdf}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px',
-                height: '32px',
-                padding: '0 13px',
-                fontSize: '12px',
-                fontWeight: 600,
-                borderRadius: '9999px',
-                border: isDarkMode ? '1px solid rgba(255,255,255,0.14)' : '1px solid #e2e8f0',
-                backgroundColor: isDarkMode ? 'rgba(255,255,255,0.06)' : '#ffffff',
-                color: isDarkMode ? '#ffffff' : '#0A0A0A',
-                cursor: 'pointer',
-                transition: 'all 0.15s ease',
-                whiteSpace: 'nowrap'
-              }}
-              title="Print Job Order"
-            >
-              <Printer size={13} strokeWidth={2} />
-              <span>Print</span>
-            </button>
-
-            {/* Edit Full Order Button - Outline Pill (Secondary CRED action) */}
-            {onEditOrder && (
+            {isCompactToolbar && (
               <button
                 type="button"
-                onClick={() => {
-                  onClose()
-                  onEditOrder(activeJob)
-                }}
+                onClick={onClose}
                 style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '5px',
-                  height: '32px',
-                  padding: '0 13px',
-                  fontSize: '12px',
-                  fontWeight: 600,
+                  width: '30px',
+                  height: '30px',
                   borderRadius: '9999px',
                   border: isDarkMode ? '1px solid rgba(255,255,255,0.14)' : '1px solid #e2e8f0',
                   backgroundColor: isDarkMode ? 'rgba(255,255,255,0.06)' : '#ffffff',
                   color: isDarkMode ? '#ffffff' : '#0A0A0A',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
                   cursor: 'pointer',
-                  transition: 'all 0.15s ease',
-                  whiteSpace: 'nowrap'
+                  flexShrink: 0
                 }}
-                title="Edit complete job order fields"
+                aria-label="Close"
               >
-                <Edit3 size={13} strokeWidth={2} />
-                <span>Edit</span>
+                <X size={15} strokeWidth={2} />
               </button>
+            )}
+          </div>
+
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '6px',
+            flexWrap: 'wrap',
+            flexShrink: isCompactToolbar ? 1 : 0,
+            width: isCompactToolbar ? '100%' : 'auto'
+          }}>
+            {!isEditingInline ? (
+              <>
+                {/* Download PDF Button - Solid Black Pill (Primary CRED action) */}
+                <button
+                  type="button"
+                  onClick={handleDownloadPdf}
+                  disabled={isDownloadingPdf}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                    height: isMobile ? '30px' : '32px',
+                    padding: isMobile ? '0 11px' : '0 14px',
+                    fontSize: isMobile ? '11.5px' : '12px',
+                    fontWeight: 600,
+                    borderRadius: '9999px',
+                    border: isDarkMode ? 'none' : '1px solid rgba(255,255,255,0.1)',
+                    backgroundColor: isDarkMode ? '#ffffff' : '#0A0A0A',
+                    color: isDarkMode ? '#0A0A0A' : '#ffffff',
+                    cursor: isDownloadingPdf ? 'not-allowed' : 'pointer',
+                    transition: 'all 0.15s ease',
+                    boxShadow: '0 2px 8px rgba(0,0,0,0.15)',
+                    whiteSpace: 'nowrap'
+                  }}
+                  title="Download Official Job Order PDF"
+                >
+                  <Download size={13} strokeWidth={2.2} />
+                  <span>{isDownloadingPdf ? 'Generating...' : 'Download PDF'}</span>
+                </button>
+
+                {/* Print Button - Outline Pill (Secondary CRED action) */}
+                <button
+                  type="button"
+                  onClick={handlePrint}
+                  disabled={isDownloadingPdf}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                    height: isMobile ? '30px' : '32px',
+                    padding: isMobile ? '0 11px' : '0 13px',
+                    fontSize: isMobile ? '11.5px' : '12px',
+                    fontWeight: 600,
+                    borderRadius: '9999px',
+                    border: isDarkMode ? '1px solid rgba(255,255,255,0.14)' : '1px solid #e2e8f0',
+                    backgroundColor: isDarkMode ? 'rgba(255,255,255,0.06)' : '#ffffff',
+                    color: isDarkMode ? '#ffffff' : '#0A0A0A',
+                    cursor: 'pointer',
+                    transition: 'all 0.15s ease',
+                    whiteSpace: 'nowrap'
+                  }}
+                  title="Print Job Order"
+                >
+                  <Printer size={13} strokeWidth={2} />
+                  <span>Print</span>
+                </button>
+
+                {/* Inline Edit Inside PDF Button */}
+                <button
+                  type="button"
+                  onClick={startInlineEdit}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                    height: isMobile ? '30px' : '32px',
+                    padding: isMobile ? '0 11px' : '0 13px',
+                    fontSize: isMobile ? '11.5px' : '12px',
+                    fontWeight: 600,
+                    borderRadius: '9999px',
+                    border: isDarkMode ? '1px solid rgba(255,255,255,0.14)' : '1px solid #e2e8f0',
+                    backgroundColor: isDarkMode ? 'rgba(255,255,255,0.06)' : '#ffffff',
+                    color: isDarkMode ? '#ffffff' : '#0A0A0A',
+                    cursor: 'pointer',
+                    transition: 'all 0.15s ease',
+                    whiteSpace: 'nowrap'
+                  }}
+                  title="Edit job order directly inside this PDF preview"
+                >
+                  <Edit3 size={13} strokeWidth={2} />
+                  <span>Edit</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={handleSaveInline}
+                  disabled={isSavingInline}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                    height: isMobile ? '30px' : '32px',
+                    padding: isMobile ? '0 11px' : '0 14px',
+                    fontSize: isMobile ? '11.5px' : '12px',
+                    fontWeight: 600,
+                    borderRadius: '9999px',
+                    border: 'none',
+                    backgroundColor: '#16a34a',
+                    color: '#ffffff',
+                    cursor: isSavingInline ? 'not-allowed' : 'pointer',
+                    transition: 'all 0.15s ease',
+                    boxShadow: '0 2px 8px rgba(22,163,74,0.28)',
+                    whiteSpace: 'nowrap'
+                  }}
+                  title="Save changes to this job order"
+                >
+                  <Check size={13} strokeWidth={2.4} />
+                  <span>{isSavingInline ? 'Saving...' : 'Save Changes'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraft(buildDraftFromJob(activeJob))
+                    setIsEditingInline(false)
+                  }}
+                  disabled={isSavingInline}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                    height: isMobile ? '30px' : '32px',
+                    padding: isMobile ? '0 11px' : '0 13px',
+                    fontSize: isMobile ? '11.5px' : '12px',
+                    fontWeight: 600,
+                    borderRadius: '9999px',
+                    border: isDarkMode ? '1px solid rgba(255,255,255,0.14)' : '1px solid #e2e8f0',
+                    backgroundColor: isDarkMode ? 'rgba(255,255,255,0.06)' : '#ffffff',
+                    color: isDarkMode ? '#ffffff' : '#0A0A0A',
+                    cursor: isSavingInline ? 'not-allowed' : 'pointer',
+                    whiteSpace: 'nowrap'
+                  }}
+                  title="Discard unsaved changes"
+                >
+                  <X size={13} strokeWidth={2} />
+                  <span>Cancel Edit</span>
+                </button>
+
+                {onEditOrder && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsEditingInline(false)
+                      onClose()
+                      onEditOrder(activeJob)
+                    }}
+                    disabled={isSavingInline}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                      height: isMobile ? '30px' : '32px',
+                      padding: isMobile ? '0 11px' : '0 13px',
+                      fontSize: isMobile ? '11.5px' : '12px',
+                      fontWeight: 600,
+                      borderRadius: '9999px',
+                      border: isDarkMode ? '1px solid rgba(255,255,255,0.14)' : '1px solid #e2e8f0',
+                      backgroundColor: isDarkMode ? 'rgba(255,255,255,0.06)' : '#ffffff',
+                      color: isDarkMode ? '#ffffff' : '#0A0A0A',
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap'
+                    }}
+                    title="Open full edit modal (attachments, customer, advance payment)"
+                  >
+                    <ExternalLink size={12} strokeWidth={2} />
+                    <span>Full Form</span>
+                  </button>
+                )}
+              </>
             )}
 
             {/* Assigner Cancel Request Decision Buttons */}
@@ -465,9 +703,9 @@ export default function JobOrderDetailModal({
                     display: 'inline-flex',
                     alignItems: 'center',
                     gap: '5px',
-                    height: '32px',
-                    padding: '0 13px',
-                    fontSize: '12px',
+                    height: isMobile ? '30px' : '32px',
+                    padding: isMobile ? '0 11px' : '0 13px',
+                    fontSize: isMobile ? '11.5px' : '12px',
                     fontWeight: 600,
                     borderRadius: '9999px',
                     border: 'none',
@@ -489,9 +727,9 @@ export default function JobOrderDetailModal({
                       display: 'inline-flex',
                       alignItems: 'center',
                       gap: '5px',
-                      height: '32px',
-                      padding: '0 13px',
-                      fontSize: '12px',
+                      height: isMobile ? '30px' : '32px',
+                      padding: isMobile ? '0 11px' : '0 13px',
+                      fontSize: isMobile ? '11.5px' : '12px',
                       fontWeight: 600,
                       borderRadius: '9999px',
                       border: isDarkMode ? '1px solid rgba(239, 68, 68, 0.3)' : '1px solid #fecaca',
@@ -518,9 +756,9 @@ export default function JobOrderDetailModal({
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '5px',
-                  height: '32px',
-                  padding: '0 13px',
-                  fontSize: '12px',
+                  height: isMobile ? '30px' : '32px',
+                  padding: isMobile ? '0 11px' : '0 13px',
+                  fontSize: isMobile ? '11.5px' : '12px',
                   fontWeight: 600,
                   borderRadius: '9999px',
                   border: isDarkMode ? '1px solid rgba(239, 68, 68, 0.3)' : '1px solid #fecaca',
@@ -548,9 +786,9 @@ export default function JobOrderDetailModal({
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '5px',
-                  height: '32px',
-                  padding: '0 13px',
-                  fontSize: '12px',
+                  height: isMobile ? '30px' : '32px',
+                  padding: isMobile ? '0 11px' : '0 13px',
+                  fontSize: isMobile ? '11.5px' : '12px',
                   fontWeight: 600,
                   borderRadius: '9999px',
                   border: isDarkMode ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid #bbf7d0',
@@ -567,28 +805,30 @@ export default function JobOrderDetailModal({
               </button>
             )}
 
-            {/* Close Button - Circular Pill */}
-            <button
-              type="button"
-              onClick={onClose}
-              style={{
-                width: '32px',
-                height: '32px',
-                borderRadius: '9999px',
-                border: isDarkMode ? '1px solid rgba(255,255,255,0.14)' : '1px solid #e2e8f0',
-                backgroundColor: isDarkMode ? 'rgba(255,255,255,0.06)' : '#ffffff',
-                color: isDarkMode ? '#ffffff' : '#0A0A0A',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                cursor: 'pointer',
-                transition: 'all 0.15s ease',
-                marginLeft: '2px'
-              }}
-              aria-label="Close"
-            >
-              <X size={15} strokeWidth={2} />
-            </button>
+            {/* Close Button - Circular Pill (Desktop) */}
+            {!isCompactToolbar && (
+              <button
+                type="button"
+                onClick={onClose}
+                style={{
+                  width: '32px',
+                  height: '32px',
+                  borderRadius: '9999px',
+                  border: isDarkMode ? '1px solid rgba(255,255,255,0.14)' : '1px solid #e2e8f0',
+                  backgroundColor: isDarkMode ? 'rgba(255,255,255,0.06)' : '#ffffff',
+                  color: isDarkMode ? '#ffffff' : '#0A0A0A',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  transition: 'all 0.15s ease',
+                  marginLeft: '2px'
+                }}
+                aria-label="Close"
+              >
+                <X size={15} strokeWidth={2} />
+              </button>
+            )}
           </div>
         </div>
 
@@ -596,7 +836,7 @@ export default function JobOrderDetailModal({
         {(() => {
           const fmtSar = (n) =>
             `SAR ${Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-          const orderNumStr = activeJob.order_id || `JOB${activeJob.id}`
+          const orderNumStr = isEditingInline ? (draft.order_id || activeJob.order_id || `JOB${activeJob.id}`) : (activeJob.order_id || `JOB${activeJob.id}`)
           const clientLabel = (activeJob.customer_name || 'CLIENT').toUpperCase()
           const salespersonLabel = activeJob.salesperson_name || activeJob.salesperson_detail?.name || '—'
           const creatorLabel = activeJob.created_by_staff || activeJob.created_by_name || 'System'
@@ -607,19 +847,19 @@ export default function JobOrderDetailModal({
             <div
               className="job-order-pdf-page"
               style={{
-                height: 'min(calc(94vh - 58px), 820px)',
-                width: 'calc(min(calc(94vh - 58px), 820px) * 0.7071)',
-                aspectRatio: '210 / 297',
-                maxWidth: '96vw',
+                height: isMobile ? 'auto' : 'min(calc(94vh - 58px), 820px)',
+                width: isMobile ? '100%' : 'calc(min(calc(94vh - 58px), 820px) * 0.7071)',
+                aspectRatio: isMobile ? 'auto' : '210 / 297',
+                maxWidth: isMobile ? '100%' : '96vw',
                 backgroundColor: '#FFFFFF',
                 color: '#0F172A',
-                borderRadius: '6px',
+                borderRadius: isMobile ? '12px' : '6px',
                 boxShadow: '0 20px 60px rgba(0,0,0,0.35), 0 0 0 1px #E2E8F0',
-                padding: '22px 26px 14px',
+                padding: isMobile ? '16px 14px 14px' : '22px 26px 14px',
                 boxSizing: 'border-box',
                 fontFamily: 'Inter, system-ui, -apple-system, sans-serif',
                 position: 'relative',
-                overflow: 'hidden',
+                overflow: isMobile ? 'visible' : 'hidden',
                 display: 'flex',
                 flexDirection: 'column',
                 justifyContent: 'space-between',
@@ -672,83 +912,260 @@ export default function JobOrderDetailModal({
                   padding: '12px 0 10px',
                   gap: '12px',
                 }}>
-                  <div>
+                  <div style={{ minWidth: 0, flex: 1 }}>
                     <div style={{ fontSize: '8.5px', fontWeight: 700, color: '#64748B', letterSpacing: '0.08em', textTransform: 'uppercase' }}>
                       JOB ORDER VALUE
                     </div>
-                    <div style={{
-                      fontSize: '23px',
-                      fontWeight: 800,
-                      color: heroAmountColor,
-                      letterSpacing: '-0.02em',
-                      lineHeight: 1.15,
-                      marginTop: '2px',
-                      fontVariantNumeric: 'tabular-nums',
-                    }}>
-                      {fmtSar(totalVal)}
-                    </div>
+                    {isEditingInline ? (
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', marginTop: '4px' }}>
+                        <span style={{ fontSize: '15px', fontWeight: 800, color: '#0F172A' }}>SAR</span>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={draft.total_amount}
+                          onChange={(e) => setDraft(prev => ({ ...prev, total_amount: e.target.value }))}
+                          aria-label="Job Order Value"
+                          style={{
+                            width: isMobile ? '140px' : '165px',
+                            fontSize: '18px',
+                            fontWeight: 800,
+                            color: '#0F172A',
+                            backgroundColor: '#F8FAFC',
+                            border: '1px solid #94A3B8',
+                            borderRadius: '6px',
+                            padding: '3px 8px',
+                            outline: 'none',
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        />
+                      </div>
+                    ) : (
+                      <div
+                        onDoubleClick={startInlineEdit}
+                        title="Click Edit above to change value"
+                        style={{
+                          fontSize: '23px',
+                          fontWeight: 800,
+                          color: heroAmountColor,
+                          letterSpacing: '-0.02em',
+                          lineHeight: 1.15,
+                          marginTop: '2px',
+                          fontVariantNumeric: 'tabular-nums',
+                        }}
+                      >
+                        {fmtSar(totalVal)}
+                      </div>
+                    )}
                     <div style={{ fontSize: '9.5px', color: '#475569', marginTop: '2px', fontWeight: 500 }}>
                       {isSettled ? 'Fully settled' : balanceVal > 0 ? `Balance due: ${fmtSar(balanceVal)}` : 'Open job order'}
                     </div>
                   </div>
 
-                  <span style={{
-                    fontSize: '10px',
-                    fontWeight: 700,
-                    padding: '4px 11px',
-                    borderRadius: '9999px',
-                    backgroundColor: stBadge.bg,
-                    color: stBadge.text,
-                    border: `1px solid ${stBadge.border}`,
-                    whiteSpace: 'nowrap',
-                    marginTop: '2px',
-                  }}>
-                    {stBadge.label}
-                  </span>
+                  {isEditingInline && String(activeJob.status || '').toLowerCase() !== 'cancelled' ? (
+                    <select
+                      value={draft.status}
+                      onChange={(e) => setDraft(prev => ({ ...prev, status: e.target.value }))}
+                      aria-label="Job Order Status"
+                      style={{
+                        fontSize: '10px',
+                        fontWeight: 700,
+                        padding: '4px 9px',
+                        borderRadius: '9999px',
+                        backgroundColor: stBadge.bg,
+                        color: stBadge.text,
+                        border: `1px solid ${stBadge.border}`,
+                        cursor: 'pointer',
+                        outline: 'none',
+                        marginTop: '2px',
+                      }}
+                    >
+                      <option value="Pending">Pending</option>
+                      {activeJob.status === 'Approved' && <option value="Approved">Approved</option>}
+                      <option value="In Progress">In Progress</option>
+                      <option value="Completed">Completed</option>
+                    </select>
+                  ) : (
+                    <span style={{
+                      fontSize: '10px',
+                      fontWeight: 700,
+                      padding: '4px 11px',
+                      borderRadius: '9999px',
+                      backgroundColor: stBadge.bg,
+                      color: stBadge.text,
+                      border: `1px solid ${stBadge.border}`,
+                      whiteSpace: 'nowrap',
+                      marginTop: '2px',
+                    }}>
+                      {stBadge.label}
+                    </span>
+                  )}
                 </div>
 
                 {/* 3. 2-Column Key-Value Details Grid (Hairline Dividers) */}
                 <div style={{
                   display: 'grid',
-                  gridTemplateColumns: '1fr 1fr',
+                  gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr',
                   gap: '0 22px',
                   borderTop: '1px solid #E2E8F0',
                   marginBottom: '10px',
                 }}>
-                  {[
-                    { k: 'Client', v: clientLabel, bold: true },
-                    { k: 'Job Order No.', v: orderNumStr, mono: true, bold: true },
-                    { k: 'Date Created', v: formatDateDDMMYYYY(activeJob.created_at) },
-                    { k: 'Created By', v: creatorLabel },
-                    { k: 'Salesperson', v: salespersonLabel },
-                    { k: 'Reference', v: activeJob.invoice_number || activeJob.quotation_number || '—' },
-                  ].map((row, i) => (
-                    <div
-                      key={i}
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        gap: '8px',
-                        padding: '5px 0',
-                        borderBottom: '1px solid #F1F5F9',
-                        fontSize: '9.5px',
-                      }}
-                    >
-                      <span style={{ color: '#64748B', fontWeight: 500, whiteSpace: 'nowrap' }}>{row.k}</span>
-                      <span style={{
-                        color: '#0F172A',
-                        fontWeight: row.bold ? 700 : 600,
-                        fontFamily: row.mono ? 'monospace' : 'inherit',
-                        textAlign: 'right',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                      }}>
-                        {row.v}
-                      </span>
-                    </div>
-                  ))}
+                  {isEditingInline ? (
+                    <>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', padding: '5px 0', borderBottom: '1px solid #F1F5F9', fontSize: '9.5px' }}>
+                        <span style={{ color: '#64748B', fontWeight: 500, whiteSpace: 'nowrap' }}>Client</span>
+                        <span style={{ color: '#0F172A', fontWeight: 700, textAlign: 'right', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{clientLabel}</span>
+                      </div>
+
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', padding: '4px 0', borderBottom: '1px solid #F1F5F9', fontSize: '9.5px' }}>
+                        <span style={{ color: '#64748B', fontWeight: 500, whiteSpace: 'nowrap' }}>Job Order No.</span>
+                        <input
+                          type="text"
+                          value={draft.order_id}
+                          onChange={(e) => setDraft(prev => ({ ...prev, order_id: e.target.value }))}
+                          aria-label="Job Order Number"
+                          style={{
+                            width: '115px',
+                            fontSize: '9.5px',
+                            fontWeight: 700,
+                            fontFamily: 'monospace',
+                            color: '#0F172A',
+                            backgroundColor: '#F8FAFC',
+                            border: '1px solid #CBD5E1',
+                            borderRadius: '4px',
+                            padding: '2px 6px',
+                            textAlign: 'right',
+                            outline: 'none',
+                          }}
+                        />
+                      </div>
+
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', padding: '5px 0', borderBottom: '1px solid #F1F5F9', fontSize: '9.5px' }}>
+                        <span style={{ color: '#64748B', fontWeight: 500, whiteSpace: 'nowrap' }}>Date Created</span>
+                        <span style={{ color: '#0F172A', fontWeight: 600, textAlign: 'right' }}>{formatDateDDMMYYYY(activeJob.created_at)}</span>
+                      </div>
+
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', padding: '5px 0', borderBottom: '1px solid #F1F5F9', fontSize: '9.5px' }}>
+                        <span style={{ color: '#64748B', fontWeight: 500, whiteSpace: 'nowrap' }}>Created By</span>
+                        <span style={{ color: '#0F172A', fontWeight: 600, textAlign: 'right', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{creatorLabel}</span>
+                      </div>
+
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', padding: '4px 0', borderBottom: '1px solid #F1F5F9', fontSize: '9.5px' }}>
+                        <span style={{ color: '#64748B', fontWeight: 500, whiteSpace: 'nowrap' }}>Salesperson</span>
+                        <select
+                          value={draft.salesperson}
+                          onChange={(e) => {
+                            const val = e.target.value
+                            const found = salespersons.find((s) => String(s.id) === String(val))
+                            setDraft(prev => ({
+                              ...prev,
+                              salesperson: val,
+                              salesperson_name: found ? found.name : ''
+                            }))
+                          }}
+                          aria-label="Salesperson"
+                          style={{
+                            maxWidth: '140px',
+                            fontSize: '9.5px',
+                            fontWeight: 600,
+                            color: '#0F172A',
+                            backgroundColor: '#F8FAFC',
+                            border: '1px solid #CBD5E1',
+                            borderRadius: '4px',
+                            padding: '2px 5px',
+                            outline: 'none',
+                          }}
+                        >
+                          <option value="">— None —</option>
+                          {draft.salesperson && !salespersons.some((s) => String(s.id) === String(draft.salesperson)) && (
+                            <option value={draft.salesperson}>{draft.salesperson_name || `Salesperson #${draft.salesperson}`}</option>
+                          )}
+                          {salespersons.map((sp) => (
+                            <option key={sp.id} value={String(sp.id)}>{sp.name}</option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', padding: '4px 0', borderBottom: '1px solid #F1F5F9', fontSize: '9.5px' }}>
+                        <span style={{ color: '#64748B', fontWeight: 500, whiteSpace: 'nowrap' }}>Reference</span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                          <input
+                            type="text"
+                            value={draft.invoice_number}
+                            onChange={(e) => setDraft(prev => ({ ...prev, invoice_number: e.target.value }))}
+                            placeholder="Inv #"
+                            aria-label="Invoice Number"
+                            style={{
+                              width: '66px',
+                              fontSize: '9px',
+                              fontWeight: 600,
+                              color: '#0F172A',
+                              backgroundColor: '#F8FAFC',
+                              border: '1px solid #CBD5E1',
+                              borderRadius: '4px',
+                              padding: '2px 5px',
+                              textAlign: 'right',
+                              outline: 'none',
+                            }}
+                          />
+                          <input
+                            type="text"
+                            value={draft.quotation_number}
+                            onChange={(e) => setDraft(prev => ({ ...prev, quotation_number: e.target.value }))}
+                            placeholder="Quote #"
+                            aria-label="Quotation Number"
+                            style={{
+                              width: '66px',
+                              fontSize: '9px',
+                              fontWeight: 600,
+                              color: '#0F172A',
+                              backgroundColor: '#F8FAFC',
+                              border: '1px solid #CBD5E1',
+                              borderRadius: '4px',
+                              padding: '2px 5px',
+                              textAlign: 'right',
+                              outline: 'none',
+                            }}
+                          />
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    [
+                      { k: 'Client', v: clientLabel, bold: true },
+                      { k: 'Job Order No.', v: orderNumStr, mono: true, bold: true },
+                      { k: 'Date Created', v: formatDateDDMMYYYY(activeJob.created_at) },
+                      { k: 'Created By', v: creatorLabel },
+                      { k: 'Salesperson', v: salespersonLabel },
+                      { k: 'Reference', v: activeJob.invoice_number || activeJob.quotation_number || '—' },
+                    ].map((row, i) => (
+                      <div
+                        key={i}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: '8px',
+                          padding: '5px 0',
+                          borderBottom: '1px solid #F1F5F9',
+                          fontSize: '9.5px',
+                        }}
+                      >
+                        <span style={{ color: '#64748B', fontWeight: 500, whiteSpace: 'nowrap' }}>{row.k}</span>
+                        <span style={{
+                          color: '#0F172A',
+                          fontWeight: row.bold ? 700 : 600,
+                          fontFamily: row.mono ? 'monospace' : 'inherit',
+                          textAlign: 'right',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}>
+                          {row.v}
+                        </span>
+                      </div>
+                    ))
+                  )}
                 </div>
               </div>
 
@@ -784,14 +1201,67 @@ export default function JobOrderDetailModal({
                 </div>
 
                 <div style={{ flex: 1, padding: '10px 12px', overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
-                  <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#0F172A', textTransform: 'uppercase', letterSpacing: '-0.01em', marginBottom: '3px' }}>
-                    {activeJob.title || 'GENERAL CONTRACT WORK'}
-                  </div>
-
-                  {activeJob.description && activeJob.description.trim() && activeJob.description.trim() !== activeJob.title && (
-                    <div style={{ fontSize: '9.5px', color: '#475569', marginBottom: '8px', whiteSpace: 'pre-line', lineHeight: '1.4' }}>
-                      {activeJob.description.trim()}
+                  {isEditingInline ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '8px' }}>
+                      <input
+                        type="text"
+                        value={draft.title}
+                        onChange={(e) => setDraft(prev => ({ ...prev, title: e.target.value }))}
+                        placeholder="Job order title"
+                        aria-label="Work Scope Title"
+                        style={{
+                          width: '100%',
+                          boxSizing: 'border-box',
+                          fontSize: '12px',
+                          fontWeight: 700,
+                          color: '#0F172A',
+                          backgroundColor: '#F8FAFC',
+                          border: '1px solid #94A3B8',
+                          borderRadius: '6px',
+                          padding: '5px 8px',
+                          outline: 'none',
+                        }}
+                      />
+                      <textarea
+                        rows={3}
+                        value={draft.description}
+                        onChange={(e) => setDraft(prev => ({ ...prev, description: e.target.value }))}
+                        placeholder="Work scope description / notes..."
+                        aria-label="Work Scope Description"
+                        style={{
+                          width: '100%',
+                          boxSizing: 'border-box',
+                          fontSize: '9.5px',
+                          color: '#334155',
+                          backgroundColor: '#F8FAFC',
+                          border: '1px solid #CBD5E1',
+                          borderRadius: '6px',
+                          padding: '5px 8px',
+                          lineHeight: '1.4',
+                          resize: 'vertical',
+                          fontFamily: 'inherit',
+                          outline: 'none',
+                        }}
+                      />
                     </div>
+                  ) : (
+                    <>
+                      <div
+                        onDoubleClick={startInlineEdit}
+                        style={{ fontSize: '12.5px', fontWeight: 800, color: '#0F172A', textTransform: 'uppercase', letterSpacing: '-0.01em', marginBottom: '3px' }}
+                      >
+                        {activeJob.title || 'GENERAL CONTRACT WORK'}
+                      </div>
+
+                      {activeJob.description && activeJob.description.trim() && activeJob.description.trim() !== activeJob.title && (
+                        <div
+                          onDoubleClick={startInlineEdit}
+                          style={{ fontSize: '9.5px', color: '#475569', marginBottom: '8px', whiteSpace: 'pre-line', lineHeight: '1.4' }}
+                        >
+                          {activeJob.description.trim()}
+                        </div>
+                      )}
+                    </>
                   )}
 
                   {isFetchingDetails && allAttachments.length === 0 && activeJob.has_attachment ? (
@@ -801,7 +1271,7 @@ export default function JobOrderDetailModal({
                   ) : allAttachments.length > 0 ? (
                     <div style={{
                       display: 'grid',
-                      gridTemplateColumns: 'repeat(3, 1fr)',
+                      gridTemplateColumns: isMobile ? 'repeat(2, 1fr)' : 'repeat(3, 1fr)',
                       gap: '6px',
                       marginTop: '6px',
                     }}>
@@ -916,7 +1386,7 @@ export default function JobOrderDetailModal({
 
               {/* BOTTOM SECTION: 2 Side-by-Side Rounded Cards + Signatures + Footer */}
               <div style={{ position: 'relative', zIndex: 1, flexShrink: 0 }}>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '12px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: isMobile ? '8px' : '10px', marginBottom: '12px' }}>
                   {/* Card 1: Customer Billing Summary */}
                   <div style={{
                     border: '1px solid #E2E8F0',
@@ -959,9 +1429,31 @@ export default function JobOrderDetailModal({
                       <span>Advance Logged</span>
                       <span style={{ fontWeight: 600, color: '#0F172A', fontVariantNumeric: 'tabular-nums' }}>{fmtSar(advVal)}</span>
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '9.5px', color: '#475569', paddingBottom: '5px', borderBottom: '1px solid #F1F5F9' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '9.5px', color: '#475569', paddingBottom: '5px', borderBottom: '1px solid #F1F5F9' }}>
                       <span>Payment Terms</span>
-                      <span style={{ fontWeight: 600, color: '#0F172A' }}>{activeJob.payment_type || 'Standard'}</span>
+                      {isEditingInline ? (
+                        <select
+                          value={draft.payment_type}
+                          onChange={(e) => setDraft(prev => ({ ...prev, payment_type: e.target.value }))}
+                          aria-label="Payment Terms"
+                          style={{
+                            fontSize: '9.5px',
+                            fontWeight: 600,
+                            color: '#0F172A',
+                            backgroundColor: '#F8FAFC',
+                            border: '1px solid #CBD5E1',
+                            borderRadius: '4px',
+                            padding: '1px 5px',
+                            outline: 'none',
+                          }}
+                        >
+                          <option value="full">Full Payment</option>
+                          <option value="advance">Advance</option>
+                          <option value="installment">Installment</option>
+                        </select>
+                      ) : (
+                        <span style={{ fontWeight: 600, color: '#0F172A' }}>{activeJob.payment_type || 'Standard'}</span>
+                      )}
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '10px', fontWeight: 700, marginTop: '5px' }}>
                       <span style={{ color: '#0F172A' }}>Collection State</span>

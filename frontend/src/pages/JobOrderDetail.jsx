@@ -118,7 +118,6 @@ export default function JobOrderDetail({ currentUser = null }) {
 
   const [loading, setLoading] = useState(true)
   const [details, setDetails] = useState(null)
-  const [pdfBusy, setPdfBusy] = useState(false)
   const [cancelBusy, setCancelBusy] = useState(false)
   const [editModalOpen, setEditModalOpen] = useState(false)
   const [pdfPreviewOpen, setPdfPreviewOpen] = useState(false)
@@ -192,40 +191,6 @@ export default function JobOrderDetail({ currentUser = null }) {
     const next = new URLSearchParams(searchParams)
     next.set('tab', tabId)
     setSearchParams(next, { replace: true })
-  }
-
-  const handlePdfAction = async (mode = 'download') => {
-    if (!details?.job?.id) return
-    try {
-      setPdfBusy(true)
-      const res = await api.get(`job-orders/${details.job.id}/pdf/`, { responseType: 'blob' })
-      const blob = new Blob([res.data], { type: 'application/pdf' })
-      const url = window.URL.createObjectURL(blob)
-      if (mode === 'print') {
-        const iframe = document.createElement('iframe')
-        iframe.style.display = 'none'
-        iframe.src = url
-        document.body.appendChild(iframe)
-        iframe.onload = () => {
-          setTimeout(() => {
-            iframe.contentWindow?.print()
-          }, 250)
-        }
-      } else {
-        const link = document.createElement('a')
-        link.href = url
-        const ref = details.job.order_id || `JOB${details.job.id}`
-        link.download = `job_order_${ref}.pdf`
-        document.body.appendChild(link)
-        link.click()
-        document.body.removeChild(link)
-        window.URL.revokeObjectURL(url)
-      }
-    } catch (err) {
-      showError('PDF Error', 'Could not generate Job Order PDF.')
-    } finally {
-      setPdfBusy(false)
-    }
   }
 
   const handleOpenEdit = async () => {
@@ -714,8 +679,7 @@ export default function JobOrderDetail({ currentUser = null }) {
 
         <div style={isMobile ? { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '8px', width: '100%' } : { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginLeft: 'auto' }}>
           <PageHeaderButton icon={Edit3} label="Edit Job Order" onClick={handleOpenEdit} style={isMobile ? { width: '100%', justifyContent: 'center', minWidth: 0 } : undefined} />
-          <PageHeaderButton icon={Printer} label="Print" onClick={() => setPdfPreviewOpen(true)} style={isMobile ? { width: '100%', justifyContent: 'center', minWidth: 0 } : undefined} />
-          <PageHeaderButton icon={Download} label={pdfBusy ? 'Generating...' : 'Download PDF'} onClick={() => handlePdfAction('download')} disabled={pdfBusy} variant="primary" style={isMobile ? { width: '100%', justifyContent: 'center', minWidth: 0 } : undefined} />
+          <PageHeaderButton icon={Printer} label="Download / Print" title="Preview, Download PDF, or Print Job Order" onClick={() => setPdfPreviewOpen(true)} style={isMobile ? { width: '100%', justifyContent: 'center', minWidth: 0 } : undefined} />
           {canRespondToCancellation(job, resolvedUser) && (
             <>
               <PageHeaderButton

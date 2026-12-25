@@ -1856,7 +1856,7 @@ export default function CashbookJobOrders({
               <div 
                 key={job.id} 
                 style={{ display: 'flex', flexDirection: 'column', cursor: 'pointer' }}
-                onClick={() => navigate(`/jobs/${job.id}?from=officebook`)}
+                onClick={() => setSelectedJobForDetail(job)}
               >
                 {/* Tier 1: Avatar | Title + Subline | Status dot + plain text */}
                 <div style={{
@@ -2063,9 +2063,9 @@ export default function CashbookJobOrders({
                   <VoucherPrintBtn
                     onClick={(e) => {
                       e?.stopPropagation?.();
-                      setSelectedJobForDetail(job);
+                      navigate(`/jobs/${job.id}?from=officebook`);
                     }}
-                    title={`Preview & Print Job Order PDF for ${job.title}`}
+                    title={`Open Job Order Details for ${job.title}`}
                     isDarkMode={isDarkMode}
                   />
                   <button
@@ -2193,7 +2193,7 @@ export default function CashbookJobOrders({
                         borderBottom: `1px solid ${borderColor}`,
                         cursor: 'pointer'
                       }}
-                      onClick={() => navigate(`/jobs/${job.id}?from=officebook`)}
+                      onClick={() => setSelectedJobForDetail(job)}
                     >
                       {/* Job Order / Title (Two-line cell: title ink, id muted below, no boxed id) */}
                       <td style={{ padding: '8px 8px', verticalAlign: 'middle' }}>
@@ -2325,9 +2325,9 @@ export default function CashbookJobOrders({
                           <VoucherPrintBtn
                             onClick={(e) => {
                               e?.stopPropagation?.()
-                              setSelectedJobForDetail(job)
+                              navigate(`/jobs/${job.id}?from=officebook`)
                             }}
-                            title={`Preview & Print Job Order PDF for ${job.title}`}
+                            title={`Open Job Order Details for ${job.title}`}
                             isDarkMode={isDarkMode}
                           />
                           {(() => {
